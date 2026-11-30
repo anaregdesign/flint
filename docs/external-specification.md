@@ -57,4 +57,5 @@ These policies define the initial product baseline. They may be revised as imple
 
 - Implement the server in Go.
 - Keep external dependencies to the minimum needed.
+- Use [Flashlight](https://github.com/anaregdesign/flashlight) as the persistent backend through its Go SDK. Flashlight runs as a separate service and owns its storage engine. Keep Tarp outside Flint's Go dependency graph. [Backend requirements](https://github.com/anaregdesign/flint/issues/1)
 - Use the designated Web application skill when implementing the Web UI. Use Bun and follow the specified architecture. [react-router-clean-architecture](https://github.com/anaregdesign/react-router-clean-architecture)
