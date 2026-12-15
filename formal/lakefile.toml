@@ -1,0 +1,6 @@
+name = "flint"
+defaultTargets = ["Flint"]
+
+[[lean_lib]]
+name = "Flint"
+leanOptions = { warningAsError = true }
