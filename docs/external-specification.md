@@ -1,61 +1,117 @@
-# Flint External Specification
+# Flint external specification
 
-Flint is a lightweight, self-hosted OpenID Connect (OIDC) Provider. It lets users create their own accounts and use them to sign in to connected web applications. Flint is the project name. The user-facing service name will be chosen before public launch.
+Flint is a lightweight, self-hosted OpenID Connect (OIDC) Provider for server-side web applications. This is the initial release contract for [Issue #2](https://github.com/anaregdesign/flint/issues/2). It includes the persistence decision in [Issue #1](https://github.com/anaregdesign/flint/issues/1) with the current Flashlight API. The [verification record](verification.md) distinguishes Lean guarantees, assumptions and release tests.
 
-These policies define the initial product baseline. They may be revised as implementation, interoperability testing, and operational experience clarify the requirements.
+## Responsibility and trust boundaries
 
-## Scope and Responsibilities
+- One logical Flint instance has one stable HTTPS issuer URL and many clients. The issuer operates signup, authentication, account recovery, Flint sessions, client registration and token issuance. Every replica uses the same issuer, registration state, signing key set and database history.
+- A blog, a social network or Lantern can use Flint alongside other providers. Each application chooses the providers and their presentation, authorizes its users and owns its local sessions. An independent operator can run Flint at a different issuer. Each issuer administers its own accounts, credentials, subjects and keys. There is no implicit federation or cross-issuer account linking.
+- Operators preregister and approve each client ID, its exact redirect URIs, allowed scopes, permitted claims and sector. A client can be disabled. Validate client identity and active registration before issuing a code or exchanging it. Public self-service client registration is outside the initial release.
 
-- Flint manages account registration, authentication, account recovery, Flint sessions, OIDC client registration, and token issuance.
-- Each connected application chooses which identity providers to offer, how to present and order them, and what authenticated users can access. Lantern is a leading use case. Applications connect to Flint through standard OIDC.
-- One logical Flint instance exposes one issuer URL and serves multiple OIDC clients. Each client has its own client ID, registered redirect URIs, and allowed scopes.
-- The initial client profile is a web application that handles OIDC on its server.
+## Pairwise identity
 
-## Registration and Passkeys
+Discovery advertises `subject_types_supported: ["pairwise"]`. An omitted `subject_type` selects `pairwise`. Reject `public` and every unsupported value at registration. An authorization request cannot override the registered sector. [OIDC Core §8](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes)
 
-- Users can sign up through the web without an invitation. Flint sends a confirmation link to the email address the user enters. Opening the link displays a page. An explicit action on that page consumes the confirmation token.
-- Flint activates the account once the user has confirmed the email address and enrolled their first passkey. Ordinary sign-in in the initial release requires a passkey. Password authentication is disabled by default.
-- Users can enroll multiple passkeys. Adding or removing a passkey requires reauthentication.
-- Each issuer permits one active account per verified email address. The signup and recovery request screens return a generic response. Users with an expired or already used link can submit a new request.
-- Flint issues separate, time-limited, single-use links for email confirmation and account recovery. Sending, resending, and verifying links are rate-limited. Link lifetimes and resend intervals will be set before public launch.
+### Sector registration
 
-## Account Recovery and Lifecycle
+1. Require at least one valid registered redirect URI and operator approval of the client's control over the proposed sector. Share a sector only across applications under verified common administrative control. An unrelated tenant sharing a callback host must establish a separate sector or registration fails.
+2. Without `sector_identifier_uri`, every redirect must have the same host. Use that host as the sector. Different hosts within one client require `sector_identifier_uri`.
+3. If supplied, validate `sector_identifier_uri` at registration and on registration edits. Require a trusted HTTPS fetch from the approved host and a JSON array of strings containing **every** registered redirect URI exactly. Fail closed on invalid or unavailable evidence. Use the host of `sector_identifier_uri` as the sector. Extra entries in the array never become redirect permissions. [OIDC Registration §5](https://openid.net/specs/openid-connect-registration-1_0.html#SectorIdentifierValidation)
+4. Compare parsed host names in canonical lowercase ASCII form (IDNs as A-labels), excluding the port and path. Use exact strings for redirect matching. Record the resolved sector with the client. Reject edits that change it, including through a host change. Keep the binding on disablement. A new owner of a domain cannot inherit a previous operator's sector. Require continuity of control when admitting new clients to an existing sector. A different sector requires a new client ID and an explicit application migration. Never silently associate users by email.
 
-- A user who loses access to every passkey can request a recovery link at their registered, verified email address. The recovery flow authorizes enrollment of a replacement passkey. Once enrollment succeeds, Flint revokes the old passkeys, existing Flint sessions, and outstanding UserInfo access tokens, then notifies the user. The user signs in with the replacement passkey and retains the same account and existing subject identifiers.
-- Changing the account email address requires passkey reauthentication and verification of the new address. Flint sends a notification to the old address.
-- The initial recovery policy for ordinary accounts assumes access to the verified mailbox or to an enrolled passkey. Administrator recovery requires a method independent of email.
-- Users can request account deletion through an operator in the initial release. Registering again with the same email address after deletion creates a new account with new subject identifiers. Subjects are never reassigned.
+For example, the operators of `blog.example` and `social.example` register both clients against `https://group.example/sector.json`. The array lists both callback URIs. Each client receives the same subject for the same account. A partner registered separately at `partner.example` receives a different subject. All three can use SSO.
 
-## Application-Initiated Flows and Sessions
+### Subject stability
 
-- When registration or recovery starts from an application, Flint resumes the original OIDC transaction if it is still valid and returns the user to the registered redirect URI. If the user opens the email on a different browser or device, they can act on it there and resume sign-in in the original browser or start a new sign-in. Direct signup at Flint ends on a completion page.
-- An active Flint session in the same browser can be reused for single sign-on (SSO) across approved clients, subject to each client's request and disclosure policy. Flint sessions have an idle timeout and a maximum lifetime. Flint honors OIDC reauthentication requests such as `prompt=login` and `max_age`. A silent request with `prompt=none` receives a standard OIDC error when user interaction is required. [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)
-- Signing out of an application and signing out of Flint are distinct actions. Each application manages its own sessions. If connected applications require coordinated session termination, Flint will use OIDC Back-Channel Logout. [OIDC Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html)
+- Keep internal account IDs separate from external identifiers. Allocate one opaque, unpredictable, nonempty, case-sensitive ASCII `sub` of at most 255 characters per (issuer, account, sector). Do not encode personal information or reveal a reversible account identifier. A client cannot derive another sector's identifier from its own.
+- Within an issuer a subject belongs permanently to one account and sector. Preserve the binding across email and credential changes, recovery, suspension, reinstatement, signing key rotation and restore. Never recycle an account ID or a subject. Keep non-reassignment evidence after deletion. Fail the operation if uniqueness cannot be established.
+- ID tokens and successful UserInfo responses always include `sub`. Use the same binding for a given authorization. Clients must discard UserInfo data if its `sub` is missing or differs in any character from the validated ID token. The stable application identity is the exact pair `(iss, sub)`. An identical subject string at another issuer identifies a separate principal. [OIDC Core §§2, 5.3.2 and 5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability)
 
-## OIDC Interoperability
+## Account lifecycle
 
-- Operators approve and preregister clients. General third-party onboarding can be introduced once client review and disclosure policies are in place.
-- The initial profile provides Discovery, the Authorization Endpoint, the Authorization Code Flow with PKCE `S256`, the Token Endpoint, JWKS, and UserInfo. Flint requires redirect URIs to match the registered values exactly and permits each authorization code to be redeemed once. Clients use Discovery metadata and JWKS to validate ID token signatures, issuer, audience, and validity as specified by OIDC. [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html) · [OpenID Connect Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html) · [OAuth 2.0 Security BCP](https://www.rfc-editor.org/rfc/rfc9700.html)
-- The preferred client authentication method is `private_key_jwt`. Flint provides `client_secret_basic` when needed for interoperability with an initial client. [OAuth 2.0 Security BCP §2.5](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.5)
-- The initial release issues pairwise subject identifiers. A user has a stable `sub` within a sector and a different `sub` in each other sector. The default sector is the host of the registered redirect URI. Clients that require subject separation use different sectors. Applications identify users by the combination of `iss` and `sub`. [OpenID Connect Core §§5.7 and 8](https://openid.net/specs/openid-connect-core-1_0.html#SubjectIDTypes)
-- The baseline scope is `openid`. Flint discloses email addresses or display names only to clients with an approved use for those claims. Operators must consider that a common email address lets clients correlate identities across sectors. Disclosing personal information to third-party applications requires user consent. [OpenID Connect Core §3.1.2.4](https://openid.net/specs/openid-connect-core-1_0.html#Authz)
-- Flint issues signed ID tokens and short-lived access tokens for UserInfo. Account suspension or recovery invalidates existing Flint sessions and UserInfo access tokens. API access tokens, refresh tokens, and revocation or introspection endpoints may be added when a client has a concrete need. [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html) · [OAuth 2.0 Security BCP §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)
+### Registration and credentials
 
-## Deployment and Operator Capabilities
+- Web signup is open without invitation. Signup and recovery requests give a generic response regardless of account existence. Rate-limit sends, resends and verification attempts. An expired or spent link requires a new request.
+- Send a short-lived, single-use confirmation link to the proposed email. Opening any confirmation or recovery link with GET only displays a page. An explicit protected action consumes the link and creates a short-lived, single-use authorization for the corresponding enrollment or change. Bind it to the issuer, purpose, account or pending signup, address and relevant version. A recovery authorization for an old address cannot survive a change. No link authorizes ordinary login.
+- Activate a pending account only after verifying that address and registering the first verified WebAuthn passkey. Consume the enrollment authorization at activation. Reserve the verified address and credential ID atomically with activation. Pending requests confer no ownership. Enforce one owner per issuer and email, including suspended accounts. Use the validated mailbox address with a lowercase ASCII domain and exact local part as the comparison key. Do not infer provider-specific aliases.
+- Ordinary login requires a verified passkey on an active account. Password authentication is disabled by default and is outside this profile. Allow multiple passkeys. Require fresh passkey reauthentication for additions, removals and email changes. Never remove the last enrolled key through an ordinary edit. Require a fresh credential ID for each new enrollment.
+- Changing email requires verification of the new address, an atomic transfer of the reservation, and notification to the old address. Reject an address already held by another account. Changing email does not change the subject.
 
-- Production deployments use HTTPS. The production issuer URL and WebAuthn RP ID are set before real users enroll. The supported browser list is based on end-to-end verification of signup, sign-in, and recovery in representative desktop and mobile browsers. [OpenID Connect Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderMetadata) · [WebAuthn RP ID](https://www.w3.org/TR/webauthn-3/#relying-party-identifier)
-- Operators can set up the initial administrator, register or disable clients, suspend or reinstate accounts, rotate signing keys, and review audit events. Audit events cover registration and recovery, account changes, client settings, and key changes. During routine key rotation, previously issued ID tokens remain verifiable for their remaining lifetimes. [OIDC signing key rotation](https://openid.net/specs/openid-connect-core-1_0.html#RotateSigKeys)
-- Multiple authentication servers can serve the same issuer URL. With one authentication server unavailable, users can start new sign-ins and continue in-progress authentication on another server. Concurrent attempts to redeem the same authorization code or confirmation or recovery token succeed at most once.
-- During a mail delivery outage, existing users can continue to sign in with passkeys. Signup and recovery provide instructions for retrying. End-to-end recovery time and acceptable data loss targets are set as part of production operation.
+### Recovery, suspension and deletion
 
-## Initial Release Acceptance
+- An ordinary user who has lost every passkey can use the verified mailbox to authorize enrollment of a new passkey. No proof of loss is required. Without either a passkey or mailbox access there is no self-service recovery. Administrator recovery requires an independently verified, non-email method.
+- At successful replacement, consume the enrollment grant, reserve the new credential, replace the current credential set, advance the account security epoch and record the change atomically. Revoke every old credential, Flint session, authorization code and UserInfo access token for this account. Notify the user and require login with the replacement passkey. Preserve the account ID and all existing subjects. Failed enrollment leaves the old credentials in place.
+- Suspension blocks authentication and recovery and advances the security epoch. Reinstatement does not roll it back. An operator handles deletion requests. Deletion is terminal, revokes access and releases the email reservation if held. Registering again with the same address creates a new account with new subjects.
+- Check the active account, account ID and current security epoch for sessions, codes and UserInfo tokens. An epoch change invalidates arbitrarily many old records without enumerating them. Never wrap or reset an epoch within an account's lifetime. Already delivered ID tokens and application sessions have independent lifetimes.
 
-- A user can register on the web, sign in to a standard OIDC web client, and recover access to the same account by email after losing access to their passkeys.
-- In a two-server deployment, sign-in can continue after the server that began it stops. When both servers receive the same valid authorization code, only one exchange succeeds.
+## Authentication and disclosure
 
-## Internal Constraints
+### Browser flow
 
-- Implement the server in Go.
-- Keep external dependencies to the minimum needed.
-- Use [Flashlight](https://github.com/anaregdesign/flashlight) as the persistent backend through its Go SDK. Flashlight runs as a separate service and owns its storage engine. Keep Tarp outside Flint's Go dependency graph. [Backend requirements](https://github.com/anaregdesign/flint/issues/1)
-- Use the designated Web application skill when implementing the Web UI. Use Bun and follow the specified architecture. [react-router-clean-architecture](https://github.com/anaregdesign/react-router-clean-architecture)
+- Direct signup ends at a completion page. For application-initiated signup or recovery, preserve the requesting browser's original OIDC transaction. Resume only after authentication and revalidation of the pending transaction, client and redirect. A different browser may complete the email step. It must not acquire the original browser's transaction. The user can resume in the original browser or initiate a new login. Restart if the transaction expired.
+- Permit same-browser SSO across approved clients, independently of sector. Require a valid browser binding and current account authority. Reject impossible time orderings. Expire sessions at the earlier of last activity plus idle timeout and authentication time plus maximum lifetime. Activity may extend only the idle deadline.
+- `prompt=login` and `max_age=0` require fresh authentication. For positive `max_age`, reuse is possible while elapsed seconds are at most that age. When `max_age` is requested, include `auth_time` for the last successful authentication. Reuse preserves that time and fresh authentication replaces it. Honor `consent` and `select_account`. Mixing `none` with other prompts is invalid. Silent requests never open UI. If interaction is needed, return the applicable error such as `login_required` or `consent_required`. [OIDC Core §3.1.2](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest)
+- Require `openid` and reject unapproved scopes. Resolve the requested claims before disclosure. Release email or display name only for an approved client purpose. Personal claims for a third-party application also require user consent for those claims and that client. A shared email address can enable correlation across sectors.
+- Application logout ends the local session. Flint logout ends the Flint session. Adopt [Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html) if coordinated termination becomes necessary.
+
+### OIDC web profile
+
+- Provide Discovery, authorization, token, JWKS and UserInfo endpoints. Support Authorization Code Flow with mandatory PKCE `S256`. Advertise `S256` in `code_challenge_methods_supported`. Use `private_key_jwt` for client authentication by preference and `client_secret_basic` when required for interoperability. [OAuth Security BCP](https://www.rfc-editor.org/rfc/rfc9700.html)
+- Require an exact registered redirect URI. Reject invalid redirect targets locally. Bind the code to issuer, account and epoch, approved client and registration version, redirect URI, sector, scopes, consent, authentication context, nonce when supplied, and the S256 challenge. Return the original `state` when provided. Check the authenticated client, exact redirect, code lifetime and verifier before exchange. Reject missing or mismatched bindings.
+- On success issue a signed ID token and a short-lived access token limited to UserInfo. Require a live, unrevoked record and current client and account authorization at UserInfo. Clients validate signature through Discovery and JWKS, exact issuer, audience, lifetime and applicable nonce and authentication claims. [OIDC Core §3.1](https://openid.net/specs/openid-connect-core-1_0.html#CodeFlowAuth)
+- Redeem each code at most once. Reject every replay. When a separate authenticated request proves the same client, code, redirect and verifier, revoke the derived UserInfo token if still live, even for the loser of a concurrent exchange. An internal receipt lookup or a mismatched request cannot trigger revocation. [RFC 6749 §4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2)
+- API access tokens, refresh tokens, revocation and introspection endpoints are deferred until a client needs them.
+
+## Flashlight persistence contract
+
+The reference is [Flashlight v0.9.0](https://github.com/anaregdesign/flashlight/blob/59ccc98e67236cdaeeadacac8fa593115dbbc351/README.md) with matching Go SDK, Protobuf and server modules and Hitch Store v0.16.0 beta. Revalidate the contract on any upgrade, including patches. Flashlight servers are stateless. Hitch Stores own durability, replication and backup. Flint uses only the Flashlight Go SDK for persistence. Keep Hitch and Tarp out of Flint's Go dependency graph.
+
+### Provisioning and reads
+
+- Initialize an empty, dedicated Keyspace once per issuer with `flashlight-init`. Declare a synchronous `int64` index over `expiry_ms` (Unix milliseconds) on each expiring collection at initialization. All Flint replicas use the same logical Flashlight endpoint and history. Use private mTLS, validate the server CA and hostname, and authorize exact client URI SANs for the Document role. Keep service certificates, Hitch coordinator credentials and OIDC signing keys separate. [Service setup](https://github.com/anaregdesign/flashlight/blob/59ccc98e67236cdaeeadacac8fa593115dbbc351/docs/service-client-release.md) · [mTLS](https://github.com/anaregdesign/flashlight/blob/59ccc98e67236cdaeeadacac8fa593115dbbc351/docs/mutual-tls.md)
+- Encode document keys unambiguously within Flashlight's size and character limits. Use opaque keys for private data and digests for bearer secrets. Check stored bindings on lookup. Treat collisions as conflicts. Never put raw bearer secrets in logs, key names or operation receipts.
+- Use `Get` for a linearizable point read. `BatchGet` and separate reads may observe different commits. For a decision involving multiple mutable records, validate **all** dependencies in one guarded `Apply`, including read-only checks. Fail closed if authority is unavailable. No authorization decision depends on scans, projections or `Count`.
+- Check expiry in Flint immediately before each submission and at each use. Require `now < expiry` on a trusted clock. This is a decision-time check. Flashlight provides no commit-time expiry predicate. Reject a stale result at use even if a write completed after its deadline. A background `Query` with a fixed exclusive upper cutoff only discovers cleanup candidates. Follow every nonempty continuation token, repeat sweeps, and delete only expired, disposable versions with `sdk.UpdatedAt`. Never delete permanent reservations as cleanup.
+
+### Atomic changes
+
+[Flashlight conditional operations and budgets](https://github.com/anaregdesign/flashlight/blob/59ccc98e67236cdaeeadacac8fa593115dbbc351/docs/database-design.md) supersede the old `if_absent` and revision terminology of Issue #1.
+
+- Submit 1–32 distinct keys per `Apply`. Use `sdk.Exists(false)` to create a reservation and `sdk.UpdatedAt(doc.UpdateTime)` on the mutation of an observed live record. For an unchanged dependency, use `sdk.CheckOperation` with its observed time. Use one operation per key. A timestamp is meaningful only for that key in that database history. Multiple puts can share a timestamp.
+- Respect the 256 KiB document and 4 MiB RPC limits and the expanded Hitch budget of 128 combined checks and mutations and 4 MiB per transaction, including index work. Reject oversized operations atomically. Never split an invariant across commits. Bound the credential set and record sizes at admission. Request and transaction limits can be reached before key count limits.
+- Serializing guarded commits determines the winner across all replicas. For each operation below, also guard any other mutable facts used for the decision and include an operation receipt for uncertain-outcome reconciliation. External notifications follow durable success. Record notification intent atomically where delivery must survive a crash.
+
+| Decision | Changes and guards in one batch |
+| --- | --- |
+| Activate or edit an account | Consume applicable one-use evidence, guard the account version, change ownership keys and credential reservations as needed, and write the account and audit event. |
+| Allocate a subject | Guard the active account and client registration. Create both the (account, sector) binding and the reverse subject reservation if absent. Reread the winning binding after a conflict. Keep both logical reservations permanently, including retired identifiers. |
+| Consume an email link | Delete the exact live grant and create a fresh, purpose-bound enrollment or change authorization. Verify the original address, subject account or pending signup and version again on completion. |
+| Recover | Delete the recovery authorization, guard and replace the account at the version bound to that authorization, reserve the new credential, advance the epoch and record notification intent and audit event. |
+| Exchange a code | Check the account version read during validation and the enabled client version bound to the code. Delete the exact code and create a fresh token record plus a spent-code record keyed by the code digest. Store the authenticated bindings and token reference through token expiry. A suspension or client change that commits first invalidates a stale exchange. |
+| Revoke on confirmed code replay | Read the spent record by key, validate the request bindings and guard that record while deleting the exact live token version. Reconcile any uncertain outcome. |
+| Suspend, reinstate or delete | Guard the account, change its status and applicable epoch, update any released email ownership and record the audit event. |
+
+Never reissue a consumed grant key, a retired credential ID or an expired token handle. Retain a durable non-reuse reservation or use an equivalent non-repeating allocator. An absence check alone cannot establish that a key never existed. Use independent, unguessable secrets. Store one-use grants, pending transactions and sessions in shared state. No replica relies on a sticky browser connection.
+
+### Failures and restore
+
+- A definite precondition failure leaves all mutations unapplied. Reread and revalidate before a new attempt. A deadline, lost response or `CommitOutcomeUnknown` may conceal a commit. Never blindly resubmit. Bind a unique operation ID to a digest of the authenticated request and its effects in the same batch. A matching receipt confirms the previous decision, a mismatch is a conflict, and absence while a commit could still complete is inconclusive. Keep receipts through reconciliation. Never issue another success response for a spent grant. Start a fresh flow if the original response was lost.
+- Fence old writers and stop traffic before switching to an isolated [Hitch restore](https://github.com/anaregdesign/flashlight/blob/59ccc98e67236cdaeeadacac8fa593115dbbc351/docs/operations.md). Discard cached observations, update times and cursors. Assign a fresh history identifier and invalidate all prior ephemeral authorization state, including links, codes, sessions and access tokens. Reject in-flight operations from the old history.
+- Restore the original issuer and reconcile every post-cut security change and permanent allocation using authoritative evidence outside the rollback boundary. Include deletions, revocations, client and credential changes, and retired identifiers. A snapshot alone cannot prove completeness. If the operator cannot establish continuity, keep the issuer offline. Do not reuse a subject to reconstruct a missing account.
+
+## Operations and release acceptance
+
+Operators bootstrap the first administrator, manage clients and account status, rotate keys and review audit events for registration, recovery, account and client changes and key operations. During routine rotation publish distinct key IDs and keep old verification keys available until every ID token signed with them has expired. [OIDC signing key rotation](https://openid.net/specs/openid-connect-core-1_0.html#RotateSigKeys)
+
+Before enrollment fix the production issuer URL and WebAuthn RP ID. Before launch choose the service name, supported browsers, positive lifetimes and rate limits, resend intervals, clock policy, independent administrator recovery procedure and recovery time and data loss objectives. Require evidence of a recoverable allocation and security history regardless of the general data loss target. Validate signup, sign-in and recovery end to end on supported desktop and mobile browsers.
+
+The following are release tests for a future implementation.
+
+1. Register without an invitation, authenticate to a standard OIDC web client and recover with a new passkey. Confirm stable subjects, revocation of old authority, and a fresh subject after deletion and signup with the same address.
+2. Check shared blog and social subjects, a separate partner sector, distinct issuers, ID token and UserInfo agreement, denied registration and failed exchanges. Exercise silent SSO, consent, timeouts and routine key rotation.
+3. Stop one of two Flint servers mid-flow. With the shared backend and dependencies healthy, another server can finish pending work and accept new sign-ins. For two otherwise valid concurrent exchanges, require one successful commit and one denial under normal delivery. With lost replies, at most one exchange commits and both callers might miss the success response. Verify replay revocation independently of the exchange outcome. Exercise the single-consumption race for confirmation and recovery too. Database node failover is a separate qualification.
+4. During mail outages retain passkey sign-in and give signup and recovery retry instructions. Test stale guards, expiry independent of cleanup, uncertain commits and a fenced restore including post-cut deletion and revoked credentials.
+
+## Implementation constraints
+
+Implement the server in Go with minimal external dependencies. Use the designated Web application skill, Bun and [react-router-clean-architecture](https://github.com/anaregdesign/react-router-clean-architecture) for the Web UI.
