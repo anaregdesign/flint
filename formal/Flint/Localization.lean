@@ -9,7 +9,7 @@ the explicit browser choice and records the language at mail enqueue time.
 namespace Flint.Localization
 
 inductive Language where
-  | ja | en
+  | ja | en | es | fr
   deriving DecidableEq
 
 structure Range where
@@ -32,14 +32,17 @@ def best : List Range → Option Range
 def cookie : String → Option Language
   | "ja" => some .ja
   | "en" => some .en
+  | "es" => some .es
+  | "fr" => some .fr
   | _ => none
 
 def resolve (choice : String) (rs : List Range) : Language :=
   (cookie choice <|> (best rs).bind Range.language).getD .en
 
 theorem explicit_wins (rs : List Range) :
-    resolve "ja" rs = .ja ∧ resolve "en" rs = .en := by
-  exact ⟨rfl, rfl⟩
+    resolve "ja" rs = .ja ∧ resolve "en" rs = .en ∧
+    resolve "es" rs = .es ∧ resolve "fr" rs = .fr := by
+  exact ⟨rfl, rfl, rfl, rfl⟩
 
 theorem maximum (rs : List Range) (r : Range) (mem : r ∈ rs) :
     score r ≤ quality (best rs) := by
@@ -88,7 +91,9 @@ theorem fallback (rs : List Range) (choice : String) (absent : cookie choice = n
     contradiction
 
 theorem selection_examples :
-    resolve "fr" [⟨none, 1000⟩, ⟨some .ja, 700⟩, ⟨some .en, 500⟩] = .ja ∧
+    resolve "de" [⟨none, 1000⟩, ⟨some .ja, 700⟩, ⟨some .en, 500⟩] = .ja ∧
+    resolve "" [⟨some .es, 800⟩, ⟨some .fr, 900⟩] = .fr ∧
+    resolve "es" [⟨some .fr, 1000⟩] = .es ∧
     resolve "" [⟨some .ja, 0⟩, ⟨some .ja, 1001⟩] = .en ∧
     resolve "" [⟨some .en, 200⟩, ⟨some .ja, 500⟩, ⟨some .en, 500⟩] = .ja := by decide
 

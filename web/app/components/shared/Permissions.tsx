@@ -5,7 +5,6 @@ const labels: Record<string, Message> = {
   email: "Email address",
   email_verified: "Email verification status",
   nickname: "Nickname",
-  preferred_username: "Suggested username",
   picture: "Profile picture URL",
   locale: "Language preference",
   zoneinfo: "Time zone",

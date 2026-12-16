@@ -13,6 +13,17 @@ import (
 	"golang.org/x/text/language"
 )
 
+// RetiredUsername remains recognizable only to migrate existing records.
+const RetiredUsername = "preferred_username"
+
+// WithoutRetiredClaim leaves file fingerprints and shared slices untouched.
+func WithoutRetiredClaim(names []string) []string {
+	if !slices.Contains(names, RetiredUsername) {
+		return names
+	}
+	return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name == RetiredUsername })
+}
+
 // Self is the browser projection. Never serialize credential material or grants.
 type Self struct {
 	ID       string              `json:"id"`
@@ -44,8 +55,17 @@ func (s *Service) readSelf(ctx context.Context, raw string) (Self, error) {
 	for _, k := range a.Keys {
 		self.Passkeys = append(self.Passkeys, map[string]string{"id": k.ID})
 	}
-	if _, err = tx.Get(Key("profile", a.ID), &self.Profile); err != nil {
+	k := Key("profile", a.ID)
+	if _, err = tx.Get(k, &self.Profile); err != nil {
 		return Self{}, err
+	}
+	// Retire the old value on first authenticated access, under the same
+	// version guard as the session. Don't create an empty profile.
+	if _, retired := self.Profile[RetiredUsername]; retired {
+		delete(self.Profile, RetiredUsername)
+		if err = saveProfile(tx, k, self.Profile); err != nil {
+			return Self{}, err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return Self{}, err
@@ -58,7 +78,7 @@ func validateField(k, v string) bool {
 		return false
 	}
 	switch k {
-	case "nickname", "preferred_username":
+	case "nickname":
 		return len(v) <= 256
 	case "locale":
 		_, e := language.Parse(v)
@@ -95,12 +115,7 @@ func (s *Service) EditProfile(ctx context.Context, raw string, fields map[string
 	if _, err = tx.Get(k, nil); err != nil {
 		return err
 	}
-	if len(clean) == 0 {
-		err = tx.Delete(k)
-	} else {
-		err = tx.Put(k, clean, time.Time{})
-	}
-	if err != nil {
+	if err = saveProfile(tx, k, clean); err != nil {
 		return err
 	}
 	if err = tx.Audit(a.ID, a.ID, "profile"); err != nil {
@@ -108,6 +123,14 @@ func (s *Service) EditProfile(ctx context.Context, raw string, fields map[string
 	}
 	return tx.Commit()
 }
+
+func saveProfile(tx *Tx, key string, profile map[string]string) error {
+	if len(profile) == 0 {
+		return tx.Delete(key)
+	}
+	return tx.Put(key, profile, time.Time{})
+}
+
 func (s *Service) Withdraw(ctx context.Context, raw, clientID string) error {
 	if clientID == "" || len(clientID) > 512 {
 		return ErrInvalid

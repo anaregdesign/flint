@@ -1,3 +1,4 @@
+import { LocalizedDetail } from "~/components/shared/LocalizedDetail";
 import { useLanguage } from "~/lib/client/usecase/localization";
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
 import { ArrowLeft, ArrowRight, MailCheck } from "lucide-react";
@@ -12,7 +13,7 @@ type Props = {
 };
 
 export function RequestLink({ purpose, result }: Props) {
-  const { t, pageTitle, japanese } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   const [query] = useSearchParams();
   const flow = query.get("flow");
   const signingUp = purpose === "signup";
@@ -26,9 +27,11 @@ export function RequestLink({ purpose, result }: Props) {
       {result?.sent ? <>
         <MailCheck className="symbol" size={35} />
         <h1>{t("Check your inbox")}</h1>
-        <p role="status">{japanese
-          ? <><strong>{result.email}</strong> が対象の場合、{signingUp ? "パスキー登録" : "復旧"}用のリンクが届きます。</>
-          : <>If <strong>{result.email}</strong> is eligible, you’ll receive a link to {signingUp ? "set up your first passkey" : "replace your passkeys"}.</>}</p>
+        <p role="status"><LocalizedDetail message={signingUp
+          ? "If {value} is eligible, you’ll receive a link to set up your first passkey."
+          : "If {value} is eligible, you’ll receive a link to replace your passkeys."}>
+          <strong>{result.email}</strong>
+        </LocalizedDetail></p>
         {flow && <p>{t("After setting up your passkey, come back to this tab to continue to your app.")}</p>}
         <Link className="button" to={back}>{t("Continue to sign in")} <ArrowRight size={18} /></Link>
         <Form method="post">

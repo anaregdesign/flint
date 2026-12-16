@@ -1,6 +1,6 @@
 import { api, list, object, text } from "./http";
 
-export const profileFields = ["nickname", "preferred_username", "picture", "locale", "zoneinfo"] as const;
+export const profileFields = ["nickname", "picture", "locale", "zoneinfo"] as const;
 
 export type Profile = Partial<Record<typeof profileFields[number], string>>;
 

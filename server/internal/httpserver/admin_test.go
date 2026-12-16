@@ -36,7 +36,10 @@ func TestLanguageResolution(t *testing.T) {
 	app := adminApp(t, s)
 	for _, tc := range []struct{ header, cookie, want string }{
 		{"", "", "en"}, {"ja-JP", "", "ja"}, {"en;q=0.75, JA-JP;q=0.9", "", "ja"},
-		{"fr, ja-JP;q=0.7, en;q=0.5", "", "ja"}, {"ja;q=0", "", "en"},
+		{"de, ja-JP;q=0.7, en;q=0.5", "", "ja"}, {"ja;q=0", "", "en"},
+		{"FR-ca, ja-JP;q=0.7, en;q=0.5", "", "fr"}, {"es-419, fr", "", "es"},
+		{"es;q=0, fr;q=0.3", "", "fr"}, {"de", "es", "es"}, {"es", "fr", "fr"},
+		{"es", "fr-FR", "es"}, {"es;q=.5, fr;q=0", "FR", "en"},
 		{"*, ja;q=0.002, en;q=0.001", "", "ja"}, {"en;q=1.0,ja", "", "en"},
 		{"ja, en", "", "ja"}, {"JA;q=1.1, ja;q=.9, ja;q=0.9999, ja-", "", "en"},
 		{"ja", "en", "en"}, {"en", "ja", "ja"}, {"ja", "EN", "ja"}, {"ja", "ja-JP", "ja"},
@@ -128,7 +131,7 @@ func TestConsoleBoundary(t *testing.T) {
 		}
 		return b
 	}
-	for _, path := range []string{"/setup", "/admin", "/admin/users/any", "/admin/clients", "/admin/keys", "/admin/mail", "/admin/sectors", "/admin/administrators", "/admin/system", "/admin/audit"} {
+	for _, path := range []string{"/setup", "/admin", "/admin/users/any", "/admin/clients", "/admin/keys", "/admin/mail", "/admin/smtp", "/admin/sectors", "/admin/administrators", "/admin/system", "/admin/audit"} {
 		request(path, "", "", 200)
 	}
 	request("/__setup", "", "", 404)
@@ -159,6 +162,17 @@ func TestConsoleBoundary(t *testing.T) {
 	expect(request(read, admin, `{"view":"system"}`, 200), `"smtp_status":"unknown"`, `"rp_id":"localhost"`)
 	s.OnDelivery(false)
 	expect(request(read, admin, `{"view":"system"}`, 200), `"smtp_status":"failed"`)
+	const smtpPath = "/api/admin/smtp"
+	request(smtpPath, "", "", 401)
+	request(smtpPath, user, "", 403)
+	request(smtpPath, user, "{}", 403)
+	request(smtpPath, admin, "{}", 401)
+	request(smtpPath, admin, `{"password":"discard-this-input","PASSWORD":"x"}`, 400)
+	view := request(smtpPath, admin, "", 200)
+	expect(view, `"has_password":false`, `"overridden":false`)
+	if strings.Contains(view, `"password":`) {
+		t.Fatal("secret field returned")
+	}
 	const public = "/api/appearance"
 	const settings = "/api/admin/appearance"
 	before := request(public, "", "", 200)

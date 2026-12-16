@@ -1,11 +1,12 @@
 import { updateClient } from "../infrastructure/api/clients";
+import { profileFields } from "../infrastructure/api/account";
 import { changeFailure, field } from "./administration";
 import { reauthenticate } from "./settings";
 import type { Feedback } from "./feedback";
 
 export const scopes = {
   email: ["email", "email_verified"],
-  profile: ["nickname", "preferred_username", "picture", "locale", "zoneinfo"],
+  profile: profileFields,
 } as const;
 
 // Reject anything other than public key fields before transmitting a pasted JWKS.

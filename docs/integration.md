@@ -91,11 +91,15 @@ For routine rotation, publish the next public key under a fresh `kid`. After cli
 
 Coordinate restarts across replicas. A stale revision or different content at the same revision fails startup. A new revision fences old instances from OIDC decisions until they load the approved files. Use a new revision for a configuration rollback. Each file is limited to 1 MiB and the signing set to 16 keys. Keep changes within the [atomic operation budget](external-specification.md#atomic-changes). A startup changing both files can write up to 28 client audit events in that batch.
 
+### Upgrading the profile contract
+
+Before v0.3.0, check for clients that depend on `preferred_username`. Remove that dependency and use the issuer and subject for identity. Follow the [rollout order](operations.md#upgrade-to-v030) and [legacy registration rules](client-administration.md#retiring-preferred_username). On an affected client a pending flow or code becomes invalid. Authorize again if needed. The server filters the retired claim from existing UserInfo grants.
+
 ### Upgrade from a file-only registry
 
 Follow the [administrator upgrade procedure](admin-storage.md) and fence all legacy writers first. Start the upgraded replicas with the existing files. The first successful startup tags the stored client fingerprint and records one migration audit event in a single guarded update. Running replicas that only understand the older fingerprint then fail their policy checks. Keep older binaries offline, including during a configuration rollback.
 
-The old registry retained only the file revision of each client's last change. For disabled clients and clients last changed after revision 1, a previous disablement cannot be ruled out. Flint invalidates their pending flows, codes and UserInfo tokens once during upgrade. Applications can start a fresh authorization. Pairwise subjects and issuer sessions remain intact. Enabled registrations unchanged since revision 1 keep their grants.
+The old registry retained only the file revision of each client's last change. For disabled clients and clients last changed after revision 1, a previous disablement cannot be ruled out. Flint invalidates their pending flows, codes and UserInfo tokens once during upgrade. Applications can start a fresh authorization. Pairwise subjects and issuer sessions remain intact. Enabled registrations unchanged since revision 1 keep their grants subject to the profile migration above.
 
 ## Verification
 

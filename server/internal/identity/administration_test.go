@@ -225,14 +225,14 @@ func TestClientBoundConsentPage(t *testing.T) {
 	for i := range 21 {
 		client := fmt.Sprintf("client%02d", i)
 		ids = append(ids, client)
-		f.ok(seed.Create(identity.Key("consent", user, client), []string{"email"}, time.Time{}))
+		f.ok(seed.Create(identity.Key("consent", user, client), []string{"email", "preferred_username"}, time.Time{}))
 	}
 	f.ok(seed.Commit())
 	f.s.ClientIDsTx = func(*identity.Tx) ([]string, error) { return ids, nil }
 	tx, a := f.adminTx(sid, "")
 	rows, next, err := a.Consents(user, "")
 	f.ok(err)
-	if len(rows) != 20 || next == "" {
+	if len(rows) != 20 || next == "" || len(rows[0].Claims) != 1 || rows[0].Claims[0] != "email" {
 		t.Fatal("first page")
 	}
 	f.ok(tx.Commit())

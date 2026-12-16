@@ -40,7 +40,13 @@ All entries are required unless marked optional. Values in the [local fixture](.
 | `FLINT_RATE_LIMIT` | Integer requests per fixed window, 1–1000000. Each protected route and direct peer IP has a bucket. Sends also share a bucket per normalized address. Account for gateway and NAT sharing. |
 | `FLINT_MAX_KEYS` | Integer passkeys per account, 2–12. |
 
-### Display name validation
+### SMTP defaults and overrides
+
+Supply the same startup settings on each replica. They apply until an administrator saves [mail settings](administration.md#mail-settings) and again after reset. Startup secrets remain file references even when an administrator keeps an existing password. Rotating a mounted file requires restarting the replicas. A replacement password supplied in the console is stored in the encrypted issuer record. The console cannot modify trust roots. Leave `FLINT_SMTP_CA_FILE` unset for system roots.
+
+A private relay must use the exact startup host and port. For any other endpoint the dialer rejects loopback, link-local, private, carrier-grade NAT and other non-global unicast destinations at connect time. Restrict outbound network access to trusted relays. A mail administrator can change where future verification links are delivered.
+
+## Display name validation
 
 Every replica requires the same valid `FLINT_RP_NAME` at startup. Use 1–64 Unicode code points after trimming surrounding whitespace, including a visible letter, number, punctuation mark or symbol. Flint rejects invalid UTF-8, U+FFFD, control characters, bidirectional controls and line or paragraph separators before trimming. The [same validation](administration.md#issuer-appearance) applies to administrator edits.
 

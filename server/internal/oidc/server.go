@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,8 +54,8 @@ type policy struct {
 const policyKey = "oidc-policy"
 
 // Older replicas compare ClientsHash on each decision. Tag the fingerprint
-// to fence replicas that would otherwise ignore the live registrations.
-const registryFormat = "registry-v1:"
+// to fence replicas that would still disclose the retired username.
+const registryFormat = "registry-v2:"
 
 var errPolicy = errors.New("stale or inconsistent OIDC policy")
 
@@ -100,28 +101,42 @@ func New(s *identity.Service, clientsFile, keysFile string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, c := range srv.clients {
+		c.Claims = identity.WithoutRetiredClaim(c.Claims)
+	}
 	return srv, nil
 }
 
 // The old file-only policy recorded the file revision of each last change,
 // with no disablement history. Only an enabled revision-one registration is
 // known to have been uninterrupted. Preserve the subject in every case.
-func (p *policy) upgrade(tx *identity.Tx) error {
-	if hash, ok := decoded(p.ClientsHash); !ok || len(hash) != 32 {
+func (p *policy) upgrade(tx *identity.Tx, files map[string]*client) error {
+	raw, managed := strings.CutPrefix(p.ClientsHash, "registry-v1:")
+	if hash, ok := decoded(raw); !ok || len(hash) != 32 {
 		return errPolicy
 	}
 	for id, row := range p.Clients {
-		if row.Managed != nil || row.Epoch != 0 || row.Version == 0 || row.Version > p.ClientRevision {
+		if !managed && (row.Managed != nil || row.Epoch != 0 || row.Version == 0 || row.Version > p.ClientRevision) {
 			return errPolicy
 		}
-		if !row.Enabled || row.Version > 1 {
-			if !row.advance(true) {
+		revoke := !managed && (!row.Enabled || row.Version > 1)
+		source := row.Managed
+		if source == nil {
+			source = files[id]
+		}
+		// Invalidate pending flows and codes that may request the old claim.
+		// Existing tokens still pass through the current UserInfo allowlist.
+		if revoke || source != nil && slices.Contains(source.Claims, identity.RetiredUsername) {
+			if row.Managed != nil {
+				row.Managed.Claims = identity.WithoutRetiredClaim(row.Managed.Claims)
+			}
+			if !row.advance(revoke) {
 				return errPolicy
 			}
 			p.Clients[id] = row
 		}
 	}
-	p.ClientsHash = registryFormat + p.ClientsHash
+	p.ClientsHash = registryFormat + raw
 	return tx.Audit("operator", policyKey, "client-registration")
 }
 
@@ -135,7 +150,7 @@ func (srv *Server) reconcile(ctx context.Context) error {
 	id := srv.policy
 	upgrade := found && !strings.HasPrefix(p.ClientsHash, registryFormat)
 	if upgrade {
-		if err := p.upgrade(tx); err != nil {
+		if err := p.upgrade(tx, srv.clients); err != nil {
 			return err
 		}
 	}
@@ -176,6 +191,9 @@ func (srv *Server) reconcile(ctx context.Context) error {
 		hash := fingerprint(content)
 		if exists && old.Enabled == c.Enabled && old.Hash == hash {
 			continue
+		}
+		if slices.Contains(c.Claims, identity.RetiredUsername) {
+			return errClients
 		}
 		if old.Managed != nil || exists && old.Enabled != c.Enabled && old.Hash != hash {
 			return errPolicy

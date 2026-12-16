@@ -5,22 +5,24 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/anaregdesign/flint/server/internal/identity"
 )
 
 // Parse supported basic ranges independently. One malformed preference
 // must not discard unrelated preferences or turn q=0 into an opt-in.
-var preference = regexp.MustCompile(`(?i)^(ja|en)(?:-[a-z0-9]{1,8})*(?:[ \t]*;[ \t]*q=(0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?))?$`)
+var preference = regexp.MustCompile(`(?i)^([a-z]{1,8})(?:-[a-z0-9]{1,8})*(?:[ \t]*;[ \t]*q=(0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?))?$`)
 
 func language(r *http.Request) string {
 	choices := r.CookiesNamed("flint-language")
-	if len(choices) == 1 && (choices[0].Value == "ja" || choices[0].Value == "en") {
+	if len(choices) == 1 && identity.SupportedLanguage(choices[0].Value) {
 		return choices[0].Value
 	}
 	selected, best := "en", 0
 	for _, header := range r.Header.Values("Accept-Language") {
 		for part := range strings.SplitSeq(header, ",") {
 			match := preference.FindStringSubmatch(strings.Trim(part, " \t"))
-			if match == nil {
+			if match == nil || !identity.SupportedLanguage(strings.ToLower(match[1])) {
 				continue
 			}
 			quality := 1000

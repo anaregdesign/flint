@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/anaregdesign/flint/server/internal/identity"
 )
 
 const (
@@ -26,7 +28,7 @@ var (
 	identifier = regexp.MustCompile(`^[a-zA-Z0-9._~-]{1,128}$`)
 	dnsLabel   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	scopeNames = []string{"openid", "email", "profile"}
-	claimNames = []string{"email", "email_verified", "nickname", "preferred_username", "picture", "locale", "zoneinfo"}
+	claimNames = []string{"email", "email_verified", "nickname", "picture", "locale", "zoneinfo"}
 	errClients = errors.New("invalid OIDC client registry")
 )
 
@@ -127,7 +129,7 @@ func readClients(path string) (clientFile, error) {
 	seen := map[string]bool{}
 	owners := map[string]string{}
 	for _, c := range f.Clients {
-		if c == nil || !c.valid() || seen[c.ID] || owners[c.sector] != "" && owners[c.sector] != c.Owner {
+		if c == nil || !c.validFileEntry() || seen[c.ID] || owners[c.sector] != "" && owners[c.sector] != c.Owner {
 			return f, errClients
 		}
 		seen[c.ID] = true
@@ -136,11 +138,22 @@ func readClients(path string) (clientFile, error) {
 	return f, nil
 }
 
+// A Web-managed registration must keep its exact file baseline. Validate
+// effective claims, then let reconcile check the original fingerprint before
+// accepting a legacy file entry. Admin writes always use valid directly.
+func (c *client) validFileEntry() bool {
+	original := c.Claims
+	c.Claims = identity.WithoutRetiredClaim(original)
+	valid := c.valid() && (len(original) == len(c.Claims) || slices.Contains(c.scopes, "profile"))
+	c.Claims = original
+	return valid
+}
+
 func claimScope(claim string) string {
 	switch claim {
 	case "email", "email_verified":
 		return "email"
-	case "nickname", "preferred_username", "picture", "locale", "zoneinfo":
+	case "nickname", "picture", "locale", "zoneinfo":
 		return "profile"
 	default:
 		return ""

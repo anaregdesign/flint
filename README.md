@@ -17,17 +17,19 @@ Flint uses one [Flashlight database](docs/flashlight.md) per issuer. Leave `FLIN
 
 Open [the sign-in page](https://localhost:8443/login) and use [Mailpit](http://localhost:8025) for test addresses. A passkey is required for sign-in. You can optionally type an email or [choose a saved address](web/README.md#sign-in-email) first. Stop the foreground command to discard the test database and credentials. The [local client example](docs/integration.md) requires a separate relying party.
 
-For the first administrator, keep the fixture running and follow [local administrator enrollment](deploy/compose/README.md#enroll-the-local-administrator). Use the private setup link, register a passkey and sign in to [Administration](https://localhost:8443/admin). A public signup always creates an ordinary account. The language switch changes the interface and future email requests between Japanese and English.
+For the first administrator, keep the fixture running and follow [local administrator enrollment](deploy/compose/README.md#enroll-the-local-administrator). Use the private setup link, register a passkey and sign in to [Administration](https://localhost:8443/admin). A public signup always creates an ordinary account. The language switch changes the interface and future email requests between Japanese, English, Spanish and French. Profile language and time zone are optional preferences. Search by language name, city or current UTC offset at **Account → Profile**.
 
 Flint is the project name. The local issuer starts as **Anareg ID** with the Night theme. In [Administration → Appearance](https://localhost:8443/admin/appearance), preview a new display name and choose Night, Dawn, Harbor or Sakura. The default typeface is sans-serif, with Gothic fonts for Japanese.
+
+Use **Administration → Mail settings** to configure the sender and verified STARTTLS relay with a fresh passkey check. [Review the upgrade and delivery notes](docs/operations.md#change-mail-settings) before changing an existing issuer.
 
 ## Container releases
 
 The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. Pull an exact version with Docker.
 
 ```sh
-docker pull ghcr.io/anaregdesign/flint:v0.2.0
-docker buildx imagetools inspect ghcr.io/anaregdesign/flint:v0.2.0
+docker pull ghcr.io/anaregdesign/flint:v0.3.0
+docker buildx imagetools inspect ghcr.io/anaregdesign/flint:v0.3.0
 ```
 
 Use the index digest from the inspection output for a [Kubernetes deployment](deploy/kubernetes/README.md). The disposable Compose fixture uses a separate `:local` image. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.

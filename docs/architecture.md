@@ -20,6 +20,7 @@ flint/
 │   │   ├── oidc/
 │   │   ├── webauthn/
 │   │   ├── flashlightstore/
+│   │   ├── outbound/
 │   │   ├── mail/
 │   │   ├── httpserver/
 │   │   └── metrics/
@@ -68,7 +69,8 @@ The service follows [Flashlight](https://github.com/anaregdesign/flashlight)'s d
 | `oidc` | Manage approved clients, sectors and consent. Validate protocol requests, implement Discovery, authorization, token exchange, UserInfo, JWT signing and JWKS publication. Delegate identity decisions to `identity`. |
 | `webauthn` | Validate registration and assertion evidence for passkeys. |
 | `flashlightstore` | Implement identity persistence through the Flashlight Go SDK. Own document encodings, guarded operations and storage error mapping. |
-| `mail` | Render Japanese and English mail using the queued language and send over verified STARTTLS. |
+| `outbound` | Check resolved destinations for administrator-supplied SMTP hosts and sector manifests. |
+| `mail` | Render mail in the queued language and send over verified STARTTLS using the settings captured for the current lease. |
 | `httpserver` | Route protocol endpoints and UI requests, enforce browser and operator boundaries, authorize administrator transactions, select language, serve assets and handle readiness. |
 | `metrics` | Expose Prometheus metrics without personal data or unbounded identifiers in labels. |
 

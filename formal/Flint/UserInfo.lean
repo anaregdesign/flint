@@ -83,6 +83,12 @@ theorem claim_mapping (claim : Claim) :
   | profile f => cases f <;> rfl
   | _ => rfl
 
+theorem retired_name_excluded (claim : Claim) : claim.name ≠ "preferred_username" := by
+  intro retired
+  have scope := claim_mapping claim
+  rw [retired] at scope
+  contradiction
+
 theorem exact_consent (ok : extra v t c = some value) :
     subject v t = some t.idSub ∧ c.scope ∈ t.grant.scopes ∧ c.name ∈ t.grant.personal ∧
     (t.consentRequired = true ∨ (v.approval t.issuer t.client).thirdParty = true →

@@ -219,10 +219,19 @@ func TestAuditPageFiltersAndExpiration(t *testing.T) {
 }
 
 func TestFailedMailRetryPreservesOriginalLinkAndLanguage(t *testing.T) {
+	for _, language := range []string{"ja", "en", "es", "fr"} {
+		t.Run(language, func(t *testing.T) {
+			failedMailRetry(t, language)
+		})
+	}
+}
+
+func failedMailRetry(t *testing.T, language string) {
+	t.Helper()
 	f := newLifecycle(t)
 	var outcomes []bool
 	f.s.OnDelivery = func(ok bool) { outcomes = append(outcomes, ok) }
-	f.ok(f.s.RequestLink(identity.WithLanguage(f.ctx, "ja"), "signup", "private@example.test", "", ""))
+	f.ok(f.s.RequestLink(identity.WithLanguage(f.ctx, language), "signup", "private@example.test", "", ""))
 	f.now = f.now.Add(time.Second)
 	f.outage = true
 	if err := f.s.Sweep(f.ctx, f); !errors.Is(err, identity.ErrUnavailable) {
@@ -263,7 +272,7 @@ func TestFailedMailRetryPreservesOriginalLinkAndLanguage(t *testing.T) {
 	f.rejected(f.s.RetryMail(f.s.Begin(f.ctx), msg.ID))
 	f.outage = false
 	got := f.delivered("signup")
-	if got.Language != "ja" || !got.Deadline.Equal(msg.Deadline) || len(outcomes) != 2 || outcomes[0] || !outcomes[1] {
+	if got.Language != language || !got.Deadline.Equal(msg.Deadline) || len(outcomes) != 2 || outcomes[0] || !outcomes[1] {
 		t.Fatal("delivery changed language, expiry or outcome tracking")
 	}
 	_, err = f.s.Verify(f.ctx, "signup", got.Token)

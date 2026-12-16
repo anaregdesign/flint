@@ -135,7 +135,7 @@ func spa(mux *http.ServeMux, dir string) error {
 		w.Header().Set("Content-Security-Policy", rules)
 		_, _ = w.Write(data)
 	}
-	for _, route := range []string{"/{$}", "/login", "/signup", "/recovery", "/verify-email", "/consent", "/account", "/account/profile", "/account/passkeys", "/account/apps", "/logout", "/setup", "/admin", "/admin/users", "/admin/users/{id}", "/admin/clients", "/admin/sectors", "/admin/administrators", "/admin/audit", "/admin/system", "/admin/appearance", "/admin/mail", "/admin/keys"} {
+	for _, route := range []string{"/{$}", "/login", "/signup", "/recovery", "/verify-email", "/consent", "/account", "/account/profile", "/account/passkeys", "/account/apps", "/logout", "/setup", "/admin", "/admin/users", "/admin/users/{id}", "/admin/clients", "/admin/sectors", "/admin/administrators", "/admin/audit", "/admin/system", "/admin/appearance", "/admin/mail", "/admin/smtp", "/admin/keys"} {
 		mux.HandleFunc("GET "+route, page)
 	}
 	file := func(w http.ResponseWriter, r *http.Request) {

@@ -8,12 +8,11 @@ Existing values and nonempty edits are validated values supplied by the user.
 namespace Flint.UserData
 
 inductive Field where
-  | nickname | preferredUsername | picture | locale | zoneinfo
+  | nickname | picture | locale | zoneinfo
   deriving DecidableEq
 
 def Field.name : Field → String
   | .nickname => "nickname"
-  | .preferredUsername => "preferred_username"
   | .picture => "picture"
   | .locale => "locale"
   | .zoneinfo => "zoneinfo"
@@ -27,7 +26,7 @@ def edit (p : Profile) (field : Field) (input : Option String) : Profile :=
 
 /-- Empty fields are absent. An empty profile needs no document. -/
 def sparse (p : Profile) : Option Profile :=
-  if [Field.nickname, .preferredUsername, .picture, .locale, .zoneinfo].any
+  if [Field.nickname, .picture, .locale, .zoneinfo].any
       (fun f => (p f).isSome) then some p else none
 
 theorem no_defaults (p : Profile) : sparse p = none ↔ ∀ f, p f = none := by
@@ -36,6 +35,20 @@ theorem no_defaults (p : Profile) : sparse p = none ↔ ∀ f, p f = none := by
     cases f <;> simp [sparse] at h <;> simp_all
   · intro h
     simp [sparse, h]
+
+/-- A legacy document is read through the current typed set of fields. -/
+def project (fields : String → Option String) : Profile := fun f => fields f.name
+
+theorem legacy_ignored (fields : String → Option String) (v : Option String) :
+    project (fun key => if key = "preferred_username" then v else fields key) =
+      project fields := by
+  funext f
+  cases f <;> rfl
+
+theorem legacy_only_removed (v : Option String) :
+    sparse (project (fun key => if key = "preferred_username" then v else none)) = none := by
+  rw [legacy_ignored (fun _ => none), no_defaults]
+  exact fun _ => rfl
 
 theorem edit_exact (p : Profile) (field : Field) (input : Option String) :
     edit p field input field = input.filter (· != "") ∧

@@ -13,4 +13,5 @@ import Flint.Administration
 import Flint.AdminStorage
 import Flint.ClientAdmin
 import Flint.Localization
+import Flint.MailSettings
 import Flint.Appearance

@@ -34,6 +34,8 @@ func (h *server) registerAdmin(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/clients", h.admin)
 	mux.HandleFunc("POST /api/admin/clients", h.admin)
 	mux.HandleFunc("POST /api/admin/appearance", h.admin)
+	mux.HandleFunc("GET /api/admin/smtp", h.admin)
+	mux.HandleFunc("POST /api/admin/smtp", h.admin)
 }
 
 func (h *server) recordFailure(ctx context.Context, actor, target, action string, err error) {
@@ -78,6 +80,11 @@ func (h *server) admin(w http.ResponseWriter, r *http.Request) {
 	var read adminRead
 	var change identity.AdminCommand
 	var client oidc.ClientCommand
+	smtp := r.URL.Path == "/api/admin/smtp"
+	var mailSetting struct {
+		identity.SMTPChange
+		Proof string `json:"proof"`
+	}
 	var settings struct {
 		identity.Appearance
 		Proof string `json:"proof"`
@@ -85,6 +92,8 @@ func (h *server) admin(w http.ResponseWriter, r *http.Request) {
 	var action, proof string
 	var input any = &read
 	switch {
+	case smtp:
+		input = &mailSetting
 	case appearance:
 		input = &settings
 	case clients:
@@ -101,6 +110,8 @@ func (h *server) admin(w http.ResponseWriter, r *http.Request) {
 	}
 	var actor, target string
 	switch {
+	case smtp:
+		proof, action, target = mailSetting.Proof, "smtp", "smtp"
 	case appearance:
 		proof, action, target = settings.Proof, "appearance", "appearance"
 	case clients:
@@ -138,6 +149,10 @@ func (h *server) admin(w http.ResponseWriter, r *http.Request) {
 		}
 		var result any = struct{}{}
 		switch {
+		case smtp && write:
+			result, err = admin.SetSMTP(mailSetting.SMTPChange)
+		case smtp:
+			result, err = admin.SMTP()
 		case appearance:
 			result, err = admin.SetAppearance(settings.Appearance)
 		case clients && h.clients == nil:

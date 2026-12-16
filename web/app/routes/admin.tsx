@@ -1,13 +1,14 @@
 import { useState } from "react";
 import { Link, NavLink, Outlet, isRouteErrorResponse } from "react-router";
 import {
-  ArrowLeft, Blocks, ChevronDown, History, KeyRound, LayoutDashboard, Mail, Network, Palette,
+  ArrowLeft, Blocks, ChevronDown, History, KeyRound, LayoutDashboard, Mail, Send, Network, Palette,
   Settings2, ShieldCheck, UsersRound,
 } from "lucide-react";
 import { Brand } from "~/components/shared/Brand";
 import { LanguageSwitch } from "~/components/shared/LanguageSwitch";
 import { administrator } from "~/lib/client/usecase/administration";
 import { useLanguage } from "~/lib/client/usecase/localization";
+import { mailText } from "~/lib/client/usecase/mailText";
 import type { Route } from "./+types/admin";
 import "~/styles/administration.css";
 
@@ -19,6 +20,7 @@ const navigation = [
   ["sectors", "Sectors", Network],
   ["audit", "Audit log", History],
   ["mail", "Mail queue", Mail],
+  ["smtp", null, Send],
   ["keys", "Signing keys", KeyRound],
   ["appearance", "Appearance", Palette],
   ["system", "System", Settings2],
@@ -29,7 +31,7 @@ export function clientLoader({ request }: Route.ClientLoaderArgs) {
 }
 
 export default function Administration({ loaderData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [open, setOpen] = useState(false);
   return (
     <div className="admin">
@@ -48,7 +50,7 @@ export default function Administration({ loaderData }: Route.ComponentProps) {
           <nav id="admin-nav" className={open ? "expanded" : ""} aria-label={t("Administration")}>
             {navigation.map(([path, title, Icon]) => (
               <NavLink key={path} to={path || "."} end={!path} onClick={() => setOpen(false)}>
-                <Icon size={18} aria-hidden />{t(title)}
+                <Icon size={18} aria-hidden />{title ? t(title) : mailText(language).title}
               </NavLink>
             ))}
           </nav>

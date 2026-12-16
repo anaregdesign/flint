@@ -461,10 +461,10 @@ func TestSparseProfile(t *testing.T) {
 	if f.exists(k) {
 		t.Fatal("profile created at signup")
 	}
-	for field, value := range map[string]string{"name": "Mika", "picture": "http://example.org/image", "nickname": "line\nbreak", "zoneinfo": "Unknown/City", "locale": "!"} {
+	for field, value := range map[string]string{"name": "Mika", "preferred_username": "mika", "picture": "http://example.org/image", "nickname": "line\nbreak", "zoneinfo": "Unknown/City", "locale": "!"} {
 		f.rejected(f.s.EditProfile(f.ctx, sid, map[string]string{field: value}))
 	}
-	f.ok(f.s.EditProfile(f.ctx, sid, map[string]string{"nickname": "Mika", "zoneinfo": "UTC", "locale": "ja", "picture": "https://example.org/photo", "preferred_username": ""}))
+	f.ok(f.s.EditProfile(f.ctx, sid, map[string]string{"nickname": "Mika", "zoneinfo": "Asia/Kathmandu", "locale": "fr-CA", "picture": "https://example.org/photo"}))
 	self, err := f.s.Self(f.ctx, sid)
 	f.ok(err)
 	if len(self.Profile) != 4 || self.Profile["nickname"] != "Mika" {
@@ -473,6 +473,30 @@ func TestSparseProfile(t *testing.T) {
 	f.ok(f.s.EditProfile(f.ctx, sid, map[string]string{"nickname": ""}))
 	if f.exists(k) {
 		t.Fatal("empty profile retained")
+	}
+}
+
+func TestLegacyUsernameRemovedOnAccountRead(t *testing.T) {
+	f := newLifecycle(t)
+	id := f.signup(address, "key")
+	sid := f.login(id, "key")
+	k := identity.Key("profile", id)
+	for _, fields := range []map[string]string{
+		{"preferred_username": "old"},
+		{"preferred_username": "old", "locale": "pt-BR"},
+	} {
+		tx := f.s.Begin(f.ctx)
+		f.ok(tx.Create(k, fields, time.Time{}))
+		f.ok(tx.Commit())
+		self, err := f.s.Self(f.ctx, sid)
+		f.ok(err)
+		var stored map[string]string
+		found, err := f.s.Begin(f.ctx).Get(k, &stored)
+		f.ok(err)
+		if found != (fields["locale"] != "") || len(self.Profile) != len(fields)-1 || len(stored) != len(self.Profile) ||
+			self.Profile["locale"] != fields["locale"] || stored["locale"] != fields["locale"] {
+			t.Fatal("legacy profile not retired correctly")
+		}
 	}
 }
 

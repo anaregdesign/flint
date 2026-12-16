@@ -44,11 +44,19 @@ The dashboard combines [rolling counts](admin-storage.md#bounded-discovery) from
 
 ### Change the service name and theme
 
-1. Open **Administration → Appearance** at `/admin/appearance`. Enter a [display name](configuration.md#display-name-validation) and choose a theme. Check the sign-in preview in either language. **Discard changes** restores the values you loaded.
+1. Open **Administration → Appearance** at `/admin/appearance`. Enter a [display name](configuration.md#display-name-validation) and choose a theme. Check the sign-in preview in any supported language. **Discard changes** restores the values you loaded.
 2. Choose **Verify and save** and verify your passkey. The issuer stores both settings together in Flashlight. All replicas use the saved settings without a restart. If another administrator saved first, reload the page, review the current settings and reapply any changes you still want.
 3. Open a fresh sign-in page to check the result. The new name also appears in new passkey registration prompts. Existing passkeys keep working. The issuer URL, RP ID, client names, accounts and pairwise subjects stay the same.
 
-Each outgoing message keeps the service name and [language](localization.md) selected when queued, including on retry. The name appears in the `From` header alongside the configured sender address. Older messages queued without a name use `FLINT_RP_NAME`. A retry keeps its original deadline.
+### Change mail settings
+
+Open **Administration → Mail settings**. Enter the From mailbox, optional sender name, SMTP host, port and minimum TLS version. Use a verified STARTTLS relay. Choose whether to keep credentials, replace the password or use unauthenticated relay access. Verify with a passkey to save. Saving confirms the settings transaction only. Test delivery using a mailbox you control. Use **Restore startup settings** and verify again to remove overrides.
+
+Each queued message retains its sender, [language](localization.md) and original deadline. Empty sender names follow the service name at enqueue. Older messages without a sender snapshot use startup defaults for the missing values. Review pending deliveries before changing relays. The next attempt uses the current relay and credentials. Check that the relay accepts the original sender.
+
+### Upgrade to v0.3.0
+
+Back up the issuer, configuration and encryption keys. Drain older replicas before starting the new version. The first startup upgrades the OIDC registry to `registry-v2` and prevents previous OIDC readers from using the upgraded policy. Keep pinned file baselines unchanged and check [retired claims](client-administration.md#retiring-preferred_username). Clients must tolerate an absent `preferred_username`. Restart interrupted authorization flows. Verify readiness before routing traffic. Rolling back the image alone cannot reverse this migration. Follow the restore procedure with a compatible backup and a new history if rollback is necessary.
 
 ## Delivery and cleanup
 

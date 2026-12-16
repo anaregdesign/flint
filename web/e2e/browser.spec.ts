@@ -134,17 +134,66 @@ test("withdraw an app's consent and revalidate the empty list", async ({ page })
 test("language fallback preserves form input, preference and profile locale", async ({ page }) => {
   await page.goto("/signup");
   await page.getByLabel("Email address").fill(account.email);
-  await page.getByRole("button", { name: "日本語" }).click();
+  await page.locator("select[data-language]").selectOption("ja");
   await expect(page.getByLabel("メールアドレス")).toHaveValue(account.email);
   await expect(page.locator("html")).toHaveAttribute("lang", "ja");
   await page.reload();
   await expect(page.getByRole("heading", { name: "アカウントを作成" })).toBeVisible();
   await page.goto("/account/profile");
-  await expect(page.getByLabel("言語タグ")).toHaveValue("");
-  await page.getByLabel("言語タグ").fill("fr-CA");
-  await page.getByRole("button", { name: "English" }).click();
-  await expect(page.getByLabel("Language tag")).toHaveValue("fr-CA");
+  await expect(page.getByRole("combobox", { name: "言語タグ" })).toHaveValue("");
+  await page.getByRole("combobox", { name: "言語タグ" }).fill("fr-CA");
+  await page.locator("select[data-language]").selectOption("en");
+  await expect(page.getByRole("combobox", { name: "Language tag" })).toHaveValue("fr-CA");
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
+});
+
+test("profile offers searchable language names, cities and UTC offsets and can be cleared", async ({ page }) => {
+  const saves: unknown[] = [];
+  await page.route("**/api/profile", async route => {
+    saves.push(route.request().postDataJSON());
+    await route.fulfill({ json: {} });
+  });
+  await page.goto("/account/profile");
+  const locale = page.getByRole("combobox", { name: "Language tag" });
+  const zone = page.getByRole("combobox", { name: "Time zone" });
+  const save = page.getByRole("button", { name: "Save profile" });
+  await expect(page.locator('[name="preferred_username"]')).toHaveCount(0);
+  await expect(locale).toHaveValue("");
+  await expect(zone).toHaveValue("");
+  await locale.fill("português");
+  await page.getByRole("option", { name: /pt-BR/ }).click();
+  await expect(locale).toHaveValue("pt-BR");
+  await zone.fill("new york");
+  await zone.press("ArrowDown");
+  await zone.press("Enter");
+  await expect(zone).toHaveValue("America/New_York");
+  await zone.fill("UTC+5:45");
+  await page.getByRole("option", { name: /Kathmandu/ }).click();
+  await save.click();
+  await expect(page.getByText("Profile saved.")).toBeVisible();
+  expect(saves).toEqual([{ profile: { locale: "pt-BR", zoneinfo: "Asia/Kathmandu" } }]);
+  await locale.fill("not a language");
+  await locale.press("Tab");
+  await expect(locale).toHaveAttribute("aria-invalid", "true");
+  await save.click();
+  await expect(locale).toBeFocused();
+  await locale.fill("");
+  await zone.fill("");
+  await save.click();
+  await expect.poll(() => saves).toEqual([{ profile: { locale: "pt-BR", zoneinfo: "Asia/Kathmandu" } }, { profile: {} }]);
+});
+
+test("profile keeps existing values not in the picker when editing a nickname", async ({ page }) => {
+  const profile = { locale: "en-NZ-x-custom", zoneinfo: "Etc/GMT+3" };
+  await page.route("**/api/account", route => route.fulfill({ json: { ...account, profile } }));
+  await page.route("**/api/profile", async route => {
+    expect(route.request().postDataJSON()).toEqual({ profile: { nickname: "Mika", ...profile } });
+    await route.fulfill({ json: {} });
+  });
+  await page.goto("/account/profile");
+  await page.getByLabel("Nickname").fill("Mika");
+  await page.getByRole("button", { name: "Save profile" }).click();
+  await expect(page.getByText("Profile saved.")).toBeVisible();
 });
 
 test("localized notices are safe and switch without consuming a second link", async ({ page }) => {
@@ -157,7 +206,7 @@ test("localized notices are safe and switch without consuming a second link", as
   await page.goto("/verify-email?purpose=signup#token=temporary");
   await page.getByRole("button", { name: "メールアドレスを確認" }).click();
   await expect(page.getByRole("alert")).toContainText("有効期限切れ");
-  await page.getByRole("button", { name: "English" }).click();
+  await page.locator("select[data-language]").selectOption("en");
   await expect(page.getByRole("alert")).toContainText("expired");
   await expect(page.getByText(/never disclose/)).toHaveCount(0);
   expect(calls).toBe(1);
@@ -319,4 +368,73 @@ test("unreadable or blocked storage still permits login without an email", async
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(page.getByRole("alert")).toContainText("Try another passkey");
   expect(sent).toEqual([{ mode: "login" }]);
+});
+
+test("Spanish and French cover setup, consent, errors and administration without losing the flow", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.goto("/login?flow=f");
+  await page.getByRole("combobox", { name: "Display language" }).selectOption("es");
+  await expect(page.locator("html")).toHaveAttribute("lang", "es");
+  await expect(page.getByText("Inicia sesión en Anareg ID", { exact: false })).toBeVisible();
+  await fits(page);
+  await page.getByRole("link", { name: "Crear una cuenta" }).click();
+  await expect(page).toHaveURL("/signup?flow=f");
+  await page.getByLabel("Correo electrónico").fill(account.email);
+  await page.getByRole("combobox", { name: "Idioma de la interfaz" }).selectOption("fr");
+  await expect(page.getByLabel("Adresse e-mail")).toHaveValue(account.email);
+  await page.route("**/api/signup", route => route.fulfill({ status: 429, json: {} }));
+  await page.getByRole("button", { name: "Envoyer le lien de confirmation" }).click();
+  await expect(page.getByRole("alert")).toContainText("Trop de tentatives");
+  await page.goto("/consent?flow=f");
+  await expect(page.locator("h1")).toContainText("Se connecter à " + client.client_name);
+  await expect(page.getByText(account.email)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Autoriser et continuer" })).toBeVisible();
+  await fits(page);
+  await page.goto("/account/passkeys");
+  await page.getByRole("button", { name: "Supprimer la clé d’accès 1" }).click();
+  await expect(page.getByRole("dialog")).toContainText(account.passkeys[0].id.slice(0, 12));
+  await fits(page);
+  await page.keyboard.press("Escape");
+  await page.goto("/setup#grant=one-use");
+  await expect(page).toHaveURL("/setup");
+  await expect(page.locator("h1")).toContainText("Configurer le premier compte administrateur");
+  await page.getByRole("combobox", { name: "Langue d’affichage" }).selectOption("es");
+  await expect(page.getByRole("button", { name: "Crear llave de acceso" })).toBeVisible();
+  await fits(page);
+  await page.route("**/api/account", route => route.fulfill({ json: { ...account, admin: true } }));
+  await page.route("**/api/admin/read", route => route.fulfill({ json: { items: [] } }));
+  await page.goto("/admin/users");
+  await expect(page.locator("h1")).toHaveText("Usuarios");
+  await expect(page.getByRole("button", { name: "Buscar" })).toBeVisible();
+  await fits(page);
+  await page.getByRole("combobox", { name: "Idioma de la interfaz" }).selectOption("fr");
+  await expect(page.locator("h1")).toHaveText("Utilisateurs");
+  await expect(page.getByRole("button", { name: "Rechercher" })).toBeVisible();
+  await fits(page);
+});
+
+test("mail settings keep credentials private when editing a relay", async ({ page }, testInfo) => {
+  await page.route("**/api/account", route => route.fulfill({ json: { ...account, admin: true } }));
+  await page.route("**/api/admin/smtp", route => route.fulfill({ json: {
+    host: "relay.example.org", port: 587, version: "current", minimum_tls: "1.2", from: "notice@example.org",
+    display_name: "Example", username: "notifications", has_password: true, overridden: true,
+  } }));
+  await page.goto("/admin/smtp");
+  await expect(page.getByLabel("SMTP host")).toHaveValue("relay.example.org");
+  await page.screenshot({ path: testInfo.outputPath("mail-settings.png"), fullPage: true });
+  await page.setViewportSize({ width: 320, height: 680 });
+  for (const lang of ["ja", "fr", "es", "en"]) {
+    await page.locator("select[data-language]").selectOption(lang);
+    await expect(page.locator("html")).toHaveAttribute("lang", lang);
+    await fits(page);
+  }
+  await page.getByLabel("Port", { exact: true }).fill("2525");
+  await expect(page.getByRole("button", { name: "Verify and save" })).toBeDisabled();
+  await page.getByRole("combobox", {name: "Authentication", exact: true}).selectOption("replace");
+  await expect(page.getByLabel("New SMTP password")).toHaveValue("");
+  await expect(page.getByLabel("New SMTP password")).toHaveAttribute("type", "password");
+  await page.getByRole("combobox", {name: "Authentication", exact: true}).selectOption("clear");
+  await expect(page.getByLabel("Username", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("New SMTP password")).toHaveCount(0);
+  await fits(page);
 });

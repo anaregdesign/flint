@@ -58,12 +58,16 @@ An email address is the only personal detail the user must enter at signup. The 
 | Pending signup | Opaque account ID, proposed address and provisioning role until activation or expiry. Public signup always creates an ordinary account. |
 | Active or suspended account | Opaque account ID, current verified email, account status, Flint administrator flag, security epoch and current credential references. Derive email verification from activation and verified address changes. |
 | Passkeys | An opaque WebAuthn user handle and the credential records needed for verification, including credential IDs and public keys. Private keys, biometrics and device PINs stay outside Flint. [WebAuthn credential record](https://www.w3.org/TR/webauthn-3/#credential-record) |
-| Optional profile | Only values explicitly supplied by the account holder for the five fields below. Omit unset fields and remove the profile when its last value is cleared. |
+| Optional profile | Only values explicitly supplied by the account holder for the four fields below. Omit unset fields and remove the profile when its last value is cleared. |
 | Related records | Pairwise bindings and non-reuse reservations, applicable client consent, time-limited authorization state, and the audit and recovery evidence required below. |
 
 ### Optional profile
 
-Support `nickname` for display, `preferred_username` as a non-unique suggestion, `picture` as a user-supplied HTTPS URL only, `locale` as a language tag and `zoneinfo` as a time zone name. Do not fetch or store image bytes. Validate values before saving. Clearing a field or submitting an empty string removes the field. Never derive defaults from the mailbox, browser or device. Never use a profile value for login, account linking or ownership.
+Support `nickname` for display, `picture` as a user-supplied HTTPS URL only, `locale` as a language tag and `zoneinfo` as a time zone name. Do not fetch or store image bytes. Validate values before saving. Clearing a field or submitting an empty string removes the field. Never derive defaults from the mailbox, browser or device. Never use a profile value for login, account linking or ownership.
+
+[Issue #41](https://github.com/anaregdesign/flint/issues/41) retires `preferred_username`. Reject edits to this field. Exclude it from self-service and administrator views, discovery, consent and UserInfo, including under previously issued tokens. Remove the stored value on the next successful self read or profile write. Delete the record when no values remain. See [legacy registrations](client-administration.md#retiring-preferred_username).
+
+The editor offers searchable language tags and IANA time zones. Match a language by tag, native or localized name and a zone by city or current UTC offset. Store the selected identifier. An offset changes with daylight saving and cannot identify a zone. Preserve valid existing values that are outside the offered choices. Selection is optional and independent of the four interface languages.
 
 Do not collect legal names, birth dates, gender, phone numbers, postal addresses or biographies. Applications own their public handles, bylines, permissions and content. They may use approved profile values as initial suggestions. Changes in Flint do not overwrite an application's own profile.
 
@@ -97,7 +101,7 @@ Offer an initially unchecked choice to save the address in this browser. Only wi
 
 ### UserInfo disclosure
 
-Return the pairwise `sub` on every successful UserInfo request. With `openid` alone, return only `sub`. The `email` scope can add `email` and `email_verified`. The `profile` scope can add only the five optional fields above. Keep these personal claims out of ID tokens. Omit missing claims entirely. [OIDC Core §§5.3.2 and 5.4](https://openid.net/specs/openid-connect-core-1_0.html#ScopeClaims)
+Return the pairwise `sub` on every successful UserInfo request. With `openid` alone, return only `sub`. The `email` scope can add `email` and `email_verified`. The `profile` scope can add only the four optional fields above. Keep these personal claims out of ID tokens. Omit missing claims entirely. [OIDC Core §§5.3.2 and 5.4](https://openid.net/specs/openid-connect-core-1_0.html#ScopeClaims)
 
 Resolve the presented token to its stored issuer, client, account, epoch, sector, subject, grant, expiry and history. Reject the entire request if the token is missing, expired or revoked, the issuer, history or account authority fails, the client is disabled or missing, or the registered sector or ledger subject no longer matches the token. Require `openid` in both the grant and current client approval.
 
@@ -147,6 +151,7 @@ The reference is [Flashlight v0.10.0](https://github.com/anaregdesign/flashlight
 | Edit a profile | Guard the active account and profile version or create the profile if absent. Remove cleared fields. Guard deletion of an empty profile against concurrent edits. |
 | Change issuer appearance | Guard the deployment, live administrator, session, fresh proof and existing settings or observed absence. Consume the proof, replace both settings, advance the revision and record the audit event. |
 | Suspend or reinstate | Guard the account, change its status and applicable epoch and record the audit event. |
+| Change mail settings | Guard deployment, administrator, session, proof and settings version or absence. Commit the proof consumption, sealed settings or reset marker, audit and receipt together. Keep secrets out of the administrative projection. |
 | Delete an account | Guard the account, replace it with its tombstone, release any email reservation, remove the bounded live credentials and record the audit event. Delete the observed profile version or check its absence with `sdk.CheckOperation(key, sdk.Exists(false))` in this batch. Recompute on conflict. Reserve enough transaction capacity even at the credential limit. |
 
 Never reissue a consumed grant key, a retired credential ID or an expired token handle. Retain a durable non-reuse reservation or use an equivalent non-repeating allocator. An absence check alone cannot establish that a key never existed. Use independent, unguessable secrets. Store one-use grants, pending transactions and sessions in shared state. No replica relies on a sticky browser connection.
@@ -161,10 +166,10 @@ Never reissue a consumed grant key, a retired credential ID or an expired token 
 
 [Issue #23](https://github.com/anaregdesign/flint/issues/23) adds four normative sections. These are part of this contract.
 
-- [Administration](administration.md) defines first administrator activation, protected role transitions, account controls, issuer appearance and monitoring. User-facing account events preserve role. Administrator actions require independent current authorization and every administrative write from the browser requires fresh passkey evidence.
+- [Administration](administration.md) defines first administrator activation, protected role transitions, account controls, issuer appearance, mail settings and monitoring. User-facing account events preserve role. Administrator actions require independent current authorization and every administrative write from the browser requires fresh passkey evidence.
 - [Client administration](client-administration.md) specifies live registration, sector ownership, key visibility and durable revocation. Disablement and explicit revocation invalidate prior access tokens even after re-enablement.
 - [Administrative storage](admin-storage.md) specifies paginated discovery, guarded results, delivery retries and the initial offline roster census. Live authority always uses primary reads and version guards.
-- [Language selection](localization.md) specifies Japanese and English Web and mail experiences. Protocol values, subjects and the optional profile remain independent of presentation.
+- [Language selection](localization.md) specifies Japanese, English, Spanish and French Web and mail experiences. Protocol values, subjects and the optional profile remain independent of presentation.
 
 ## Operations and release acceptance
 
