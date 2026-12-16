@@ -2,6 +2,7 @@ package mail
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
@@ -32,8 +33,14 @@ func relayCertificate(t *testing.T, ip string) (tls.Certificate, string) {
 	}
 	now := time.Now()
 	cert := &x509.Certificate{
-		SerialNumber: big.NewInt(1), IPAddresses: []net.IP{net.ParseIP(ip)},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		SerialNumber: big.NewInt(1),
+		NotBefore:    now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+	}
+	if ip != "" {
+		cert.IPAddresses = []net.IP{net.ParseIP(ip)}
+		cert.BasicConstraintsValid, cert.IsCA = true, true
+	} else {
+		cert.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, pub, key)
 	if err != nil {
@@ -46,14 +53,29 @@ func relayCertificate(t *testing.T, ip string) (tls.Certificate, string) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, path
 }
 
-func localRelay(t *testing.T) *net.TCPListener {
+// Exercise real SMTP and TLS handshakes on an in-memory connection.
+func startRelay(t *testing.T, sender *SMTP, cfg identity.SMTPTransport) (net.Conn, <-chan error) {
 	t.Helper()
-	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
+	msg := identity.Message{
+		Purpose: "changed", Address: "user@example.org", Transport: &cfg,
+		From: "before@queued.example", DisplayName: "Équipe",
+		Deadline: time.Now().Add(5 * time.Second),
+	}
+	client, conn := net.Pipe()
+	t.Cleanup(func() {
+		conn.Close()
+		client.Close()
+	})
+	if err := conn.SetDeadline(msg.Deadline); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { listener.Close() })
-	return listener
+	done := make(chan error, 1)
+	go func() {
+		done <- sender.send(t.Context(), msg, func(context.Context, string, int) (net.Conn, error) {
+			return client, nil
+		})
+	}()
+	return conn, done
 }
 
 type relaySession struct {
@@ -77,12 +99,35 @@ func (r relaySession) expect(command string) {
 	}
 }
 
-func (r relaySession) receive(msg identity.Message) {
+func (r relaySession) disconnected() {
 	r.t.Helper()
+	if _, err := r.ReadLine(); !errors.Is(err, io.EOF) {
+		r.t.Fatalf("expected disconnect without fallback (read error %v)", err)
+	}
+}
+
+func (r relaySession) startTLS() {
+	r.t.Helper()
+	r.reply("220 relay.example ready")
 	r.expect("EHLO queued.example")
-	r.reply("250-relay.example\r\n250 AUTH PLAIN")
-	r.expect("AUTH PLAIN " + base64.StdEncoding.EncodeToString([]byte("\x00lease\x00lease-test")))
-	r.reply("235 authenticated")
+	r.reply("250-relay.example\r\n250-STARTTLS\r\n250 AUTH PLAIN")
+	r.expect("STARTTLS")
+}
+
+func (r relaySession) login(cfg identity.SMTPTransport) {
+	r.t.Helper()
+	r.reply("220 r.example ready")
+	r.expect("EHLO queued.example")
+	r.reply("250-r.example\r\n250 AUTH PLAIN LOGIN")
+	r.expect("AUTH LOGIN")
+	r.reply("334 VXNlcm5hbWU6")
+	r.expect(base64.StdEncoding.EncodeToString([]byte(cfg.Username)))
+	r.reply("334 UGFzc3dvcmQ6")
+	r.expect(base64.StdEncoding.EncodeToString([]byte(cfg.Password)))
+}
+
+func (r relaySession) receive() {
+	r.t.Helper()
 	r.expect("MAIL FROM:<before@queued.example>")
 	r.reply("250 accepted")
 	r.expect("RCPT TO:<user@example.org>")
@@ -98,12 +143,13 @@ func (r relaySession) receive(msg identity.Message) {
 		r.t.Fatal(err)
 	}
 	from, err := record.Header.AddressList("From")
-	if err != nil || len(from) != 1 || from[0].Name != msg.DisplayName || from[0].Address != msg.From {
+	if err != nil || len(from) != 1 || from[0].Name != "Équipe" || from[0].Address != "before@queued.example" {
 		r.t.Fatal("sender snapshot missing in MIME header")
 	}
 	r.reply("250 queued")
 	r.expect("QUIT")
 	r.reply("221 bye")
+	r.disconnected()
 }
 
 func TestSMTPTransport(t *testing.T) {
@@ -125,9 +171,8 @@ func TestSMTPTransport(t *testing.T) {
 		{"STARTTLS unavailable", "1.2", 0, cert, trust, "reject"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			listener := localRelay(t)
 			sender, err := New(config.Runtime{
-				SMTPAddr: listener.Addr().String(), SMTPCA: tc.ca,
+				SMTPAddr: "127.0.0.1:587", SMTPCA: tc.ca,
 				From: "startup@example.org", User: "startup", Password: "startup-test",
 			})
 			if err != nil {
@@ -138,34 +183,12 @@ func TestSMTPTransport(t *testing.T) {
 			cfg := sender.Defaults()
 			cfg.MinimumTLS, cfg.Username, cfg.Password = tc.minimum, "lease", "lease-test"
 			cfg.From = "later@example.org"
-			msg := identity.Message{
-				Purpose: "changed", Address: "user@example.org", Transport: &cfg,
-				From: "before@queued.example", DisplayName: "Équipe",
-				Deadline: time.Now().Add(5 * time.Second),
-			}
-			if err := listener.SetDeadline(msg.Deadline); err != nil {
-				t.Fatal(err)
-			}
-			done := make(chan error, 1)
-			go func() { done <- sender.Send(t.Context(), msg) }()
-			conn, err := listener.Accept()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer conn.Close()
-			if err := conn.SetDeadline(msg.Deadline); err != nil {
-				t.Fatal(err)
-			}
+			conn, done := startRelay(t, sender, cfg)
 			relay := relaySession{t, textproto.NewConn(conn)}
-			relay.reply("220 relay.example ready")
-			relay.expect("EHLO queued.example")
-			relay.reply("250-relay.example\r\n250-STARTTLS\r\n250 AUTH PLAIN")
-			relay.expect("STARTTLS")
+			relay.startTLS()
 			if tc.maximum == 0 {
 				relay.reply("454 TLS unavailable")
-				if _, err := relay.ReadLine(); !errors.Is(err, io.EOF) {
-					t.Fatalf("expected disconnect without plaintext fallback (read error %v)", err)
-				}
+				relay.disconnected()
 				if err := <-done; err == nil {
 					t.Fatal("accepted plaintext transport")
 				}
@@ -194,7 +217,12 @@ func TestSMTPTransport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			relaySession{t, textproto.NewConn(secure)}.receive(msg)
+			relay = relaySession{t, textproto.NewConn(secure)}
+			relay.expect("EHLO queued.example")
+			relay.reply("250-relay.example\r\n250 AUTH PLAIN LOGIN")
+			relay.expect("AUTH PLAIN " + base64.StdEncoding.EncodeToString([]byte("\x00lease\x00lease-test")))
+			relay.reply("235 authenticated")
+			relay.receive()
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
@@ -203,18 +231,162 @@ func TestSMTPTransport(t *testing.T) {
 }
 
 func TestSMTPRefusesUnconfiguredLoopback(t *testing.T) {
-	startup, other := localRelay(t), localRelay(t)
-	sender, err := New(config.Runtime{SMTPAddr: startup.Addr().String(), From: "test@example.org"})
+	sender, err := New(config.Runtime{SMTPAddr: "127.0.0.1:587", From: "test@example.org"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := sender.Defaults()
-	cfg.Port = other.Addr().(*net.TCPAddr).Port
+	cfg.Port++
 	msg := identity.Message{
 		Purpose: "changed", Address: "user@example.org", DisplayName: "Test",
 		Transport: &cfg, Deadline: time.Now().Add(time.Second),
 	}
 	if err := sender.Send(t.Context(), msg); err == nil || !strings.Contains(err.Error(), "private relay requires operator configuration") {
 		t.Fatalf("expected private relay guard, got %v", err)
+	}
+}
+
+func certPEM(cert tls.Certificate) string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]}))
+}
+
+func TestImplicitTLS(t *testing.T) {
+	server, _ := relayCertificate(t, "127.0.0.1")
+	other, trust := relayCertificate(t, "127.0.0.1")
+	sender, err := New(config.Runtime{SMTPAddr: "127.0.0.1:465", SMTPCA: trust, From: "test@example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := sender.Defaults()
+	cfg.TLSMode, cfg.Trust, cfg.CAPEM = "implicit", "custom", certPEM(server)
+	cfg.AuthMethod, cfg.Username, cfg.Password = "login", "lease@example.org", "app-password"
+
+	t.Run("custom roots and LOGIN", func(t *testing.T) {
+		conn, done := startRelay(t, sender, cfg)
+		secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{server}})
+		relay := relaySession{t, textproto.NewConn(secure)}
+		relay.login(cfg)
+		relay.reply("235 authenticated")
+		relay.receive()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	// Only the initial trust pool accepts other. Neither of these
+	// overrides may fall back to that pool.
+	for _, trust := range []string{"system", "custom"} {
+		t.Run(trust+" excludes startup CA", func(t *testing.T) {
+			attempt := cfg
+			attempt.Trust = trust
+			if trust == "system" {
+				attempt.CAPEM = ""
+			}
+			conn, done := startRelay(t, sender, attempt)
+			secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{other}})
+			if err := secure.Handshake(); err == nil {
+				t.Fatal("unexpected TLS handshake")
+			}
+			var certErr *tls.CertificateVerificationError
+			if err := <-done; !errors.As(err, &certErr) {
+				t.Fatalf("expected peer certificate rejection, got %v", err)
+			}
+		})
+	}
+}
+
+func TestSMTPClientCertificate(t *testing.T) {
+	server, trust := relayCertificate(t, "127.0.0.1")
+	client, _ := relayCertificate(t, "")
+	key, err := x509.MarshalPKCS8PrivateKey(client.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender, err := New(config.Runtime{SMTPAddr: "127.0.0.1:587", SMTPCA: trust, From: "test@example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := sender.Defaults()
+	cfg.ClientCertPEM, cfg.ClientKeyPEM = certPEM(client), string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))
+	for _, request := range []tls.ClientAuthType{tls.RequireAndVerifyClientCert, tls.NoClientCert} {
+		t.Run(request.String(), func(t *testing.T) {
+			conn, done := startRelay(t, sender, cfg)
+			relay := relaySession{t, textproto.NewConn(conn)}
+			relay.startTLS()
+			relay.reply("220 begin TLS")
+			pool := x509.NewCertPool()
+			pool.AppendCertsFromPEM([]byte(cfg.ClientCertPEM))
+			secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{server}, ClientAuth: request, ClientCAs: pool})
+			relay = relaySession{t, textproto.NewConn(secure)}
+			relay.expect("EHLO queued.example")
+			relay.reply("250 relay.example")
+			if request == tls.NoClientCert {
+				relay.disconnected()
+				if err := <-done; err == nil {
+					t.Fatal("sent without presenting a configured client certificate")
+				}
+				return
+			}
+			relay.receive()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestSMTPRequiresAdvertisedMethod(t *testing.T) {
+	server, trust := relayCertificate(t, "127.0.0.1")
+	sender, err := New(config.Runtime{SMTPAddr: "127.0.0.1:587", SMTPCA: trust, From: "test@example.org", User: "test", Password: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"plain", "login"} {
+		t.Run(method, func(t *testing.T) {
+			cfg := sender.Defaults()
+			cfg.AuthMethod = method
+			conn, done := startRelay(t, sender, cfg)
+			relay := relaySession{t, textproto.NewConn(conn)}
+			relay.startTLS()
+			relay.reply("220 begin TLS")
+			secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{server}})
+			relay = relaySession{t, textproto.NewConn(secure)}
+			relay.expect("EHLO queued.example")
+			if method == "plain" {
+				// PLAIN was offered before STARTTLS and then withdrawn.
+				relay.reply("250 relay.example")
+			} else {
+				relay.reply("250-relay.example\r\n250 AUTH PLAIN")
+			}
+			relay.disconnected()
+			if err := <-done; err == nil {
+				t.Fatal("accepted missing authentication method")
+			}
+		})
+	}
+}
+
+func TestSMTPRejectedLogin(t *testing.T) {
+	server, trust := relayCertificate(t, "127.0.0.1")
+	sender, err := New(config.Runtime{SMTPAddr: "127.0.0.1:465", SMTPCA: trust, From: "test@example.org", User: "test", Password: "lease-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := sender.Defaults()
+	cfg.TLSMode, cfg.AuthMethod = "implicit", "login"
+	for _, rejection := range []string{"334 RXh0cmE6", "535 " + cfg.Password} {
+		conn, done := startRelay(t, sender, cfg)
+		secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{server}})
+		relay := relaySession{t, textproto.NewConn(secure)}
+		relay.login(cfg)
+		relay.reply(rejection)
+		relay.expect("*")
+		relay.reply("501 canceled")
+		relay.expect("QUIT")
+		relay.reply("221 bye")
+		relay.disconnected()
+		if err := <-done; err == nil || strings.Contains(err.Error(), cfg.Password) {
+			t.Fatal("unexpected success or leaked credential after LOGIN failure")
+		}
 	}
 }

@@ -416,11 +416,19 @@ test("Spanish and French cover setup, consent, errors and administration without
 test("mail settings keep credentials private when editing a relay", async ({ page }, testInfo) => {
   await page.route("**/api/account", route => route.fulfill({ json: { ...account, admin: true } }));
   await page.route("**/api/admin/smtp", route => route.fulfill({ json: {
-    host: "relay.example.org", port: 587, version: "current", minimum_tls: "1.2", from: "notice@example.org",
+    host: "relay.example.org", port: 465, version: "current", minimum_tls: "1.3", from: "notice@example.org",
+    tls_mode: "implicit", trust: "custom", has_client_cert: true, auth_method: "login",
     display_name: "Example", username: "notifications", has_password: true, overridden: true,
   } }));
   await page.goto("/admin/smtp");
   await expect(page.getByLabel("SMTP host")).toHaveValue("relay.example.org");
+  const save = page.getByRole("button", { name: "Verify and save" });
+  const login = page.getByRole("combobox", { name: "Authentication", exact: true });
+  const client = page.locator("select[name=client_cert_action]");
+  const ca = page.locator("input[name=ca_pem]");
+  await expect(client).toHaveValue("keep");
+  await expect(ca).toHaveValue("");
+  await expect(save).toBeEnabled();
   await page.screenshot({ path: testInfo.outputPath("mail-settings.png"), fullPage: true });
   await page.setViewportSize({ width: 320, height: 680 });
   for (const lang of ["ja", "fr", "es", "en"]) {
@@ -429,12 +437,43 @@ test("mail settings keep credentials private when editing a relay", async ({ pag
     await fits(page);
   }
   await page.getByLabel("Port", { exact: true }).fill("2525");
-  await expect(page.getByRole("button", { name: "Verify and save" })).toBeDisabled();
-  await page.getByRole("combobox", {name: "Authentication", exact: true}).selectOption("replace");
+  await expect(save).toBeDisabled();
+  await login.selectOption("replace");
+  await expect(save).toBeDisabled();
   await expect(page.getByLabel("New SMTP password")).toHaveValue("");
   await expect(page.getByLabel("New SMTP password")).toHaveAttribute("type", "password");
-  await page.getByRole("combobox", {name: "Authentication", exact: true}).selectOption("clear");
+  await login.selectOption("clear");
   await expect(page.getByLabel("Username", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("New SMTP password")).toHaveCount(0);
+  await page.getByLabel("Port", { exact: true }).fill("465");
+  await expect(save).toBeEnabled();
+  await ca.setInputFiles({ name: "new-ca.pem", mimeType: "text/plain", buffer: Buffer.from("replacement") });
+  await expect(save).toBeDisabled();
+  await client.selectOption("replace");
+  await login.selectOption("replace");
+  await page.getByLabel("New SMTP password").fill("discard-on-preset");
+  await page.locator("input[name=client_key_pem]").setInputFiles({
+    name: "key.pem", mimeType: "text/plain", buffer: Buffer.from("discard-on-preset"),
+  });
+  await fits(page);
+
+  await page.getByRole("button", { name: "Use Gmail settings" }).click();
+  await expect(page.getByLabel("SMTP host")).toHaveValue("smtp.gmail.com");
+  await expect(page.getByLabel("Port", { exact: true })).toHaveValue("587");
+  await expect(page.locator("select[name=tls_mode]")).toHaveValue("starttls");
+  await expect(page.locator("select[name=minimum_tls]")).toHaveValue("1.2");
+  await expect(page.locator("select[name=trust]")).toHaveValue("system");
+  await expect(page.locator("select[name=auth_method]")).toHaveValue("plain");
+  await expect(page.getByLabel("Username", { exact: true })).toHaveValue("notice@example.org");
+  await expect(login).toHaveValue("replace");
+  await expect(page.getByLabel("New SMTP password")).toHaveValue("");
+  await expect(client).toHaveValue("clear");
+  await expect(page.locator("input[type=file]")).toHaveCount(0);
+  await expect(page.getByText(/Google app password/)).toBeVisible();
+  await page.getByLabel("From address").fill("mailbox@example.org");
+  await expect(page.getByLabel("Username", { exact: true })).toHaveValue("mailbox@example.org");
+  await page.getByLabel("New SMTP password").fill("discard-on-host-change");
+  await page.getByLabel("SMTP host").fill("different.example.org");
+  await expect(page.getByLabel("New SMTP password")).toHaveValue("");
   await fits(page);
 });
