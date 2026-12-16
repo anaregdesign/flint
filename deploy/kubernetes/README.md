@@ -2,6 +2,8 @@
 
 [flint.yaml](flint.yaml) supplies a ConfigMap, a two-replica Deployment and a private ClusterIP Service. Replace the example image with a [Flint release](../../README.md#container-releases) pinned by its multi-platform index digest (`ghcr.io/anaregdesign/flint@sha256:<digest>`) or a digest from your own build. The manifest assumes a dedicated namespace and an existing [Flashlight deployment](../../docs/flashlight.md#provision-an-issuer).
 
+For Flint v0.5.1, use Flashlight Server v0.11.0 and Hitch Store v0.16.0. Review the [upgrade notes](../../docs/operations.md#upgrade-to-v051) before changing replicas. The [local integration fixture](../../scripts/flashlight-test.sh) records the tested backend image digests.
+
 ## Prepare the issuer
 
 1. Choose the stable HTTPS issuer, RP name and a fresh high-entropy `FLINT_HISTORY` for this database. Keep that history across restarts. Leave `FLINT_FLASHLIGHT_DATABASE` unset for the default `flint` database. To select a different registered database, set that variable in the shared ConfigMap before deployment. Replace all example origins and SMTP settings. Review the [runtime policy](../../docs/configuration.md), resource budgets, network policy and retention intervals before rollout.

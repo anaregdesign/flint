@@ -32,11 +32,11 @@ Review the [registration terms](docs/operations.md#publish-registration-terms) i
 The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. Pull an exact version with Docker.
 
 ```sh
-docker pull ghcr.io/anaregdesign/flint:v0.5.0
-docker buildx imagetools inspect ghcr.io/anaregdesign/flint:v0.5.0
+docker pull ghcr.io/anaregdesign/flint:v0.5.1
+docker buildx imagetools inspect ghcr.io/anaregdesign/flint:v0.5.1
 ```
 
-Read the [v0.5.0 upgrade notes](docs/operations.md#upgrade-to-v050) before updating an existing issuer. Use the index digest from the inspection output for a [Kubernetes deployment](deploy/kubernetes/README.md). The disposable Compose fixture uses a separate `:local` image. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.
+Read the [v0.5.1 upgrade notes](docs/operations.md#upgrade-to-v051) before updating an existing issuer. Use the index digest from the inspection output for a [Kubernetes deployment](deploy/kubernetes/README.md). The disposable Compose fixture uses a separate `:local` image. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.
 
 ## Guides
 

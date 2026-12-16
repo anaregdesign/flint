@@ -43,7 +43,7 @@ func LoadFlashlightDatabase() (string, error) {
 	return flashlightDatabase(os.LookupEnv)
 }
 
-// Flashlight v0.10.0 uses canonical Hitch Keyspace names for databases.
+// Flashlight uses canonical Hitch Keyspace names for databases.
 var databaseName = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._/-]{0,63}$`)
 
 func flashlightDatabase(lookup lookupEnv) (string, error) {

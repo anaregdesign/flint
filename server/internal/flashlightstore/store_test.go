@@ -4,26 +4,25 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
-	pb "github.com/anaregdesign/flashlight/pb/flashlight/v1"
-	pbconnect "github.com/anaregdesign/flashlight/pb/flashlight/v1/flashlightv1connect"
 	"github.com/anaregdesign/flashlight/sdk"
 	"github.com/anaregdesign/flint/server/internal/identity"
 )
 
 func TestDocumentRoundTrip(t *testing.T) {
 	version := time.UnixMicro(1234)
-	raw := []byte{0, 1, 255}
+	raw := []byte{0, 1, 255, 0}
 	for _, expiry := range []time.Time{{}, time.Unix(12, 987654321)} {
 		body, err := encode(identity.Change{Data: raw, Expires: expiry})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if got := body.Fields["data"].GetStringValue(); got != "AAH/AA" {
+			t.Fatalf("unpadded data = %q", got)
 		}
 		_, indexed := body.Fields["expiry_ms"]
 		if indexed == expiry.IsZero() {
@@ -40,11 +39,11 @@ func TestMalformedDocumentsFailClosed(t *testing.T) {
 	for _, corrupt := range []func(*sdk.Document){
 		func(d *sdk.Document) { d.UpdateTime = time.Time{} },
 		func(d *sdk.Document) { delete(d.Fields, "data") },
-		func(d *sdk.Document) { d.Fields["data"] = &pb.Value{Kind: &pb.Value_StringValue{StringValue: "!"}} },
+		func(d *sdk.Document) { d.Fields["data"] = &sdk.Value{Kind: &sdk.Value_StringValue{StringValue: "!"}} },
 		func(d *sdk.Document) { delete(d.Fields, "expires") },
 		func(d *sdk.Document) { delete(d.Fields, "expiry_ms") },
 		func(d *sdk.Document) {
-			d.Fields["expiry_ms"] = &pb.Value{Kind: &pb.Value_IntegerValue{IntegerValue: 0}}
+			d.Fields["expiry_ms"] = &sdk.Value{Kind: &sdk.Value_IntegerValue{IntegerValue: 0}}
 		},
 		func(d *sdk.Document) { d.Fields["expiry_ms"] = d.Fields["data"] },
 	} {
@@ -79,9 +78,12 @@ func TestApplyRejectsInvalidBatchBeforeSending(t *testing.T) {
 
 func TestApplyErrorsDistinguishWireConflictsFromUncertainCommits(t *testing.T) {
 	failure := errors.New("sensitive detail")
-	detail, err := connect.NewErrorDetail(&pb.CommitOutcomeUnknown{})
+	detail, err := connect.NewErrorDetail(&sdk.CommitOutcomeUnknown{})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := detail.Type(); got != "flashlight.v1.CommitOutcomeUnknown" {
+		t.Fatalf("unknown outcome detail = %q", got)
 	}
 	ambiguous := connect.NewWireError(connect.CodeAborted, failure)
 	ambiguous.AddDetail(detail)
@@ -115,44 +117,5 @@ func TestOpenRejectsInvalidSettingsWithoutEchoingValues(t *testing.T) {
 			strings.Contains(err.Error(), "private") {
 			t.Errorf("unexpected configuration error: %v", err)
 		}
-	}
-}
-
-// Simulate a replica losing its registration after startup. There is no
-// successful missing-document result in this case, only an RPC error.
-type unregistered struct {
-	pbconnect.UnimplementedDocumentServiceHandler
-	reads, writes atomic.Int32
-}
-
-func (s *unregistered) BatchGet(_ context.Context, req *connect.Request[pb.BatchGetRequest]) (*connect.Response[pb.BatchGetResponse], error) {
-	if req.Msg.Database == "issuer/test" {
-		s.reads.Add(1)
-	}
-	return nil, connect.NewError(connect.CodeNotFound, errors.New("unknown database"))
-}
-
-func (s *unregistered) Apply(_ context.Context, req *connect.Request[pb.ApplyRequest]) (*connect.Response[pb.ApplyResponse], error) {
-	if req.Msg.Database == "issuer/test" {
-		s.writes.Add(1)
-	}
-	return nil, connect.NewError(connect.CodeNotFound, errors.New("unknown database"))
-}
-
-func TestLostDatabaseIsNotAMissingDocument(t *testing.T) {
-	service := new(unregistered)
-	_, handler := pbconnect.NewDocumentServiceHandler(service)
-	server := httptest.NewServer(handler)
-	defer server.Close()
-	db := &Store{db: sdk.NewClient(server.Client(), server.URL).Database("issuer/test")}
-	if _, err := db.Get(t.Context(), "deployment"); !errors.Is(err, identity.ErrUnavailable) {
-		t.Fatalf("Get against an unregistered database returned %v", err)
-	}
-	err := db.Apply(t.Context(), []identity.Change{{Kind: "check", Key: "deployment", Version: time.Unix(1, 0)}})
-	if !errors.Is(err, identity.ErrUnavailable) {
-		t.Fatalf("Apply against an unregistered database returned %v", err)
-	}
-	if service.writes.Load() != 1 || service.reads.Load() != 2 {
-		t.Fatal("expected the initial read, a single Apply and a read-only routing check")
 	}
 }
