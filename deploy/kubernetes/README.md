@@ -1,6 +1,6 @@
 # Replicated Flint on Kubernetes
 
-[flint.yaml](flint.yaml) supplies a ConfigMap, a two-replica Deployment and a private ClusterIP Service. Build the root Dockerfile, publish the image to a registry you control and replace the example image with its digest. The manifest assumes a dedicated namespace and an existing [Flashlight deployment](../../docs/flashlight.md#provision-an-issuer).
+[flint.yaml](flint.yaml) supplies a ConfigMap, a two-replica Deployment and a private ClusterIP Service. Replace the example image with a [Flint release](../../README.md#container-releases) pinned by its multi-platform index digest (`ghcr.io/anaregdesign/flint@sha256:<digest>`) or a digest from your own build. The manifest assumes a dedicated namespace and an existing [Flashlight deployment](../../docs/flashlight.md#provision-an-issuer).
 
 ## Prepare the issuer
 
