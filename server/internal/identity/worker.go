@@ -2,7 +2,9 @@ package identity
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -11,6 +13,13 @@ import (
 type Message struct {
 	Account, History, Address, Purpose, Token string
 	Deadline                                  time.Time
+	Language                                  string
+}
+type queuedMessage struct {
+	Message
+	Attempts int
+	Failed   bool
+	Lease    string
 }
 type Sender interface {
 	Send(context.Context, Message) error
@@ -21,7 +30,7 @@ func (s *Service) enqueue(tx *Tx, account, address, purpose, token string, until
 	if stop := now.Add(s.NotificationTTL); stop.Before(until) {
 		until = stop
 	}
-	m := Message{account, s.History, address, purpose, token, until}
+	m := Message{account, s.History, address, purpose, token, until, Language(tx.ctx)}
 	return tx.Create(Key("mail", Random()), m, now)
 }
 
@@ -56,59 +65,112 @@ func (s *Service) sweepKey(ctx context.Context, sender Sender, k string, cutoff 
 	}
 	switch {
 	case strings.HasPrefix(k, "mail-"):
-		var m Message
+		var m queuedMessage
 		if _, err = tx.Get(k, &m); err != nil {
 			return err
 		}
-		if m.History != s.History || !s.Now().Before(m.Deadline) {
-			return s.discard(tx, k)
-		}
-		var a Account
-		found, err = tx.Get(Key("account", m.Account), &a)
+		eligible, err := s.deliverable(tx, m.Message)
 		if err != nil {
 			return err
 		}
-		if !found || a.ID != m.Account || a.Status == "" {
+		if !eligible {
 			return s.discard(tx, k)
 		}
-		if m.Token != "" {
-			var link grant
-			exists, e := tx.Get(Key("link", m.Token), &link)
-			if e != nil {
-				return e
-			}
-			if !exists || link.Revision != a.Revision || link.Account != a.ID || link.Purpose != m.Purpose || link.History != s.History || !s.Now().Before(link.Expires) {
-				return s.discard(tx, k)
-			}
+		if m.Attempts < math.MaxInt {
+			m.Attempts++
 		}
-		lease := Random()
-		// A fresh nonce distinguishes the lease we held if a slow delivery races another worker.
-		marked := struct {
-			Message
-			Lease string
-		}{m, lease}
-		if err = tx.Put(k, marked, s.Now().Add(s.RetryInterval)); err != nil {
+		m.Lease, m.Failed = Random(), false
+		if err = tx.Put(k, m, s.Now().Add(s.RetryInterval)); err != nil {
 			return err
 		}
-		tx.Before(m.Deadline)
 		if err = tx.Commit(); err != nil {
 			return err
 		}
-		if err = sender.Send(ctx, m); err != nil {
-			return err
+		sendErr := sender.Send(ctx, m.Message)
+		if s.OnDelivery != nil {
+			s.OnDelivery(sendErr == nil)
 		}
+		// A slow sender must never overwrite a newer lease or its result.
 		done := s.Begin(ctx)
-		var got struct{ Lease string }
+		var got queuedMessage
 		found, err = done.Get(k, &got)
-		if err != nil || !found || got.Lease != lease {
+		if err != nil || !found || got.Lease != m.Lease {
+			return errors.Join(sendErr, err)
+		}
+		if sendErr == nil {
+			return s.discard(done, k)
+		}
+		got.Lease, got.Failed = "", true
+		if err := done.Put(k, got, done.ops[k].Expires); err != nil {
 			return err
 		}
-		return s.discard(done, k)
+		return errors.Join(sendErr, done.Commit())
 	case strings.HasPrefix(k, "purge-"):
 		return s.purge(tx, k)
 	default:
 		return s.discard(tx, k)
 	}
+}
+
+func (s *Service) deliverable(tx *Tx, m Message) (bool, error) {
+	if m.History != s.History || !s.Now().Before(m.Deadline) {
+		return false, nil
+	}
+	tx.Before(m.Deadline)
+	var a Account
+	found, err := tx.Get(Key("account", m.Account), &a)
+	if err != nil || !found || a.ID != m.Account || a.Status == "" {
+		return false, err
+	}
+	if m.Token == "" {
+		return m.Purpose == "changed" || m.Purpose == "replaced", nil
+	}
+	var link grant
+	found, err = tx.Get(Key("link", m.Token), &link)
+	if err != nil || !found || link.Revision != a.Revision || link.Account != a.ID ||
+		link.Purpose != m.Purpose || link.History != s.History || !s.Now().Before(link.Expires) {
+		return false, err
+	}
+	tx.Before(link.Expires)
+	switch m.Purpose {
+	case "signup":
+		return a.Status == "pending" && m.Address == a.Email, nil
+	case "recovery":
+		return a.Status == "active" && !a.Admin && m.Address == a.Email, nil
+	case "email":
+		return a.Status == "active" && m.Address == link.Address, nil
+	default:
+		return false, nil
+	}
+}
+
+// RetryMail only reschedules a failed, unleased delivery. The enclosing admin
+// transaction consumes the proof and records the action with this guarded put.
+func (s *Service) RetryMail(tx *Tx, id string) error {
+	digest, ok := strings.CutPrefix(id, "mail-")
+	if !ok || len(digest) != 43 {
+		return ErrInvalid
+	}
+	if _, err := base64.RawURLEncoding.Strict().DecodeString(digest); err != nil {
+		return ErrInvalid
+	}
+	var m queuedMessage
+	found, err := tx.Get(id, &m)
+	if err != nil {
+		return err
+	}
+	if !found || !m.Failed || m.Lease != "" {
+		return ErrInvalid
+	}
+	eligible, err := s.deliverable(tx, m.Message)
+	if err != nil {
+		return err
+	}
+	if !eligible {
+		return ErrInvalid
+	}
+	m.Failed = false
+	return tx.Put(id, m, s.Now())
 }
 
 // Cleanup is idempotent. The next sweep re-reads candidates after a lost
@@ -132,10 +194,20 @@ func (s *Service) purge(tx *Tx, key string) error {
 	if _, err := tx.Get(key, &job); err != nil {
 		return err
 	}
-	if s.ClientIDs == nil {
+	var clients []string
+	switch {
+	case s.ClientIDsTx != nil:
+		var err error
+		clients, err = s.ClientIDsTx(tx)
+		if err != nil {
+			return err
+		}
+	case s.ClientIDs != nil:
+		clients = s.ClientIDs()
+	default:
 		return ErrUnavailable
 	}
-	ids := append([]string(nil), s.ClientIDs()...)
+	ids := append([]string(nil), clients...)
 	sort.Strings(ids)
 	n := 0
 	for _, id := range ids {

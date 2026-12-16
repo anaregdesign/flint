@@ -193,3 +193,24 @@ dialog .plain { width: 2.5rem; }
   .settings form.stack button { width: 100%; }
   .permissions li { flex-wrap: wrap; }
 }
+
+.tools { display: flex; align-items: center; gap: clamp(.8rem, 2.6vw, 2rem); }
+:lang(ja) :is(h1, h2) {
+  font-family: var(--serif), "Hiragino Mincho ProN", "Yu Mincho", serif;
+  font-weight: 550;
+  letter-spacing: -.015em;
+  line-height: 1.32;
+  line-break: strict;
+}
+:lang(ja) h1 { font-size: clamp(1.85rem, 3.1vw, 2.65rem); }
+:lang(ja) h2 { font-size: 1.42rem; }
+:lang(ja) p { line-height: 1.8; font-size: .98rem; }
+:lang(ja) .settings nav { flex-wrap: wrap; column-gap: .9rem; row-gap: .1rem; }
+@media (width < 27rem) {
+  .tools { gap: .75rem; }
+  .tools .plain { font-size: .84rem; gap: .28rem; }
+  .brand { font-size: 1.9rem; gap: .28rem; }
+  .brand img { width: 1.9rem; height: 1.9rem; }
+  .settings nav { flex-wrap: wrap; column-gap: .8rem; row-gap: .1rem; }
+  .settings .row { flex-wrap: wrap; }
+}

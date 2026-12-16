@@ -3,7 +3,6 @@ package identity
 import (
 	"context"
 	"strings"
-	"time"
 )
 
 // The operator channel requires independent authorization and a verified
@@ -42,6 +41,7 @@ func (s *Service) Operator(ctx context.Context, r OperatorRequest) (OperatorResu
 				return out, err
 			}
 			if ok && s.Now().Before(tx.ops[k].Expires) {
+				tx.Before(tx.ops[k].Expires)
 				out.Events = append(out.Events, event)
 			}
 		}
@@ -60,6 +60,9 @@ func (s *Service) Operator(ctx context.Context, r OperatorRequest) (OperatorResu
 			return out, e
 		}
 		if r.Action == "bootstrap" {
+			if err = setupOpen(tx); err != nil {
+				return out, err
+			}
 			if held {
 				return out, ErrConflict
 			}
@@ -78,6 +81,7 @@ func (s *Service) Operator(ctx context.Context, r OperatorRequest) (OperatorResu
 				return out, ErrInvalid
 			}
 			r.Account = owner
+			r.Email = email
 		}
 	}
 	if r.Action != "bootstrap" {
@@ -85,7 +89,7 @@ func (s *Service) Operator(ctx context.Context, r OperatorRequest) (OperatorResu
 		if e != nil {
 			return out, e
 		}
-		if !ok || a.ID != r.Account || a.Status == "" || a.Status == "pending" {
+		if !ok || (r.Action == "lookup" && a.Email != r.Email) || a.ID != r.Account || a.Status == "" || a.Status == "pending" {
 			return out, ErrInvalid
 		}
 	}
@@ -97,38 +101,8 @@ func (s *Service) Operator(ctx context.Context, r OperatorRequest) (OperatorResu
 			return out, ErrUnauthorized
 		}
 		out.Grant, err = s.issue(tx, "grant", grant{Purpose: "admin", Account: a.ID, Revision: a.Revision, Expires: s.Now().Add(s.GrantTTL)})
-	case "suspend", "reinstate":
-		if r.Action == "suspend" {
-			if a.Status != "active" || a.Epoch == ^uint64(0) {
-				return out, ErrInvalid
-			}
-			a.Status = "suspended"
-			a.Epoch++
-		} else {
-			if a.Status != "suspended" {
-				return out, ErrInvalid
-			}
-			a.Status = "active"
-		}
-		err = s.save(tx, &a, "")
-	case "delete":
-		if err = s.releaseAddress(tx, &a); err != nil {
-			return out, err
-		}
-		key := Key("profile", a.ID)
-		if _, err = tx.Get(key, nil); err != nil {
-			return out, err
-		}
-		if err = tx.Delete(key); err != nil {
-			return out, err
-		}
-		// Credential material lives only on the account. Permanent reservations
-		// and the immutable subject ledger have independent keys.
-		a = Account{ID: a.ID}
-		if err = tx.Put(Key("account", a.ID), a, time.Time{}); err != nil {
-			return out, err
-		}
-		err = tx.Create(Key("purge", a.ID), purgeJob{Account: a.ID}, s.Now())
+	case "suspend", "reinstate", "delete":
+		err = s.changeStatus(tx, &a, r.Action)
 	default:
 		return out, ErrInvalid
 	}

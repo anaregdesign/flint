@@ -1,9 +1,10 @@
+import type { Message } from "./localization";
 import { RequestError } from "../infrastructure/api/http";
 import { UnsupportedBrowser } from "../infrastructure/browser/passkeys";
 
-export type Feedback = { error?: string; message?: string };
+export type Feedback = { error?: Message; message?: Message };
 
-export function failure(error: unknown, fallback: string): Feedback {
+export function failure(error: unknown, fallback: Message): Feedback {
   if (error instanceof UnsupportedBrowser) {
     return { error: "Open this page over HTTPS in an up-to-date browser that supports passkeys." };
   }

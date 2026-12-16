@@ -10,6 +10,11 @@ import (
 const SessionCookie = "__Host-flint-session"
 
 type Service struct {
+	ClientIDsTx func(*Tx) ([]string, error)
+	OnDelivery  func(success bool)
+	OnLogin     func(success bool)
+	OnLimited   func()
+
 	PrivacyKey                                                       []byte
 	bound                                                            time.Time
 	ClientIDs                                                        func() []string
@@ -131,7 +136,12 @@ func (s *Service) Logout(ctx context.Context, raw string) error {
 }
 
 // Limit is an issuer-wide fixed window per opaque throttle bucket.
-func (s *Service) Limit(ctx context.Context, group, label string) error {
+func (s *Service) Limit(ctx context.Context, group, label string) (result error) {
+	defer func() {
+		if errors.Is(result, ErrLimited) && s.OnLimited != nil {
+			s.OnLimited()
+		}
+	}()
 	type bucket struct {
 		Count int
 		End   time.Time

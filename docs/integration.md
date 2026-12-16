@@ -4,7 +4,9 @@ Use an OIDC library with Authorization Code Flow and PKCE `S256`. For [local dev
 
 ## Register a client
 
-Only operators can register clients. Use `FLINT_CLIENTS_FILE` and `FLINT_SIGNING_KEYS_FILE` to point at protected JSON files. Flint checks both files before opening network connections. It revalidates them against the issuer's stored policy at startup. No command-line arguments are needed.
+Administrators can [register clients in the Web UI](client-administration.md) after verifying ownership and approving the requested permissions. Each write requires a fresh passkey proof. Use an exact client ID and a stable owner label. For local development, register a single callback host without a sector manifest. The Web UI accepts manifests only from public HTTPS destinations.
+
+Operators still set `FLINT_CLIENTS_FILE` and `FLINT_SIGNING_KEYS_FILE` to protected JSON files. Flint checks both files before opening network connections. It revalidates them against the issuer's stored policy at startup. To start with no file registrations, use `{"revision":1,"clients":[]}`. Flint rejects command-line arguments.
 
 A client file for a local blog can look like this. Replace the placeholder with the digest of a new, high-entropy secret. The [local fixture](../scripts/local.sh) generates a disposable secret and equivalent registration for testing consent.
 
@@ -51,7 +53,9 @@ Prefer `private_key_jwt`. Replace the two authentication fields in the blog exam
 
 Send [a signed client assertion](https://openid.net/specs/openid-connect-core-1_0.html#ClientAuthentication) in `client_assertion` and `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` in `client_assertion_type`. Sign with RS256 and name the registered `kid`. Set both `iss` and `sub` to the client ID. Use the exact token endpoint URL as the sole `aud`. Generate a fresh `jti` for each request and set `exp` within the next five minutes. If supplied, `iat` and `nbf` must not be in the future. An accepted assertion is consumed even if grant validation fails.
 
-For `client_secret_basic`, generate at least 32 random bytes and encode them as an unpadded base64url string. Give that string to the client. Set `client_secret_sha256` to the unpadded base64url SHA-256 digest of the **string**, without any trailing newline. Form-encode the client ID and secret separately before forming [HTTP Basic credentials](https://www.rfc-editor.org/rfc/rfc6749.html#section-2.3.1). Use one authentication method per request.
+For `client_secret_basic`, the Web UI shows a generated secret once, on creation, rotation or transition from JWT authentication. Transfer it directly to the application's secret store. If the response is lost, reload the inventory and rotate again. A rotation replaces the credential immediately.
+
+For file registration, generate at least 32 random bytes and encode them as an unpadded base64url string. Give that string to the client. Set `client_secret_sha256` to the unpadded base64url SHA-256 digest of the **string**, without any trailing newline. Form-encode the client ID and secret separately before forming [HTTP Basic credentials](https://www.rfc-editor.org/rfc/rfc6749.html#section-2.3.1). Use one authentication method per request.
 
 ## Sign in and retrieve claims
 
@@ -65,7 +69,11 @@ Use `prompt=none` for silent access. Handle `login_required` or `consent_require
 
 ## Change registrations and signing keys
 
-Use independent increasing positive integer revisions for the two files. Keep every registration in the client file. Disable a client by setting `enabled` to `false` in its own revision. Keep the enabled flag unchanged when editing other registration fields. Re-enabling is a separate decision. The stored owner and sector are permanent, including on disabled clients. To move a client to another sector, register a new client ID and plan an explicit application migration.
+Web changes take effect across replicas without a restart. Every change invalidates pending authorization flows and unspent codes for that client. **Disable** and **Revoke** also invalidate earlier UserInfo tokens permanently, including after re-enabling. Revoke leaves the client available for new sign-ins. Edits and secret rotation preserve existing tokens subject to the current approval, the original grant and any required consent. Applications manage their own sessions separately.
+
+Keep the original file row unchanged once an administrator manages that client in the Web UI, even for a single rotation or revocation. Make subsequent changes in the Web UI. Leave Web-created clients out of the file. Flint stores the effective registrations in the issuer's encrypted policy and rejects file changes that would replace them.
+
+Use independent increasing positive integer revisions for the two files. Keep every original registration in the client file. To disable a file-managed client, set `enabled` to `false` in its own revision. Keep the enabled flag unchanged when editing other registration fields. Re-enabling is a separate decision. The stored owner and sector are permanent, including on disabled clients. To move a client to another sector, register a new client ID and plan an explicit application migration.
 
 For `FLINT_SIGNING_KEYS_FILE`, use a separate issuer key. Store one active PKCS #8 RSA private key as PEM and any other published keys as SubjectPublicKeyInfo public PEM. Encode newlines as `\n` inside JSON strings. Both issuer and client keys use RSA with exponent 65537 and a modulus of 2048–8192 bits.
 
@@ -81,8 +89,14 @@ For `FLINT_SIGNING_KEYS_FILE`, use a separate issuer key. Store one active PKCS 
 
 For routine rotation, publish the next public key under a fresh `kid`. After clients can discover it, switch `active_kid` to that key, install its private PEM and replace the old private PEM with the matching public PEM. Keep the old public key through the last possible ID token expiry. Increment the signing revision at each step. Flint rejects early removal of the previous key, key ID reassignment and activation of retired keys.
 
-Coordinate restarts across replicas. A stale revision or different content at the same revision fails startup. A new revision fences old instances from OIDC decisions until they load the approved files. Use a new revision for a rollback. Each file is limited to 1 MiB and the signing set to 16 keys. Keep changes within the [atomic operation budget](external-specification.md#atomic-changes). A startup changing both files can write up to 28 client audit events in that batch.
+Coordinate restarts across replicas. A stale revision or different content at the same revision fails startup. A new revision fences old instances from OIDC decisions until they load the approved files. Use a new revision for a configuration rollback. Each file is limited to 1 MiB and the signing set to 16 keys. Keep changes within the [atomic operation budget](external-specification.md#atomic-changes). A startup changing both files can write up to 28 client audit events in that batch.
+
+### Upgrade from a file-only registry
+
+Follow the [administrator upgrade procedure](admin-storage.md) and fence all legacy writers first. Start the upgraded replicas with the existing files. The first successful startup tags the stored client fingerprint and records one migration audit event in a single guarded update. Running replicas that only understand the older fingerprint then fail their policy checks. Keep older binaries offline, including during a configuration rollback.
+
+The old registry retained only the file revision of each client's last change. For disabled clients and clients last changed after revision 1, a previous disablement cannot be ruled out. Flint invalidates their pending flows, codes and UserInfo tokens once during upgrade. Applications can start a fresh authorization. Pairwise subjects and issuer sessions remain intact. Enabled registrations unchanged since revision 1 keep their grants.
 
 ## Verification
 
-Run `go test -race ./internal/oidc` from `server/` for the protocol tests. Run `scripts/flashlight-test.sh` from the repository root with local Docker for [the cross-replica test](../server/integration/oidc_test.go). It starts with a seeded authenticated session, then checks authorization, exchange, UserInfo, concurrent redemption and replay revocation through separate Flashlight servers.
+Run `go test -race ./internal/oidc` from `server/` for the protocol and client administration tests. Run `scripts/flashlight-test.sh` from the repository root with local Docker for [the cross-replica test](../server/integration/oidc_test.go). It starts with a seeded authenticated session, then checks authorization, exchange, UserInfo, concurrent redemption, replay revocation, disablement, re-enablement and explicit revocation through separate Flashlight servers.

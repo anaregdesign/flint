@@ -21,8 +21,8 @@ run_cmd do
   let hash ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/external-specification.md"]}
   unless hash.exitCode == 0 && hash.stdout.trimAscii.toString == reviewedSpec do
     throwError "Review the changed specification against the proofs before updating reviewedSpec."
-  for (name, expected) in [("administration", "f53a4493c068abc14a4b7cd2a0c8028455754bf6"), ("admin-storage", "c791357ea539503e26bb11b42a77ed68413f541b"),
-      ("client-administration", "4cb90bad92ddedf9c9b755242da7144ba418e84f"), ("localization", "8e546baf9221c57fa224c9eb188748ea8de0c7a6")] do
+  for (name, expected) in [("administration", "8d42478a7927e3342835b1085f7d3c947ceffd62"), ("admin-storage", "c791357ea539503e26bb11b42a77ed68413f541b"),
+      ("client-administration", "8dcb140191ae3ab00ccc7cc3b6bf7d8d0ead1c73"), ("localization", "8e546baf9221c57fa224c9eb188748ea8de0c7a6")] do
     let actual ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/" ++ name ++ ".md"]}
     unless actual.exitCode == 0 && actual.stdout.trimAscii.toString == expected do
       throwError "Review {name}.md against the implementation contract and proofs."

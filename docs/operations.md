@@ -9,6 +9,10 @@ Use the [disposable Compose deployment](../deploy/compose/README.md) for develop
 3. Restrict `/operator` and `/metrics` to a private management network. Keep the original HTTPS host. Both require `Authorization: Bearer <operator-token>` and reject browser Origin headers. `GET /metrics` reports `flint_http_requests_total` including probes. The token also authorizes account administration. If using a monitoring gateway, keep the token there and expose only the metric to collectors.
 4. Disable logging of query strings, fragments, authorization headers, cookies, payloads and credentials at all intermediaries. Protect backups and give operators individual identities and access logs outside Flint. Coordinate policy changes and [signing key rotations](integration.md) with a readiness check on each replica. Drain before SIGTERM. Allow at least 30 seconds for shutdown.
 
+## Upgrading an existing issuer
+
+Before first startup, stop old replicas and workers. Reconcile existing administrators, including suspended or deleted accounts, and verify current client files and ownership. Follow the [roster migration](admin-storage.md#upgrade-and-restore) and [client registry migration](integration.md#upgrade-from-a-file-only-registry). Use one isolated replica for the first startup. Allow time for a paginated scan of all account records before starting health checks. Each page has a 30-second budget. Preserve the resulting marker, client policy and revocation epochs in backups. Never mix old and new writers or downgrade in place.
+
 ## Account administration
 
 Use a trusted non-browser HTTPS client to send a JSON object to `POST /operator`. Provide the management credential through a protected secret store. Keep it out of command lines and logs. A Flint session, including an administrator session, cannot authorize this endpoint.
@@ -23,7 +27,18 @@ Use a trusted non-browser HTTPS client to send a JSON object to `POST /operator`
 | `delete` | `account` | Permanently retire this ID, release the address and remove the profile and credential material. A new signup receives an independent identity. |
 | `audit` | None | Read up to 20 retained audit records ordered by descending expiry. This bounded view is for inspection. |
 
-Deliver a grant via an independently authenticated channel to the verified person. Use the issuer's `/verify-email?purpose=bootstrap#grant=<grant>` or `/verify-email?purpose=admin#grant=<grant>` page. Never send an administrator recovery grant by email. The recipient registers a passkey and signs in separately. Public recovery cannot replace an administrator's passkeys.
+Deliver a grant via an independently authenticated channel to the verified person. Use `/setup#grant=<grant>` for the first administrator or `/verify-email?purpose=admin#grant=<grant>` for independent recovery. For a disposable test issuer use the [local setup helper](../deploy/compose/README.md#enroll-the-local-administrator). Only successful activation closes setup. Earlier outstanding bootstrap grants then fail. Never send an administrator recovery grant by email. The recipient registers a passkey and signs in separately. Public recovery cannot replace an administrator's passkeys.
+
+## Administrator console
+
+1. Sign in with a passkey and open `/admin`. Search for another account using its verified email or the reference shown in the console. The Operator's private ID is separate. Verify identity independently before promoting an ordinary user. The target must sign in again. Keep a second verified administrator available. Neither channel can remove the last active one.
+2. Review the selected account, operation and affected access. Every change requires fresh passkey verification. For a suspected compromise, suspend access or revoke all existing authority. Terminating a single Flint session leaves other sessions and issued tokens under their own expiry rules. See [account controls](administration.md#account-and-incident-controls).
+3. Review [client ownership](integration.md#change-registrations-and-signing-keys) before creating or editing a client. Deliver a newly generated Basic secret directly to the authorized client through a protected channel. If the response is lost, inspect the registration and audit log before rotating again. Issuer signing keys are read-only in the console.
+4. Check the audit log by actor, target and action. A lost response may follow a successful change. Inspect the resulting state before making a new request. An outage may prevent recording a rejected change. Alert on increases in `flint_audit_failure_total` and review deployment health.
+
+The dashboard combines [rolling counts](admin-storage.md#bounded-discovery) from Flashlight with process counters that reset on restart. Continue partial pages, including empty ones. The console reports readiness only after validating a live session against storage. SMTP status starts as unknown and reflects the last completed attempt on this replica. Login totals count completion attempts with a live login challenge. Rate limiting and SMTP counters are also exposed through the private metrics endpoint.
+
+[Language selection](localization.md) applies to the browser and outbound mail. Retrying a failed message uses its original language and deadline. The operator channel and OIDC protocol values use stable identifiers.
 
 ## Delivery and cleanup
 

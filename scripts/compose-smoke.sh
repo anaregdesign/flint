@@ -15,6 +15,7 @@ trap cleanup EXIT
 python3 - "$FLINT_TEST_SECRETS_DIR/tls.crt" "${compose[@]}" <<'PY'
 import http.client
 import json
+from pathlib import Path
 import re
 import ssl
 import subprocess
@@ -110,6 +111,13 @@ verify(verification, 8443)
 if request("/api/verify", verification)[0] != 401:
     sys.exit("Verification link replay was not rejected")
 print("HTTPS, Discovery, signup, STARTTLS delivery and single-use verification passed")
+
+link = Path(subprocess.check_output([sys.executable, "scripts/local-setup.py"], text=True).strip())
+if link.parent != Path(sys.argv[1]).resolve().parent.parent or link.stat().st_mode & 0o077:
+    sys.exit("Setup handoff was not private")
+if not re.search(r'https://localhost:8443/setup#grant=[a-zA-Z0-9_-]{43}"', link.read_text()):
+    sys.exit("Missing local setup grant")
+link.unlink()
 
 # Issue a fresh link on A, redeem it with only B alive, and present B's
 # enrollment grant to a restarted A after B has shut down.

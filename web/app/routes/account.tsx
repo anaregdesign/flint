@@ -1,3 +1,5 @@
+import { LanguageSwitch } from "~/components/shared/LanguageSwitch";
+import { useLanguage } from "~/lib/client/usecase/localization";
 import { Link, NavLink, Outlet } from "react-router";
 import { LogOut } from "lucide-react";
 import { account } from "~/lib/client/usecase/settings";
@@ -9,18 +11,22 @@ export function clientLoader({ request }: Route.ClientLoaderArgs) {
 }
 
 export default function Account({ loaderData }: Route.ComponentProps) {
+  const { t } = useLanguage();
   return (
     <div className="settings">
       <header>
         <Brand />
-        <Link className="plain" to="/logout"><LogOut size={18} /> Sign out</Link>
+        <div className="tools">
+          <LanguageSwitch />
+          <Link className="plain" to="/logout"><LogOut size={18} /> {t("Sign out")}</Link>
+        </div>
       </header>
       <main>
-        <nav aria-label="Account">
-          <NavLink end to="/account">Account</NavLink>
-          <NavLink to="profile">Profile</NavLink>
-          <NavLink to="passkeys">Passkeys</NavLink>
-          <NavLink to="apps">Apps</NavLink>
+        <nav aria-label={t("Account")}>
+          <NavLink end to="/account">{t("Account")}</NavLink>
+          <NavLink to="profile">{t("Profile")}</NavLink>
+          <NavLink to="passkeys">{t("Passkeys")}</NavLink>
+          <NavLink to="apps">{t("Apps")}</NavLink>
         </nav>
         <Outlet context={loaderData} key={loaderData.id} />
       </main>

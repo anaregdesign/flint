@@ -1,3 +1,4 @@
+import { useLanguage } from "~/lib/client/usecase/localization";
 import { Form, Link } from "react-router";
 import { LogOut } from "lucide-react";
 import { Submit } from "~/components/shared/Submit";
@@ -10,23 +11,24 @@ export function clientAction({ request }: Route.ClientActionArgs) {
 }
 
 export default function Logout({ actionData }: Route.ComponentProps) {
+  const { t } = useLanguage();
   if (actionData?.message) return (
     <>
-      <title>Signed out · Flint</title>
-      <h1>Signed out</h1>
-      <p role="status">{actionData.message} If you’re on a shared device, remember to sign out of each connected app too.</p>
-      <Link className="button" to="/login">Back to sign in</Link>
+      <title>{t("Signed out") + " · Flint"}</title>
+      <h1>{t("Signed out")}</h1>
+      <p role="status">{t(actionData.message)} {t("If you’re on a shared device, remember to sign out of each connected app too.")}</p>
+      <Link className="button" to="/login">{t("Back to sign in")}</Link>
     </>
   );
   return (
     <>
-      <title>Sign out · Flint</title>
-      <h1>Sign out of Flint?</h1>
-      <p>This ends your Flint session in this browser. Sign out of connected apps separately.</p>
+      <title>{t("Sign out") + " · Flint"}</title>
+      <h1>{t("Sign out of Flint?")}</h1>
+      <p>{t("This ends your Flint session in this browser. Sign out of connected apps separately.")}</p>
       <Form method="post" className="stack">
         <Notice feedback={actionData} />
-        <Submit pending="Signing out…"><LogOut size={19} />Sign out</Submit>
-        <Link className="button secondary" to="/account">Cancel</Link>
+        <Submit pending="Signing out…"><LogOut size={19} />{t("Sign out")}</Submit>
+        <Link className="button secondary" to="/account">{t("Cancel")}</Link>
       </Form>
     </>
   );

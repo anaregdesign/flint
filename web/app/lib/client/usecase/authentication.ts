@@ -34,7 +34,7 @@ export const restart = "This sign-in request could not be completed. Return to t
 
 export async function consent(request: Request, flow: string | null) {
   const answer = (await request.formData()).get("answer");
-  if (!flow || (answer !== "allow" && answer !== "deny")) return { error: restart };
+  if (!flow || (answer !== "allow" && answer !== "deny")) return { error: restart } satisfies Feedback;
   try {
     return await continueAtApp(flow, request.signal, answer === "allow");
   } catch (error) {

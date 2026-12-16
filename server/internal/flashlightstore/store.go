@@ -307,3 +307,36 @@ func (s *Store) keys(ctx context.Context, index sdk.Index, cutoff time.Time, lim
 	}
 	return keys, nil
 }
+
+// PageKeys discovers a single bounded page. Never use the projection to
+// authorize a read. The caller rereads and guards the selected primary rows.
+func (s *Store) PageKeys(ctx context.Context, auditAfter time.Time, token string, limit int) ([]string, string, error) {
+	if limit < 1 || limit > 100 {
+		return nil, "", identity.ErrInvalid
+	}
+	var page sdk.Page
+	var err error
+	if auditAfter.IsZero() {
+		page, err = s.client.List(ctx, collection, uint32(limit), token, sdk.DocumentMask{})
+	} else {
+		// The exact deadline is checked after reading the primary document.
+		upper := &pb.Scalar{Value: &pb.Scalar_IntegerValue{IntegerValue: 1 - auditAfter.UnixMilli()}}
+		page, err = s.client.Query(ctx, sdk.Query{
+			Collection: collection, Index: auditIndex, Mask: sdk.DocumentMask{},
+			PageSize: uint32(limit), PageToken: token, NextRange: &pb.Range{Upper: upper},
+		})
+	}
+	if err != nil || len(page.Documents) > limit || (token != "" && token == page.NextPageToken) {
+		return nil, "", identity.ErrUnavailable
+	}
+	keys := make([]string, 0, len(page.Documents))
+	for _, doc := range page.Documents {
+		id := string(doc.Key.ID)
+		if doc.Key.Collection != collection || !validID.MatchString(id) || len(doc.Fields) != 0 ||
+			(!auditAfter.IsZero() && !strings.HasPrefix(id, "audit-")) {
+			return nil, "", identity.ErrUnavailable
+		}
+		keys = append(keys, id)
+	}
+	return keys, page.NextPageToken, nil
+}

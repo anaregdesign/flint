@@ -1,3 +1,4 @@
+import { useLanguage } from "~/lib/client/usecase/localization";
 import { Form, Link } from "react-router";
 import { ArrowRight } from "lucide-react";
 import { Notice } from "~/components/shared/Notice";
@@ -18,25 +19,28 @@ export function clientAction({ request, url }: Route.ClientActionArgs) {
 }
 
 export default function Consent({ loaderData: app, actionData }: Route.ComponentProps) {
+  const { t, japanese } = useLanguage();
   if (!app) return (
     <>
-      <title>Request unavailable · Flint</title>
-      <h1>Request unavailable</h1>
-      <p role="alert">{restart}</p>
-      <Link to="/account">Go to your account</Link>
+      <title>{t("Request unavailable") + " · Flint"}</title>
+      <h1>{t("Request unavailable")}</h1>
+      <p role="alert">{t(restart)}</p>
+      <Link to="/account">{t("Go to your account")}</Link>
     </>
   );
   return (
     <>
-      <title>Approve access · Flint</title>
-      <h1>Sign in to <bdi>{app.name}</bdi>?</h1>
-      <p>Continue as <strong>{app.email}</strong>. This app will receive your account identifier{app.claims.length ? " and the following details when available" : ""}.</p>
+      <title>{t("Approve access") + " · Flint"}</title>
+      <h1>{japanese ? <><bdi>{app.name}</bdi> にログインしますか？</> : <>Sign in to <bdi>{app.name}</bdi>?</>}</h1>
+      <p>{japanese
+        ? <><strong>{app.email}</strong> で続けます。アプリにアカウント識別子{app.claims.length ? "と、以下のうち登録済みの情報" : ""}が共有されます。</>
+        : <>Continue as <strong>{app.email}</strong>. This app will receive your account identifier{app.claims.length ? " and the following details when available" : ""}.</>}</p>
       <Permissions claims={app.claims} />
-      <small>Client ID <bdi>{app.id}</bdi><br />Scopes <bdi>{app.scopes.join(", ")}</bdi></small>
+      <small>{t("Client ID")} <bdi>{app.id}</bdi><br />{t("Scopes")} <bdi>{app.scopes.join(", ")}</bdi></small>
       <Form method="post" className="stack">
         <Notice feedback={actionData} />
-        <Submit name="answer" value="allow" pending="Approving…">Allow and continue <ArrowRight size={18} /></Submit>
-        <Submit name="answer" value="deny" pending="Declining…" className="secondary">Deny access</Submit>
+        <Submit name="answer" value="allow" pending="Approving…">{t("Allow and continue")} <ArrowRight size={18} /></Submit>
+        <Submit name="answer" value="deny" pending="Declining…" className="secondary">{t("Deny access")}</Submit>
       </Form>
     </>
   );

@@ -15,9 +15,12 @@ scripts/flashlight-test.sh scripts/local.sh docker compose -f deploy/compose/com
 
 Open [Flint](https://localhost:8443/login) and use [Mailpit](http://localhost:8025) for test addresses. Stop the foreground command to discard the test database and credentials. The [local client example](docs/integration.md) requires a separate relying party.
 
+For the first administrator, keep the fixture running and follow [local administrator enrollment](deploy/compose/README.md#enroll-the-local-administrator). Use the private setup link, register a passkey and sign in to [Administration](https://localhost:8443/admin). A public signup always creates an ordinary account. The language switch changes the interface and future email requests between Japanese and English.
+
 ## Guides
 
 - [Connect a client](docs/integration.md) explains sectors, client authentication, PKCE, UserInfo and key rotation.
+- [Administration](docs/administration.md) covers roles, [client management](docs/client-administration.md), [audit and delivery](docs/admin-storage.md) and [language selection](docs/localization.md).
 - [Configure Flint](docs/configuration.md) lists the environment variables. Flint takes no arguments.
 - [Provision Flashlight](docs/flashlight.md) and [operate Flint](docs/operations.md) cover storage, account administration and recovery.
 - [Architecture](docs/architecture.md) and [Web development](web/README.md) describe the code and build.

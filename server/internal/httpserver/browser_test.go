@@ -40,11 +40,14 @@ func service(t *testing.T) *identity.Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &identity.Service{Store: db, Auth: auth, Issuer: origin, History: "test", Now: time.Now, Idle: time.Minute * 15, Lifetime: time.Hour * 8,
+	s := &identity.Service{Store: db, PrivacyKey: []byte(identity.Random()), Auth: auth, Issuer: origin, History: "test", Now: time.Now, Idle: time.Minute * 15, Lifetime: time.Hour * 8,
 		FlowTTL: 10 * time.Minute, CodeTTL: time.Minute, IDTokenTTL: 5 * time.Minute, AccessTokenTTL: 5 * time.Minute,
 		LinkTTL: time.Minute * 10, GrantTTL: time.Minute * 5, ChallengeTTL: time.Minute, ProofTTL: time.Minute, AuditTTL: time.Hour, ReceiptTTL: time.Hour,
 		NotificationTTL: time.Hour, RetryInterval: time.Minute, RateWindow: time.Minute, RateLimit: 100, MaxKeys: 8}
 	if err = s.Bind(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.InitAdminCount(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -104,12 +107,30 @@ func TestBrowserServer(t *testing.T) {
 		t.Skip("only started by the integrated Playwright suite")
 	}
 	s := service(t)
-	app, err := httpserver.New(s, browserProvider(t, s), "../../../web/build/client", "")
+	provider := browserProvider(t, s)
+	s.ClientIDsTx = provider.ClientIDsTx
+	app, err := httpserver.New(s, provider, "../../../web/build/client", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
 	box := &mailbox{}
+	// Test-only trusted provisioning. Never mounted in the server command.
+	mux.HandleFunc("GET /__setup", func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "localhost:48572" {
+			http.NotFound(w, r)
+			return
+		}
+		const email = "operator@example.test"
+		result, e := s.Operator(r.Context(), identity.OperatorRequest{Action: "bootstrap", Email: email})
+		if e != nil {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"grant": result.Grant, "email": email})
+	})
 	mux.HandleFunc("GET journal.localhost/callback", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)

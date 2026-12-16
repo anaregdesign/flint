@@ -24,6 +24,11 @@ func (s *Service) issue(tx *Tx, kind string, g grant) (string, error) {
 		return "", err
 	}
 	g.History = s.History
+	if g.Purpose == "recovery" || g.Purpose == "admin" {
+		if err := s.rememberRecovery(tx, g); err != nil {
+			return "", err
+		}
+	}
 	tx.Before(g.Expires)
 	return raw, tx.Create(Key(kind, raw), g, g.Expires)
 }
@@ -314,6 +319,9 @@ func (s *Service) enrollment(tx *Tx, k, mode string) (*grant, *Account, error) {
 	expected := mode
 	if a.Admin {
 		if mode == "signup" {
+			if err := setupOpen(tx); err != nil {
+				return nil, nil, err
+			}
 			expected = "bootstrap"
 		} else {
 			expected = "admin"
@@ -327,7 +335,7 @@ func (s *Service) enrollment(tx *Tx, k, mode string) (*grant, *Account, error) {
 
 type Result struct{ Session, Proof string }
 
-func (s *Service) FinishPasskey(ctx context.Context, raw, challenge string, response json.RawMessage) (Result, error) {
+func (s *Service) FinishPasskey(ctx context.Context, raw, challenge string, response json.RawMessage) (out Result, resultErr error) {
 	tx := s.Begin(ctx)
 	k := Key("challenge", challenge)
 	var c ceremony
@@ -337,6 +345,9 @@ func (s *Service) FinishPasskey(ctx context.Context, raw, challenge string, resp
 	}
 	if !ok || c.History != s.History || !s.Now().Before(c.Expires) {
 		return Result{}, ErrUnauthorized
+	}
+	if c.Mode == "login" && s.OnLogin != nil {
+		defer func() { s.OnLogin(resultErr == nil) }()
 	}
 	tx.Before(c.Expires)
 	if err = tx.Delete(k); err != nil {
@@ -420,7 +431,13 @@ func (s *Service) register(tx *Tx, a *Account, mode string, cred Credential) err
 		if err := tx.Create(s.privateKey("email", a.Email), a.ID, time.Time{}); err != nil {
 			return err
 		}
+		before := *a
 		a.Status = "active"
+		if a.Admin {
+			if err := updateRoster(tx, before, *a); err != nil {
+				return err
+			}
+		}
 	case "recovery":
 		if a.Epoch == ^uint64(0) {
 			return ErrInvalid

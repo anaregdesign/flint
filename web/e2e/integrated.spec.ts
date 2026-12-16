@@ -169,3 +169,130 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   await expect(page).toHaveURL("/login");
   expect(csp).toEqual([]);
 });
+
+test.describe("administrator", () => {
+  test.use({ locale: "ja-JP" });
+
+  test("Japanese setup, independent user, protected administration and navigation", async ({ browser, page, baseURL }, testInfo) => {
+    test.setTimeout(90_000);
+    const target = await browser.newPage({ baseURL, ignoreHTTPSErrors: true, locale: "en-US" });
+    await authenticator(target);
+    const address = "member-" + randomBytes(6).toString("hex") + "@example.net";
+    try {
+      await target.goto("/signup");
+      await target.getByLabel("Email address").fill(address);
+      await target.getByRole("button", { name: "Send confirmation link" }).click();
+      await expect(target.getByRole("heading", { name: "Check your inbox" })).toBeVisible();
+      await openMail(target, "signup");
+      await target.getByRole("button", { name: "Confirm email" }).click();
+      await target.getByRole("button", { name: "Create passkey" }).click();
+      await target.getByRole("link", { name: "Continue to sign in" }).click();
+      await target.getByRole("button", { name: "Sign in with a passkey" }).click();
+      await expect(target.getByText(address)).toBeVisible();
+      await target.goto("/admin");
+      await expect(target.getByRole("heading", { name: "Administrator access required" })).toBeVisible();
+
+      await authenticator(page);
+      const response = await page.request.get("/__setup");
+      expect(response.status()).toBe(200);
+      const { grant } = await response.json();
+      await page.goto("/setup#grant=" + grant);
+      await expect(page).toHaveURL("/setup");
+      const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+      const follow = (name: string) => page.getByRole("link", { name, exact: true }).click();
+      await expect(page.getByRole("heading", { name: "最初の管理者を登録" })).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("setup-ja.png") });
+      await click("English");
+      await expect(page.getByRole("heading", { name: "Set up the first administrator" })).toBeVisible();
+      await click("日本語");
+      await click("パスキーを作成");
+      await follow("ログインに進む");
+      expect((await page.request.get("/__setup")).status()).toBe(409);
+      await click("パスキーでログイン");
+      await follow("管理画面");
+      await expect(page.getByRole("heading", { name: "概要" })).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath("admin-ja.png"), fullPage: true });
+      await follow("ユーザー");
+      await page.getByRole("searchbox").fill(address);
+      await click("検索");
+      await page.getByRole("link").filter({ hasText: address }).click();
+      await expect(page.getByRole("heading", { name: address })).toBeVisible();
+
+      let proofs = 0;
+      page.on("request", request => {
+        if (request.url().endsWith("/api/passkeys/begin") && request.postDataJSON().mode === "reauth") proofs++;
+      });
+      await click("アカウントを停止");
+      await click("キャンセル");
+      expect(proofs).toBe(0);
+      for (const [label, expected] of [["アカウントを停止", "アカウントを再開"], ["アカウントを再開", "管理者に変更"],
+        ["管理者に変更", "管理者権限を解除"], ["管理者権限を解除", "管理者に変更"]]) {
+        await click(label);
+        await click("本人確認して続ける");
+        await expect(page.getByRole("button", { name: expected, exact: true })).toBeVisible();
+        await expect(page.getByRole("status")).toHaveText("変更を保存しました。");
+      }
+      expect(proofs).toBe(4);
+      expect((await target.request.get("/api/account")).status()).toBe(401);
+      await page.setViewportSize({ width: 320, height: 680 });
+      const userPath = new URL(page.url()).pathname;
+      for (const path of [userPath, "/admin", "/admin/users", "/admin/administrators", "/admin/audit",
+        "/admin/system", "/admin/mail", "/admin/clients", "/admin/sectors", "/admin/keys"]) {
+        await page.goto(path);
+        await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+        await expect(page.locator(".admin h1")).toBeVisible();
+        await page.evaluate(() => document.fonts.ready);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), path).toBe(true);
+        if (path === "/admin") {
+          await click("メニュー");
+          await expect(page.getByRole("link", { name: "監査ログ" })).toBeVisible();
+          await click("メニュー");
+          await page.screenshot({ path: testInfo.outputPath("admin-mobile.png"), fullPage: true });
+        }
+      }
+      await page.goto("/admin/clients");
+      await click("English");
+      await page.getByText("New client", { exact: true }).click();
+      const create = page.locator("details").filter({ has: page.getByText("New client", { exact: true }) });
+      await create.getByLabel("Client ID", { exact: true }).fill("notes-test");
+      await create.getByLabel("Client name", { exact: true }).fill("Notes test");
+      await create.getByLabel("HTTPS callback URLs, one per line").fill("https://notes.localhost:48572/callback");
+      await create.getByLabel("Sector owner").fill("notes");
+      await create.getByRole("checkbox", { name: "profile" }).check();
+      await create.getByRole("checkbox", { name: "nickname" }).check();
+      await create.getByRole("checkbox", { name: /I verified control/ }).check();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await click("Verify and register");
+      await expect(page.getByRole("dialog", { name: "Client secret" })).toBeVisible();
+      const firstSecret = await page.getByRole("dialog").locator("pre").textContent();
+      expect(firstSecret).toBeTruthy();
+      await click("I saved the secret");
+      await expect(page.locator("pre")).toHaveCount(0);
+      await page.getByText("Notes test", { exact: true }).click();
+      const entry = page.locator("details").filter({ has: page.getByText("Notes test", { exact: true }) });
+      await entry.getByText("Edit registration", { exact: true }).click();
+      await entry.getByLabel("Client name", { exact: true }).fill("Updated test");
+      await entry.getByRole("checkbox", { name: /I verified control/ }).check();
+      await click("Verify and save");
+      await expect(page.getByText("Updated test", { exact: true })).toBeVisible();
+      await expect(page.locator("pre")).toHaveCount(0);
+      for (const [label, next] of [["Disable client", "Enable client"], ["Enable client", "Disable client"]]) {
+        await click(label);
+        await click("Verify and continue");
+        await expect(page.getByRole("button", { name: next })).toBeVisible();
+      }
+      await click("Rotate secret");
+      await click("Verify and continue");
+      await expect(page.getByRole("dialog", { name: "Client secret" })).toBeVisible();
+      expect((await page.getByRole("dialog").locator("pre").textContent()) !== firstSecret).toBe(true);
+      await click("I saved the secret");
+      await expect(page.locator("pre")).toHaveCount(0);
+      await page.goto("/admin/sectors");
+      await expect(page.getByText("Updated test", { exact: true })).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("lang", "en");
+      expect(proofs).toBe(9);
+    } finally {
+      await target.close();
+    }
+  });
+});

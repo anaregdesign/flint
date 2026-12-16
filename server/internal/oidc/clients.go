@@ -60,6 +60,7 @@ type client struct {
 	sector      string
 	scopes      []string
 	version     uint64
+	epoch       uint64
 }
 
 type clientFile struct {
@@ -77,10 +78,12 @@ func readFile(path string, out any) bool {
 	if err != nil || len(raw) > 1<<20 {
 		return false
 	}
-	return strictJSON(raw, out)
+	return StrictJSON(raw, out)
 }
 
-func strictJSON(raw []byte, out any) bool {
+// StrictJSON decodes a single UTF-8 JSON value, rejecting unknown struct
+// fields and duplicate keys including case-insensitive aliases.
+func StrictJSON(raw []byte, out any) bool {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	return utf8.Valid(raw) && dec.Decode(out) == nil && dec.Decode(new(any)) == io.EOF &&
@@ -102,7 +105,7 @@ func uniqueFields(dec *json.Decoder) bool {
 		if tok == json.Delim('{') {
 			key, err := dec.Token()
 			name, ok := key.(string)
-			folded := strings.ToLower(name)
+			folded := strings.ToLower(strings.ToUpper(name))
 			if err != nil || !ok || names[folded] {
 				return false
 			}
@@ -239,8 +242,8 @@ func approvedHost(raw string, callback bool) string {
 	return host
 }
 
-// A manifest fetch is limited to the exact HTTPS URI in the operator's
-// trusted file. Never follow redirects or merge extra URIs into the client.
+// Fetch only the exact sector URI. The caller supplies a restricted dialer
+// for Web registration. Never follow redirects or merge extra URIs.
 func (c *client) checkManifest(ctx context.Context, transport http.RoundTripper) error {
 	if c.SectorURI == "" {
 		return nil

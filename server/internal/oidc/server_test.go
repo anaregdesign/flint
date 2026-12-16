@@ -574,7 +574,7 @@ func TestRegistrationFilePreflight(t *testing.T) {
 	writeJSON(t, f.clients, f.doc)
 	must(t, ValidateFiles(f.clients, f.keys))
 	for _, raw := range []string{`{"flow":"a","allow":true,"Allow":false}`, `{"flow":"x","allow":true}{}`} {
-		if strictJSON([]byte(raw), new(map[string]any)) {
+		if StrictJSON([]byte(raw), new(map[string]any)) {
 			t.Fatal("ambiguous payload accepted")
 		}
 	}
