@@ -1,0 +1,103 @@
+# Repository architecture
+
+Flint uses one repository, one Go module, one browser application and one runtime image. A deployment can run multiple replicas behind one issuer URL. Each replica serves the same UI and protocol endpoints and shares durable and short-lived state through Flashlight.
+
+This is the target layout adopted in [Issue #6](https://github.com/anaregdesign/flint/issues/6). The [configuration loader](../server/internal/config/config.go), Lean model, documentation and their checks exist today. Add each remaining directory with its first implementation.
+
+## Layout
+
+```text
+flint/
+├── .github/
+│   ├── workflows/{ci,verify,release}.yml
+│   └── dependabot.yml
+├── server/
+│   ├── go.mod
+│   ├── cmd/flint/main.go
+│   ├── internal/
+│   │   ├── config/
+│   │   ├── identity/
+│   │   ├── oidc/
+│   │   ├── webauthn/
+│   │   ├── flashlightstore/
+│   │   ├── mail/
+│   │   ├── httpserver/
+│   │   └── metrics/
+│   └── integration/
+├── web/
+│   ├── app/
+│   │   ├── root.tsx
+│   │   ├── routes.ts
+│   │   ├── routes/
+│   │   ├── components/{authentication,account,shared}/
+│   │   ├── lib/client/
+│   │   │   ├── usecase/
+│   │   │   └── infrastructure/{api,browser}/
+│   │   └── styles/
+│   ├── public/
+│   ├── e2e/
+│   ├── package.json
+│   ├── bun.lock
+│   └── react-router.config.ts
+├── formal/
+│   ├── Flint/
+│   ├── Flint.lean
+│   ├── Verify.lean
+│   ├── lakefile.toml
+│   └── lean-toolchain
+├── docs/{external-specification,verification,architecture,configuration,operations,integration}.md
+├── deploy/{compose,kubernetes}/
+├── scripts/
+├── Dockerfile
+├── .dockerignore
+├── .gitignore
+├── AGENTS.md
+├── LICENSE
+└── README.md
+```
+
+The service follows [Flashlight](https://github.com/anaregdesign/flashlight)'s division between the command, internal packages and deployment assets. [Hitch](https://github.com/anaregdesign/hitch) separates its gateway, Store and public SDK. Flint is one consumer of an existing SDK, so it needs no `go.work`, public Go packages, Protobuf module or SDK of its own. As in [Tarp](https://github.com/anaregdesign/tarp), keep verification and documentation next to the code and unit tests beside the files they cover. Commit `server/go.sum` when dependencies require it.
+
+## Go server
+
+`cmd/flint` calls `config.Load()` first, constructs services explicitly, owns resources and handles signals and exits. The binary always starts in server mode and accepts no arguments. Read [runtime tuning](configuration.md) once at startup. Pass typed settings into constructors.
+
+| Package in `server/internal` | Responsibility |
+| --- | --- |
+| `config` | Read the environment, validate values and reject arguments without logging input. |
+| `identity` | Own account and credential rules, profiles, subjects, sectors, sessions, consent, recovery, grants and the interfaces required by these use cases. Keep HTTP and SDK types outside this package. |
+| `oidc` | Validate protocol requests, implement Discovery, authorization, token exchange, UserInfo, JWT signing and JWKS publication. Delegate identity decisions to `identity`. |
+| `webauthn` | Validate registration and assertion evidence for passkeys. |
+| `flashlightstore` | Implement identity persistence through the Flashlight Go SDK. Own document encodings, guarded operations, receipts and storage error mapping. |
+| `mail` | Deliver confirmation and recovery messages. |
+| `httpserver` | Route protocol endpoints and UI requests, apply middleware, serve static files and handle readiness and shutdown. |
+| `metrics` | Expose Prometheus metrics without personal data or unbounded identifiers in labels. |
+
+Start with files such as `account.go`, `credential.go`, `profile.go`, `subject.go`, `sector.go`, `session.go`, `consent.go`, `recovery.go` and `grant.go` in `identity`. Keep orchestration in `service.go` and define the consumer's `Store` interface in `store.go`. No separate service or package per entity is needed.
+
+### Persistence boundary
+
+Operations such as `ActivateAccount`, `RecoverAccount`, `AllocateSubject`, `RedeemAuthorizationCode` and `DeleteAccount` express complete decisions. For example, redemption must check the live grant, client and account and commit consumption, the spent record, token and receipt together. Map the guards and effects of each atomic change to one Flashlight `Apply`. On a definite conflict, re-read and revalidate. Reconcile an unknown outcome using the receipt before deciding how to proceed. Never blindly retry.
+
+Keep SDK imports in `flashlightstore`. Use private mTLS to a separate Flashlight deployment. Only Flashlight accesses Hitch. Keep Hitch and Tarp out of Flint's module graph. The [persistence contract](external-specification.md#flashlight-persistence-contract) specifies the backend versions, isolation, capacity checks and recovery requirements.
+
+## Web application and image
+
+Use Bun and React Router Framework Mode in SPA mode (`ssr: false`) with the [React Router architecture](https://github.com/anaregdesign/react-router-clean-architecture). Keep route modules for login, signup, email verification, recovery, consent, account, profile and passkeys thin. Delegate browser interactions from `clientLoader` and `clientAction` to client use cases. Isolate API calls and browser APIs such as WebAuthn under `lib/client/infrastructure`. Go makes all authorization decisions.
+
+The root multi-stage Dockerfile builds the browser assets with Bun and the binary with Go. Ship both in one image with the Flint executable as its sole entry point. Go serves them from the same origin. Reserve OIDC endpoints, `/.well-known/`, API routes and probes before matching UI navigation. Only recognized UI routes may fall back to the SPA document. An unknown API path or missing asset must retain its HTTP error.
+
+Use Compose for local integration and Kubernetes for replicated deployments. Replicas share pending flows, sessions, grants, consent and permanent allocations. A browser can continue on any healthy replica without sticky sessions. Deployments must pass [the same environment settings](configuration.md) to each replica.
+
+## Tests and proof ownership
+
+| Lean modules | Implementation checks |
+| --- | --- |
+| `Startup` | Test environment parsing and diagnostics in `config`, then check process startup in `cmd/flint`. |
+| `Account`, `Identity`, `UserData` | Exercise lifecycle, pairwise subjects, minimal storage and claim disclosure in `identity`. |
+| `Session` | Check prompts, consent and both deadlines in `identity` and `oidc`. |
+| `Allocation`, `Apply` | Exercise guards, contention and reservations in `identity` and `flashlightstore`. |
+| `Exchange` | Test grant binding, single use, replay and uncertain outcomes across `identity`, `oidc` and `flashlightstore`. |
+| `Flow` | Run cross-replica scenarios against a real Flashlight backend under `server/integration`. Drive browser flows with Playwright in `web/e2e`. |
+
+The [verification record](verification.md) explains which properties Lean proves. Run Go checks independently of the Lean audit. Add browser checks with the Web application and release automation when the image can pass the [release tests](external-specification.md#operations-and-release-acceptance).

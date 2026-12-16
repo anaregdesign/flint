@@ -43,6 +43,13 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 | Extra claims require current authority, granted scopes, client approval and applicable consent. Omit missing fields and all extra claims for openid alone | `UserData.current_authority`, `UserData.disclosure_requires_grant`, `UserData.absent_omitted`, `UserData.openid_only` |
 | Examples of both independent writes being possible, consent withdrawal, and separate email and profile permissions | `UserData.retirement_example`, `UserData.profile_example`, `UserData.email_example` |
 
+### [Runtime configuration](external-specification.md#runtime-configuration) · [Startup.lean](../formal/Flint/Startup.lean)
+
+| Obligation | Lean theorems |
+| --- | --- |
+| Any argument prevents startup. With no arguments the model accepts exactly two present, positive session limits and preserves both values | `Startup.arguments_rejected`, `Startup.load_iff` |
+| A reused session respects both deadlines set by the environment | `Startup.reuse_within_environment` |
+
 ### [Authentication](external-specification.md#authentication-and-disclosure) · [Session.lean](../formal/Flint/Session.lean) and [Flow.lean](../formal/Flint/Flow.lean)
 
 | Obligation | Lean theorems |
@@ -65,6 +72,7 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 
 ## Assumptions and remaining tests
 
+- **Startup.** Lean receives the argument list after the executable and optional whole seconds from the environment. It assumes correct extraction and parsing. The [Go tests](../server/internal/config/config_test.go) cover the input syntax, representation bounds and diagnostics. Once the executable exists, test that invalid configuration exits before any network activity and that the server passes both limits to session evaluation.
 - **User data.** `Account.State` tracks abstract lifecycle facts, including the former email label after deletion. `UserData.store` defines the logical account and profile fields allowed in storage. Separate non-reuse reservations survive. Edits assume validated inputs with clear actions normalized to absence. Disclosure assumes an authorized token and current records for the same issuer, account and client. The race proof isolates the account and profile operations. Test real encodings, guarded reads, erasure, log contents, cleanup deadlines and backup restore separately.
 - **Identity.** Operators verify control and ownership continuity. A trusted parser and HTTPS client supply canonical hosts, exact redirects and validated manifest data. Cryptography supplies opaque candidates. The ledger is partial and can reject allocation. Fresh account IDs, credential reservations and retention of retired subjects are required, including across restore. Finite identifier space gives no guarantee of perpetual allocation.
 - **Authentication.** Verified WebAuthn assertions, mailbox proofs, administrator authority, TLS, code secrets, S256 computation and clock readings enter the model as evidence. Scope resolution, consent records, browser and issuer bindings, enabled-client checks, nonce handling, token signatures and secure transport require implementation tests. UserInfo assumes a verified live token and its original sector. Abstract IDs and times use natural numbers. Check real representation bounds before conversion.
