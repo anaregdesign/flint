@@ -8,3 +8,7 @@ import Flint.Session
 import Flint.Startup
 import Flint.UserData
 import Flint.UserInfo
+import Flint.Administration
+import Flint.AdminStorage
+import Flint.ClientAdmin
+import Flint.Localization

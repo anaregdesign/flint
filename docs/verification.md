@@ -9,7 +9,7 @@ lake env lean -DwarningAsError=true Verify.lean
 lake env leanchecker -v Flint
 ```
 
-The [CI workflow](../.github/workflows/verify.yml) runs these checks for pull requests and pushes to main. The second command audits the imported modules and theorem dependencies, resolves the theorem references below and checks the reviewed Git blob ID of the [external specification](external-specification.md). The third command replays each Flint module's compiled declarations in the Lean kernel using its imports.
+The [CI workflow](../.github/workflows/verify.yml) runs these checks for pull requests and pushes to main. The second command audits the imported modules and theorem dependencies, resolves the theorem references below and checks the reviewed Git blob IDs of the [external specification](external-specification.md) and its four normative administration and language sections. The third command replays each Flint module's compiled declarations in the Lean kernel using its imports.
 
 When changing the contract, first try to reproduce the ambiguous or conflicting case in the model. Check both successful and rejected paths. Review the model, examples and table together, then update the ID in [Verify.lean](../formal/Verify.lean) with `git hash-object ../docs/external-specification.md` from `formal/`. Run `lake clean` and repeat the checks above. A matching hash records the reviewed text. Neither the hash nor kernel replay can establish that a natural-language requirement was translated correctly.
 
@@ -35,7 +35,7 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 | Obligation | Lean theorems |
 | --- | --- |
 | Activation requires the verified email and first credential. Ordinary edits need reauthentication | `Account.pending_gate`, `Account.activation_requires_both`, `Account.edits_require_reauth` |
-| Successful steps preserve the ID. Finite runs preserve role, nondecreasing epoch and the live-account key invariant | `Account.step_id`, `Account.run_invariants` |
+| Ordinary account steps between role changes preserve the ID. Those finite runs preserve role, nondecreasing epoch and the live-account key invariant | `Account.step_id`, `Account.run_invariants` |
 | Recovery requires an active account and role-specific proof. Retired keys remain unusable throughout any successful trace respecting reservations | `Account.recovery_policy`, `Account.retired_key_unusable`, `Account.recovery_keys_stay_retired` |
 | Examples of attempted credential reuse following removal or replacement | `Account.retired_examples` |
 | No administrator mailbox recovery, suspended recovery or transition out of deletion | `Account.admin_rejects_mail`, `Account.suspended_cannot_recover`, `Account.deleted_terminal` |
@@ -93,6 +93,26 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 | Mailbox recovery preserves the original version across both stages. An account update blocks redemption. Replacement commits the audit, notification intent and receipt | `Exchange.recovery_link_binding`, `Exchange.stale_recovery`, `Exchange.recovery_commit` |
 | Examples of both recovery stages, a non-consuming GET, wrong purpose, stale account and exact expiry | `Exchange.recovery_stages` |
 | Examples of registration through recovery, replay revocation, invalid exchanges, stale credential replacement and a single-use confirmation | `Flow.Scenarios.registration_to_recovery`, `Flow.Scenarios.replay_response`, `Flow.Scenarios.invalid_exchanges`, `Flow.Scenarios.concurrent_recovery`, `Flow.Scenarios.confirmation_once` |
+
+### [Administration](administration.md) and [setup](administration.md#initial-enrollment-and-administrator-continuity)
+
+| Obligation | Lean theorems |
+| --- | --- |
+| Setup requires an open roster and sets its count to one. Stale competing attempts cannot commit. No removal of the last active administrator | `Administration.transition_safe`, `Administration.setup_unique`, `Administration.competing_change`, `Administration.last_admin` |
+| Arbitrary finite successful membership changes preserve closure and a positive count from a valid initialized roster. Examples include a stale competing removal | `Administration.closed_forever`, `Administration.examples` |
+| Administrative reads require a current active administrator. Changes consume correctly bound evidence once. Role changes preserve ID and keys and invalidate old authority | `Administration.current_administrator`, `Administration.fresh_proof`, `Administration.no_reuse`, `Administration.role_boundary` |
+| Committed role changes also guard the roster version and preserve positive active membership. Removing a suspended account leaves the count unchanged | `Administration.role_and_roster`, `Administration.suspended_removal` |
+| [Inventory](admin-storage.md) binds a cursor to the authorized viewer, session and scope. Guard counts fit the operation budget. A stale guarded page rejects. Filtering distributes over a stable partition | `AdminStorage.resume_bound`, `AdminStorage.guard_budget`, `AdminStorage.stale_page`, `AdminStorage.filtered_partition` |
+| Census composition, existing administrator setup exclusion, live session conditions, stale delivery failure exclusion and guarded one-use retry | `AdminStorage.census_append`, `AdminStorage.enrolled_blocks_bootstrap`, `AdminStorage.session_authority`, `AdminStorage.superseded_failure`, `AdminStorage.retry_once` |
+| [Client creation and edits](client-administration.md) require current authority, exact version, approval and durable sector ownership | `ClientAdmin.create_admission`, `ClientAdmin.guarded_change`, `ClientAdmin.edit_approval` |
+| Versions and epochs never decrease. A committed secret rotation cannot be repeated with stale input | `ClientAdmin.monotone_history`, `ClientAdmin.stale_retry`, `ClientAdmin.rotate_once` |
+| Registration changes block old exchanges. Disablement or revocation blocks prior UserInfo authority permanently. Surviving grants still require frozen and current permissions | `ClientAdmin.stale_code`, `ClientAdmin.permanent_revocation`, `ClientAdmin.frozen_disclosure` |
+| A managed row survives valid file reloads. Examples exercise denial, rotation, disablement, re-enablement and revocation | `ClientAdmin.managed_reload`, `ClientAdmin.examples` |
+| [Language choice](localization.md) takes precedence. The selected range belongs to the input, has positive supported quality and ranks at least as high as each candidate. Earlier equal preferences win | `Localization.explicit_wins`, `Localization.maximum`, `Localization.chosen`, `Localization.first_at_tie` |
+| English fallback when all ranges are ineligible. Examples of unsupported, malformed, zero quality, ranking and tied choices | `Localization.fallback`, `Localization.selection_examples` |
+| Sequences of language choices and mail enqueues preserve the account, profile, session decision and language of already queued mail | `Localization.presentation_only`, `Localization.mail_snapshot` |
+
+The roster proof assumes correct classification of each guarded account transition and a reconciled initial census. A legacy roster with only suspended administrators may require Operator reinstatement before the positive-count invariant starts. The model assumes the verified evidence, normalized language ranges, cryptographic material, ownership attestation, deadlines, cursor integrity and file fingerprints. The implementation must test classification, concurrent activation, permission checks, serialization, one-time secret delivery, actual HTTP negotiation, translations and mail transport separately.
 
 ## Implementation checks
 

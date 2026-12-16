@@ -3,7 +3,7 @@ import Flint
 
 open Lean Elab Command System
 
-private def reviewedSpec := "15c32f8e1a2a0f24127afb39774ac76fe1dc8c17"
+private def reviewedSpec := "31689c2df252c0c7ccbe465f5e5ab4e87e84626d"
 
 private partial def sourceModules (dir : FilePath) (parent : Name) : IO (Array Name) := do
   let mut result := #[]
@@ -21,6 +21,11 @@ run_cmd do
   let hash ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/external-specification.md"]}
   unless hash.exitCode == 0 && hash.stdout.trimAscii.toString == reviewedSpec do
     throwError "Review the changed specification against the proofs before updating reviewedSpec."
+  for (name, expected) in [("administration", "f53a4493c068abc14a4b7cd2a0c8028455754bf6"), ("admin-storage", "c791357ea539503e26bb11b42a77ed68413f541b"),
+      ("client-administration", "4cb90bad92ddedf9c9b755242da7144ba418e84f"), ("localization", "8e546baf9221c57fa224c9eb188748ea8de0c7a6")] do
+    let actual ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/" ++ name ++ ".md"]}
+    unless actual.exitCode == 0 && actual.stdout.trimAscii.toString == expected do
+      throwError "Review {name}.md against the implementation contract and proofs."
   let env ← getEnv
   let modules := env.allImportedModuleNames
   let sources ← sourceModules "Flint" `Flint
