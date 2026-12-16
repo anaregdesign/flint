@@ -19,5 +19,5 @@ Run from the repository root with the Go version in [go.mod](server/go.mod) and 
 
 ```sh
 (cd server && go mod tidy -diff && go vet ./... && go test -race ./... && go build ./...)
-(cd formal && lake build && lake env lean -DwarningAsError=true Verify.lean)
+(cd formal && lake build && lake env lean -DwarningAsError=true Verify.lean && lake env leanchecker -v Flint)
 ```

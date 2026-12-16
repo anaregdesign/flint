@@ -43,9 +43,9 @@ even after reinstatement and arbitrary further successful account operations. -/
 theorem revoked_sso {a suspended later : Account.State} {events : List Account.Event}
     (stop : Account.step a .suspend = some suspended)
     (tail : Account.run suspended events = some later)
-    (history now t : Nat) (s : Session.Browser) (limits : Session.Limits)
+    (history now t : Nat) (s : Session.Browser)
     (p : Session.Policy) (r : Session.Request) :
-    Session.evaluate now limits p r
+    Session.evaluate now p r
       (browser history later ⟨history, a.id, a.epoch⟩ s) ≠ .reuse t := by
   intro ok
   obtain ⟨_, _, _, _, _, _, _, _, present, _⟩ := Session.reuse_policy ok
@@ -65,12 +65,12 @@ def start : Apply.DB
 
 def code : Code := ⟨40, 15, 1, 200, 2, 5, "https://blog.example/cb", 42, 7, 0⟩
 def req : AttemptContext :=
-  ⟨1, 100, some (.code 2 "https://blog.example/cb" 42), 23, 30, ⟨2048, 8192, 24⟩⟩
+  ⟨1, 100, some (.code 40 2 "https://blog.example/cb" 42), 23, 30, ⟨2048, 8192, 24, 512⟩⟩
 def active : Account.State := ⟨7, 3, false, .active, [77], 0⟩
 def evidence : Evidence := ⟨active, 10, true, 88⟩
 def mail : Recovery := ⟨41, 18, 1, 240, 7, 10, 3⟩
 def confirm : AttemptContext :=
-  { req with action := some (.recover 3), now := 180, operation := 24, stamp := 31 }
+  { req with action := some (.recover 41 3), now := 180, operation := 24, stamp := 31 }
 
 theorem registration_to_recovery :
     (do
@@ -92,22 +92,24 @@ theorem replay_response :
       let retry := { req with now := 130, stamp := 32, operation := 25 }
       let again := exchange db code retry { evidence with token := 89 }
       let origin := Spent.mk code 30 88
-      let wrong := revoke db origin 30 { retry with action := some (.code 3 code.redirect 42) }
+      let wrong := revoke db origin 30 { retry with action := some (.code 40 3 code.redirect 42) }
+      let unrelated := revoke db origin 30 { retry with action := some (.code 99 2 code.redirect 42) }
       let after ← revoke db origin 30 retry
-      return (again.isNone, wrong.isNone, after (.token 88), after (.token 89))) =
-      some (true, true, none, none) := by decide
+      return (again.isNone, wrong.isNone, unrelated.isNone, after (.token 88), after (.token 89))) =
+      some (true, true, true, none, none) := by decide
 
 theorem invalid_exchanges :
     let denied := fun r => (exchange start code r evidence).isNone
-    denied { req with action := some (.code 3 code.redirect 42) } ∧
-    denied { req with action := some (.code 2 (code.redirect ++ "/") 42) } ∧
-    denied { req with action := some (.code 2 code.redirect 43) } ∧
+    denied { req with action := some (.code 99 2 code.redirect 42) } ∧
+    denied { req with action := some (.code 40 3 code.redirect 42) } ∧
+    denied { req with action := some (.code 40 2 (code.redirect ++ "/") 42) } ∧
+    denied { req with action := some (.code 40 2 code.redirect 43) } ∧
     denied { req with now := 200 } ∧ denied { req with history := 2 } ∧
-    denied { req with budget := ⟨1000, 1000, 129⟩ } ∧
+    denied { req with budget := ⟨1000, 1000, 129, 100⟩ } ∧
     (exchange start code req { evidence with accountVersion := 9 }).isNone ∧
     (exchange start code req { evidence with clientEnabled := false }).isNone ∧
     (recover start mail { confirm with action := none } active 10 78).isNone ∧
-    (recover start mail { confirm with action := some (.confirm 3) } active 10 78).isNone ∧
+    (recover start mail { confirm with action := some (.confirm 41 3) } active 10 78).isNone ∧
     (recover start mail confirm active 11 78).isNone := by decide
 
 theorem concurrent_recovery :
@@ -118,8 +120,8 @@ theorem concurrent_recovery :
       some (true, true) := by decide
 
 theorem confirmation_once :
-    let grant : Grant := ⟨41, 18, 1, 240, .confirm 3⟩
-    let act := { confirm with action := some (.confirm 3) }
+    let grant : Grant := ⟨41, 18, 1, 240, .confirm 41 3⟩
+    let act := { confirm with action := some (.confirm 41 3) }
     (consume start grant { act with action := none } []).isNone ∧
     (do
       let db ← consume start grant act [⟨.grant 100, none, .put⟩]

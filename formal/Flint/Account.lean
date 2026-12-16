@@ -42,9 +42,11 @@ inductive RecoveryProof where
   | mail (verifiedEmail : Nat)
   | independentAdmin
 
-def canRecover (s : State) : RecoveryProof → Bool
-  | .mail email => !s.admin && email == s.email
-  | .independentAdmin => s.admin
+def canRecover (s : State) (proof : RecoveryProof) : Bool :=
+  decide (s.status = .active) &&
+    match proof with
+    | .mail email => !s.admin && email == s.email
+    | .independentAdmin => s.admin
 
 inductive Event where
   | activate (confirmed firstKey : Option Nat)
@@ -72,7 +74,7 @@ def step (s : State) : Event → Option State
   | .changeEmail proof verified => verified.bind fun email =>
     commit (reauthenticated s proof && email != s.email) { s with email }
   | .recover proof replacement => replacement.bind fun key =>
-    commit (decide (s.status = .active) && canRecover s proof && !s.keys.contains key)
+    commit (canRecover s proof && !s.keys.contains key)
       { s with keys := [key], epoch := s.epoch + 1 }
   | .suspend =>
     commit (decide (s.status = .active)) { s with status := .suspended, epoch := s.epoch + 1 }
@@ -100,23 +102,51 @@ private theorem step_preserves (h : step s e = some t) :
 theorem step_id (h : step s e = some t) : t.id = s.id :=
   (step_preserves h).1
 
-def run (s : State) : List Event → Option State
+/-- A trace projects the issuer's permanent reservations onto credential IDs.
+The caller supplies reservations from before the trace, including other accounts.
+Only a key still on this account can remain enrolled without a new reservation. -/
+def runWithReservations (s : State) (reserved : List Nat) : List Event → Option State
   | [] => some s
-  | e :: es => (step s e).bind fun next => run next es
+  | e :: es => (step s e).bind fun next =>
+    if ∀ key ∈ next.keys, key ∈ s.keys ∨ key ∉ reserved then
+      runWithReservations next (s.keys ++ reserved) es
+    else none
+
+def run (s : State) (events : List Event) : Option State :=
+  runWithReservations s [] events
 
 variable {es : List Event}
 
-theorem run_invariants (h : run s es = some t) :
+theorem run_invariants {reserved : List Nat}
+    (h : runWithReservations s reserved es = some t) :
     t.id = s.id ∧ t.admin = s.admin ∧ s.epoch ≤ t.epoch ∧ (HasKey s → HasKey t) := by
-  induction es generalizing s with
+  induction es generalizing s reserved with
   | nil =>
     cases Option.some.inj h
     simp
   | cons e rest ih =>
     obtain ⟨v, hv, tail⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨vi, va, ve, vk⟩ := step_preserves hv
-    obtain ⟨ti, ta, te, tk⟩ := ih tail
-    exact ⟨ti.trans vi, ta.trans va, Nat.le_trans ve te, tk ∘ vk⟩
+    split at tail
+    · obtain ⟨vi, va, ve, vk⟩ := step_preserves hv
+      obtain ⟨ti, ta, te, tk⟩ := ih tail
+      exact ⟨ti.trans vi, ta.trans va, Nat.le_trans ve te, tk ∘ vk⟩
+    · contradiction
+
+theorem retired_key_unusable {reserved : List Nat} {key : Nat}
+    (held : key ∈ reserved) (retired : key ∉ s.keys)
+    (h : runWithReservations s reserved es = some t) :
+    key ∉ t.keys ∧ canSignIn t key = false := by
+  induction es generalizing s reserved with
+  | nil =>
+    cases Option.some.inj h
+    simp [canSignIn, retired]
+  | cons e rest ih =>
+    obtain ⟨v, _, tail⟩ := Option.bind_eq_some_iff.mp h
+    split at tail
+    · rename_i fresh
+      exact ih (List.mem_append_right _ held)
+        (fun mem => (fresh key mem).elim retired (· held)) tail
+    · contradiction
 
 theorem activation_requires_both {confirmed first : Option Nat}
     (h : step s (.activate confirmed first) = some t) :
@@ -143,7 +173,7 @@ theorem pending_gate (pending : s.status = .pending) (h : step s e = some t)
     obtain ⟨_, rfl, key, rfl, signIn⟩ := activation_requires_both h
     exact ⟨key, rfl, signIn⟩
   | delete => exact (live (deletion_revokes h).1).elim
-  | _ => simp [step, commit, pending, blocked] at h
+  | _ => simp [step, commit, canRecover, pending, blocked] at h
 
 theorem edits_require_reauth {proof : Option Nat} (key : Nat) (address : Option Nat)
     (h : reauthenticated s proof = false) :
@@ -158,12 +188,18 @@ theorem admin_rejects_mail (h : s.admin = true) (address : Nat) (replacement : O
 theorem suspended_cannot_recover (h : s.status = .suspended)
     (proof : RecoveryProof) (replacement : Option Nat) :
     step s (.recover proof replacement) = none := by
-  cases replacement <;> simp [step, h, commit]
+  cases replacement <;> simp [step, h, commit, canRecover]
+
+theorem recovery_policy (s : State) (proof : RecoveryProof) :
+    canRecover s proof = true ↔ s.status = .active ∧
+      ((s.admin = false ∧ proof = .mail s.email) ∨
+       (s.admin = true ∧ proof = .independentAdmin)) := by
+  cases proof <;> simp [canRecover]
 
 theorem deleted_terminal (h : s.status = .deleted) (event : Event) : step s event = none := by
   have blocked (proof : Option Nat) : reauthenticated s proof = false := by
     cases proof <;> simp [reauthenticated, canSignIn, h]
-  cases event <;> simp [step, commit, h, blocked]
+  cases event <;> simp [step, commit, h, blocked, canRecover]
 
 /-- Strict epoch advances cannot be undone by any number of later events. -/
 theorem revoked_stays_revoked (advance : s.epoch < t.epoch) (tail : run t es = some u) :
@@ -182,7 +218,7 @@ theorem recovery_revokes {proof : RecoveryProof} {replacement : Option Nat}
     accepts u s.id s.epoch = false ∧
     (∀ old ∈ s.keys, canSignIn t old = false) ∧
     (∃ key, replacement = some key ∧ canSignIn t key = true) := by
-  simp [step, Option.bind_eq_some_iff, commit_iff] at h
+  simp [step, Option.bind_eq_some_iff, commit_iff, canRecover] at h
   obtain ⟨key, hk, ⟨⟨active, _⟩, fresh⟩, rfl⟩ := h
   refine ⟨revoked_stays_revoked (Nat.lt_succ_self _) tail, ?_,
     key, hk, by simp [canSignIn, active]⟩
@@ -190,12 +226,35 @@ theorem recovery_revokes {proof : RecoveryProof} {replacement : Option Nat}
   have distinct : old ≠ key := by rintro rfl; contradiction
   simp [canSignIn, distinct]
 
+/-- A recovery retires every previously enrolled key for the rest of the trace. -/
+theorem recovery_keys_stay_retired {reserved : List Nat} {proof : RecoveryProof}
+    {replacement : Option Nat}
+    (h : runWithReservations s reserved (.recover proof replacement :: es) = some u) :
+    ∀ old ∈ s.keys, old ∉ u.keys ∧ canSignIn u old = false := by
+  obtain ⟨v, changed, tail⟩ := Option.bind_eq_some_iff.mp h
+  split at tail
+  · obtain ⟨_, revoked, _, _, live⟩ := recovery_revokes changed (es := []) rfl
+    have active := (of_decide_eq_true live).1
+    intro old enrolled
+    have gone := revoked old enrolled
+    simp [canSignIn, active] at gone
+    exact retired_key_unusable (List.mem_append_left _ enrolled) gone tail
+  · contradiction
+
 /-- Witness that the email-recovery path is available for an ordinary account. -/
 theorem signup_recovery (id email key replacement : Nat) (fresh : replacement ≠ key) :
     run (signup id email) [.activate (some email) (some key),
       .recover (.mail email) (some replacement)] =
       some ⟨id, email, false, .active, [replacement], 1⟩ := by
-  simp [run, signup, step, commit, canRecover, fresh]
+  simp [run, runWithReservations, signup, step, commit, canRecover, fresh]
+
+theorem retired_examples :
+    let a := signup 1 5
+    let activate := Event.activate (some 5) (some 7)
+    runWithReservations a [7] [activate] = none ∧
+    run a [activate, .recover (.mail 5) (some 8), .add (some 8) 7] = none ∧
+    run a [activate, .add (some 7) 8, .remove (some 8) 7,
+      .recover (.mail 5) (some 7)] = none := by decide
 
 theorem admin_lifecycle :
     run (signup 1 5 true) [.activate (some 5) (some 7), .add (some 7) 8,
