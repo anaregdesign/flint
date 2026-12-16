@@ -83,7 +83,7 @@ func TestConsoleBoundary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	proof := identity.Random()
+	proof, smtpProof := identity.Random(), identity.Random()
 	principal := func(admin bool) (id, raw string) {
 		id, raw = identity.Random(), identity.Random()
 		a := identity.Account{ID: id, Admin: admin, Email: fmt.Sprintf("member%t@example.org", admin), Status: "active", Revision: identity.Random(), Keys: []identity.Credential{{ID: "private-credential-handle", Data: json.RawMessage(`{}`)}}}
@@ -93,9 +93,11 @@ func TestConsoleBoundary(t *testing.T) {
 		check(seed.Create(sess.ID, sess, now.Add(s.Idle)))
 		if admin {
 			expiry := now.Add(s.ProofTTL)
-			check(seed.Create(identity.Key("proof", proof), map[string]any{
-				"Account": id, "Purpose": "reauth", "History": s.History, "Session": sess.ID, "Revision": a.Revision, "Expires": expiry,
-			}, expiry))
+			for _, token := range []string{proof, smtpProof} {
+				check(seed.Create(identity.Key("proof", token), map[string]any{
+					"Account": id, "Purpose": "reauth", "History": s.History, "Session": sess.ID, "Revision": a.Revision, "Expires": expiry,
+				}, expiry))
+			}
 		}
 		return id, raw
 	}
@@ -121,7 +123,7 @@ func TestConsoleBoundary(t *testing.T) {
 			t.Fatalf("%s: got %d, want %d", path, res.Code, status)
 		}
 		b := res.Body.String()
-		for _, value := range []string{adminID, userID, admin, user, proof, "only-on-the-operator-channel", "browser-fixture", identity.Digest([]byte("browser-fixture")), "discard-this-input", "BEGIN PRIVATE KEY"} {
+		for _, value := range []string{adminID, userID, admin, user, proof, smtpProof, "only-on-the-operator-channel", "browser-fixture", identity.Digest([]byte("browser-fixture")), "discard-this-input", "BEGIN PRIVATE KEY", "BEGIN CERTIFICATE"} {
 			if strings.Contains(b, value) {
 				t.Fatalf("%s leaked restricted data", path)
 			}
@@ -169,10 +171,21 @@ func TestConsoleBoundary(t *testing.T) {
 	request(smtpPath, admin, "{}", 401)
 	request(smtpPath, admin, `{"password":"discard-this-input","PASSWORD":"x"}`, 400)
 	view := request(smtpPath, admin, "", 200)
-	expect(view, `"has_password":false`, `"overridden":false`)
-	if strings.Contains(view, `"password":`) {
-		t.Fatal("secret field returned")
+	expect(view, `"has_password":false`, `"overridden":false`, `"has_client_cert":false`, `"trust":"startup"`, `"tls_mode":"starttls"`)
+	var smtp identity.SMTPView
+	check(json.Unmarshal([]byte(view), &smtp))
+	gmail := fmt.Sprintf(`{"host":"smtp.gmail.com","port":587,"tls_mode":"starttls","minimum_tls":"1.2","trust":"system","auth_method":"plain","username":"notice@example.org","from":"notice@example.org","password_action":"replace","password":"discard-this-input","client_cert_action":"clear","version":"%s","proof":"%s"}`, smtp.Version, smtpProof)
+	request(smtpPath, admin, strings.Replace(gmail, `"clear"`, `"replace","client_key_pem":"-----BEGIN PRIVATE KEY-----","client_cert_pem":"-----BEGIN CERTIFICATE-----"`, 1), 400)
+	if request(smtpPath, admin, "", 200) != view {
+		t.Fatal("invalid certificate changed settings")
 	}
+	saved := request(smtpPath, admin, gmail, 200)
+	expect(saved, `"trust":"system"`, `"has_password":true`, `"auth_method":"plain"`)
+	request(smtpPath, admin, gmail, 401)
+	if strings.Contains(saved, `"password":`) || strings.Contains(saved, "_pem") || request(smtpPath, admin, "", 200) != saved {
+		t.Fatal("unexpected SMTP projection")
+	}
+	expect(request(read, admin, `{"view":"audit","action":"smtp"}`, 200), `"outcome":"success"`, `"outcome":"denied"`)
 	const public = "/api/appearance"
 	const settings = "/api/admin/appearance"
 	before := request(public, "", "", 200)

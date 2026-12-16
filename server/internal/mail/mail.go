@@ -1,4 +1,4 @@
-// Package mail sends the committed notification outbox over verified STARTTLS.
+// Package mail sends the committed notification outbox over verified TLS.
 package mail
 
 import (
@@ -24,6 +24,7 @@ import (
 	"github.com/anaregdesign/flint/server/internal/config"
 	"github.com/anaregdesign/flint/server/internal/identity"
 	"github.com/anaregdesign/flint/server/internal/outbound"
+	"github.com/anaregdesign/flint/server/internal/smtptls"
 )
 
 type SMTP struct {
@@ -42,8 +43,11 @@ func New(c config.Runtime) (*SMTP, error) {
 		return nil, errors.New("invalid SMTP port")
 	}
 	m := &SMTP{from: c.From, issuer: c.Issuer, defaultDisplayName: c.RPName, defaults: identity.SMTPTransport{
-		SMTPFields: identity.SMTPFields{Host: host, Port: n, From: c.From, Username: c.User, MinimumTLS: "1.2"},
-		Password:   c.Password,
+		SMTPFields: identity.SMTPFields{
+			Host: host, Port: n, From: c.From, Username: c.User, MinimumTLS: "1.2",
+			TLSMode: "starttls", Trust: "startup", AuthMethod: "plain",
+		},
+		Password: c.Password,
 	}}
 	if c.SMTPCA != "" {
 		m.roots = x509.NewCertPool()
@@ -152,7 +156,64 @@ func checkRelay(_ string, address string, _ syscall.RawConn) error {
 	return nil
 }
 
+func (m SMTP) dial(ctx context.Context, host string, port int) (net.Conn, error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	if host != m.defaults.Host || port != m.defaults.Port {
+		dialer.Control = checkRelay
+	}
+	return dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+}
+
+// Prepare a fresh configuration per delivery. No administrator-selected
+// trust anchors or client credentials are shared with other leases.
+func (m SMTP) tlsConfig(cfg identity.SMTPTransport, presented *bool) (*tls.Config, error) {
+	if cfg.TLSMode != "" && cfg.TLSMode != "starttls" && cfg.TLSMode != "implicit" {
+		return nil, identity.ErrInvalid
+	}
+	t := &tls.Config{ServerName: cfg.Host, MinVersion: tls.VersionTLS12}
+	switch cfg.MinimumTLS {
+	case "1.2":
+	case "1.3":
+		t.MinVersion = tls.VersionTLS13
+	default:
+		return nil, identity.ErrInvalid
+	}
+	now := time.Now()
+	switch cfg.Trust {
+	case "", "startup":
+		t.RootCAs = m.roots
+	case "system":
+		// nil uses the host's system roots, even with a startup bundle.
+	case "custom":
+		roots, err := smtptls.Roots(cfg.CAPEM, now)
+		if err != nil {
+			return nil, err
+		}
+		t.RootCAs = roots
+	default:
+		return nil, identity.ErrInvalid
+	}
+	if cfg.ClientCertPEM != "" || cfg.ClientKeyPEM != "" {
+		cert, err := smtptls.Client(cfg.ClientCertPEM, cfg.ClientKeyPEM, now)
+		if err != nil {
+			return nil, err
+		}
+		t.GetClientCertificate = func(req *tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			if err := req.SupportsCertificate(&cert); err != nil {
+				return nil, err
+			}
+			*presented = true
+			return &cert, nil
+		}
+	}
+	return t, nil
+}
+
 func (m SMTP) Send(ctx context.Context, msg identity.Message) error {
+	return m.send(ctx, msg, m.dial)
+}
+
+func (m SMTP) send(ctx context.Context, msg identity.Message, dial func(context.Context, string, int) (net.Conn, error)) error {
 	cfg := m.defaults
 	if msg.Transport != nil {
 		cfg = *msg.Transport
@@ -160,23 +221,16 @@ func (m SMTP) Send(ctx context.Context, msg identity.Message) error {
 	if msg.From != "" {
 		m.from = msg.From
 	}
-	minimum := uint16(tls.VersionTLS12)
-	switch cfg.MinimumTLS {
-	case "1.2":
-	case "1.3":
-		minimum = tls.VersionTLS13
-	default:
-		return identity.ErrInvalid
+	var presented bool
+	secure, err := m.tlsConfig(cfg, &presented)
+	if err != nil {
+		return err
 	}
 	data, err := m.render(msg)
 	if err != nil {
 		return err
 	}
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	if cfg.Host != m.defaults.Host || cfg.Port != m.defaults.Port {
-		dialer.Control = checkRelay
-	}
-	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
+	conn, err := dial(ctx, cfg.Host, cfg.Port)
 	if err != nil {
 		return err
 	}
@@ -191,6 +245,10 @@ func (m SMTP) Send(ctx context.Context, msg identity.Message) error {
 	if err = conn.SetDeadline(deadline); err != nil {
 		return err
 	}
+	if cfg.TLSMode == "implicit" {
+		// Encrypt the connection before reading even the server greeting.
+		conn = tls.Client(conn, secure)
+	}
 	c, err := smtp.NewClient(conn, cfg.Host)
 	if err != nil {
 		return err
@@ -202,13 +260,19 @@ func (m SMTP) Send(ctx context.Context, msg identity.Message) error {
 			return err
 		}
 	}
-	if err = c.StartTLS(&tls.Config{ServerName: cfg.Host, MinVersion: minimum, RootCAs: m.roots}); err != nil {
-		return err
-	}
-	if cfg.Username != "" {
-		if err = c.Auth(smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)); err != nil {
+	if cfg.TLSMode != "implicit" {
+		if ok, _ := c.Extension("STARTTLS"); !ok {
+			return errors.New("relay does not offer STARTTLS")
+		}
+		if err = c.StartTLS(secure); err != nil {
 			return err
 		}
+	}
+	if secure.GetClientCertificate != nil && !presented {
+		return errors.New("relay did not request the configured client certificate")
+	}
+	if err = authenticate(c, cfg); err != nil {
+		return err
 	}
 	if err = c.Mail(m.from); err != nil {
 		return err

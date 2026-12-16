@@ -50,7 +50,22 @@ The dashboard combines [rolling counts](admin-storage.md#bounded-discovery) from
 
 ### Change mail settings
 
-Open **Administration → Mail settings**. Enter the From mailbox, optional sender name, SMTP host, port and minimum TLS version. Use a verified STARTTLS relay. Choose whether to keep credentials, replace the password or use unauthenticated relay access. Verify with a passkey to save. Saving confirms the settings transaction only. Test delivery using a mailbox you control. Use **Restore startup settings** and verify again to remove overrides.
+Open **Administration → Mail settings**. On upgrade, drain all older replicas before using the new options. Earlier workers do not understand custom trust, client certificates or implicit TLS. Existing settings continue to use STARTTLS and the startup trust pool.
+
+**Gmail**
+
+1. Turn on 2-Step Verification and generate a dedicated [Google app password](https://support.google.com/accounts/answer/185833). Some accounts restrict app passwords. Flint does not support OAuth-only SMTP accounts.
+2. Enter the Google mailbox as the From address and choose **Use Gmail settings**. Check that the username is the full Google email address. The preset selects `smtp.gmail.com`, port 587, STARTTLS, TLS 1.2 or later, system CAs, AUTH PLAIN and no client certificate. Enter the app password without display spaces. Keep your normal Google password private.
+3. If your network requires [implicit TLS](https://developers.google.com/workspace/gmail/imap/imap-smtp), select it and check port 465 before entering the password. Gmail needs no uploaded certificate.
+
+**Other relays**
+
+- Choose STARTTLS or implicit TLS to match the relay. For password authentication choose PLAIN or LOGIN as advertised by the server after TLS. Choose **No SMTP AUTH** for relays that rely on the network or a client certificate alone.
+- For a private CA, choose **Custom CA bundle only** and upload the PEM CA certificates. This replaces the trust pool for SMTP. The host must match the server certificate. A private network address still requires the [startup endpoint](configuration.md#smtp-defaults-and-overrides).
+- For mutual TLS, upload a dedicated SMTP client certificate followed by any intermediates and a separate matching unencrypted private key, each in PEM format. Each file must be at most 32 KiB. The relay must request the certificate. Keep issuer and Flashlight keys separate.
+- When changing the host, port, TLS mode or trust source, or uploading a replacement CA bundle, re-enter any password and upload any client identity you still need. Re-upload a custom CA bundle when changing host or port.
+
+Choose **Verify and save** and verify with a passkey. Saving only commits the settings. Test delivery using a mailbox you control and check **Administration → Mail** for retries. **Restore startup settings** removes all overrides, including the saved password, CA bundle and client key pair, after another passkey check.
 
 Each queued message retains its sender, [language](localization.md) and original deadline. Empty sender names follow the service name at enqueue. Older messages without a sender snapshot use startup defaults for the missing values. Review pending deliveries before changing relays. The next attempt uses the current relay and credentials. Check that the relay accepts the original sender.
 
@@ -60,7 +75,7 @@ Back up the issuer, configuration and encryption keys. Drain older replicas befo
 
 ## Delivery and cleanup
 
-The worker discovers at most 128 due candidates per sweep, then checks the current records before taking action. Notifications are committed with the relevant change. A worker acquires a delivery lease before using verified SMTP STARTTLS. Delivery can repeat if acknowledgment is lost. The link remains single-use. During an outage existing passkeys keep working. Check provider delivery separately, allow a retry and request a fresh link if the old one expires.
+The worker discovers at most 128 due candidates per sweep, then checks the current records before taking action. Notifications are committed with the relevant change. A worker acquires a delivery lease before connecting with the selected, verified SMTP TLS mode. Delivery can repeat if acknowledgment is lost. The link remains single-use. During an outage existing passkeys keep working. Check provider delivery separately, allow a retry and request a fresh link if the old one expires.
 
 Retention settings govern eligibility for removal. They do not guarantee physical removal at the exact deadline. Monitor lag and capacity, including permanent subject, credential and handle reservations. Expired authority is rejected on use. Consent removal after account deletion runs in batches of at most 20 client IDs. Audit events retain opaque actor and target references, action, outcome and time.
 

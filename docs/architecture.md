@@ -21,6 +21,7 @@ flint/
 │   │   ├── webauthn/
 │   │   ├── flashlightstore/
 │   │   ├── outbound/
+│   │   ├── smtptls/
 │   │   ├── mail/
 │   │   ├── httpserver/
 │   │   └── metrics/
@@ -70,7 +71,8 @@ The service follows [Flashlight](https://github.com/anaregdesign/flashlight)'s d
 | `webauthn` | Validate registration and assertion evidence for passkeys. |
 | `flashlightstore` | Implement identity persistence through the Flashlight Go SDK. Own document encodings, guarded operations and storage error mapping. |
 | `outbound` | Check resolved destinations for administrator-supplied SMTP hosts and sector manifests. |
-| `mail` | Render mail in the queued language and send over verified STARTTLS using the settings captured for the current lease. |
+| `smtptls` | Validate uploaded SMTP CA bundles and client identities at save time and before delivery. |
+| `mail` | Render mail in the queued language and use the verified TLS mode, trust roots, optional client certificate and SMTP AUTH settings captured for the current lease. |
 | `httpserver` | Route protocol endpoints and UI requests, enforce browser and operator boundaries, authorize administrator transactions, select language, serve assets and handle readiness. |
 | `metrics` | Expose Prometheus metrics without personal data or unbounded identifiers in labels. |
 

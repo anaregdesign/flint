@@ -21,7 +21,7 @@ For the first administrator, keep the fixture running and follow [local administ
 
 Flint is the project name. The local issuer starts as **Anareg ID** with the Night theme. In [Administration → Appearance](https://localhost:8443/admin/appearance), preview a new display name and choose Night, Dawn, Harbor or Sakura. The default typeface is sans-serif, with Gothic fonts for Japanese.
 
-Use **Administration → Mail settings** to configure the sender and verified STARTTLS relay with a fresh passkey check. [Review the upgrade and delivery notes](docs/operations.md#change-mail-settings) before changing an existing issuer.
+Use **Administration → Mail settings** to configure the sender, Gmail or another SMTP relay, TLS trust and optional client certificate with a fresh passkey check. [Review the upgrade and delivery notes](docs/operations.md#change-mail-settings) before changing an existing issuer.
 
 ## Container releases
 

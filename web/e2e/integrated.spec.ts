@@ -1,5 +1,18 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
+
+// Generate short-lived test material in memory. No private key fixture on disk.
+function smtpCertificate(ca: boolean) {
+  const pem = execFileSync("openssl", [
+    "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "1",
+    "-config", "/dev/null", "-subj", "/CN=SMTP fixture", "-addext", "basicConstraints=critical,CA:" + (ca ? "TRUE" : "FALSE"),
+    "-addext", ca ? "keyUsage=critical,keyCertSign" : "extendedKeyUsage=clientAuth",
+  ], { stdio: ["ignore", "pipe", "pipe"] });
+  const start = pem.indexOf("-----BEGIN CERTIFICATE-----");
+  expect(start).toBeGreaterThan(0);
+  return { cert: pem.subarray(start), key: pem.subarray(0, start) };
+}
 
 async function authenticator(page: Page) {
   const cdp = await page.context().newCDPSession(page);
@@ -376,27 +389,63 @@ test.describe("administrator", () => {
       await page.getByLabel("From address").fill("alerts@example.net");
       await page.getByLabel("Sender name").fill("Example notifications");
       await page.getByLabel("Minimum TLS version").selectOption("1.3");
+      const tls = page.locator("select[name=tls_mode]");
+      const trust = page.locator("select[name=trust]");
+      const mtls = page.locator("select[name=client_cert_action]");
+      const method = page.locator("select[name=auth_method]");
+      const upload = (name: string, buffer: Buffer) => page.locator(`input[name=${name}]`).setInputFiles({
+        name: name + ".pem", mimeType: "text/plain", buffer,
+      });
+      await tls.selectOption("implicit");
+      await expect(page.getByLabel("Port", { exact: true })).toHaveValue("465");
+      await trust.selectOption("custom");
+      await upload("ca_pem", smtpCertificate(true).cert);
+      const pair = smtpCertificate(false);
+      await mtls.selectOption("replace");
+      await upload("client_cert_pem", pair.cert);
+      await upload("client_key_pem", pair.key);
       const login = page.locator("select[name=password_action]");
       await login.selectOption("replace");
+      await method.selectOption("login");
       await page.getByLabel("Username", { exact: true }).fill("example");
       const secret = randomBytes(16).toString("hex");
       await page.getByLabel("New SMTP password").fill(secret);
-      const saved = page.waitForResponse(res => res.url().endsWith("/api/admin/smtp") && res.request().method() === "POST");
-      await click("Verify and save");
-      expect((await (await saved).text()).includes(secret)).toBe(false);
-      await expect(page.getByRole("status")).toHaveText("Change saved.");
+      const saveSMTP = async () => {
+        const saved = page.waitForResponse(res => res.url().endsWith("/api/admin/smtp") && res.request().method() === "POST");
+        await click("Verify and save");
+        const response = await saved;
+        expect(response.status()).toBe(200);
+        const body = await response.text();
+        expect(body.includes(secret) || body.includes("-----BEGIN")).toBe(false);
+        await expect(page.locator("input[name=version]").first()).toHaveValue(JSON.parse(body).version);
+        await expect(page.getByRole("status")).toHaveText("Change saved.");
+      };
+      await saveSMTP();
       await expect(login).toHaveValue("keep");
       await page.reload();
       await expect(page.getByLabel("Sender name")).toHaveValue("Example notifications");
       await expect(page.getByLabel("Minimum TLS version")).toHaveValue("1.3");
+      await expect(tls).toHaveValue("implicit");
+      await expect(trust).toHaveValue("custom");
+      await expect(method).toHaveValue("login");
+      await expect(mtls).toHaveValue("keep");
+      await expect(page.locator("input[name=ca_pem]")).toHaveValue("");
+      await expect(page.locator("input[name=client_key_pem]")).toHaveCount(0);
       await expect(page.locator("input[type=password]")).toHaveCount(0);
+      await page.getByLabel("Sender name").fill("Updated sender");
+      await saveSMTP();
+      await expect(mtls).toHaveValue("keep");
+      await mtls.selectOption("clear");
+      await saveSMTP();
+      await expect(mtls.locator("option[value=keep]")).toHaveCount(0);
+      await expect(login).toHaveValue("keep");
       await host.fill("different.example.net");
       await expect(page.getByRole("button", { name: "Verify and save" })).toBeDisabled();
       await page.getByText("Restore startup settings", { exact: true }).click();
       await click("Verify and restore");
       await expect(host).toHaveValue("relay.example.org");
       await expect(login).toHaveValue("clear");
-      expect(proofs).toBe(12);
+      expect(proofs).toBe(14);
 
       // A different browser with no session sees the public settings.
       await target.goto("/login");

@@ -2,15 +2,36 @@ import Flint.Administration
 import Flint.Localization
 
 /-!
-The adapter validates field syntax, checks certificates and resolves canonical
-addresses. The stored secret below represents the contents of a protected
-record. It is available only to the settings transition and mail transport.
+The adapter validates syntax, certificate bundles and matching client key pairs.
+Only the protected record and transport have access to the credential values.
 -/
 namespace Flint.MailSettings
 
-structure Target where
+inductive TLSMode where
+  | startTLS | implicitTLS
+  deriving DecidableEq
+
+inductive Trust where
+  | startup | system | custom
+  deriving DecidableEq
+
+inductive AuthMethod where
+  | plain | login
+  deriving DecidableEq
+
+structure Endpoint where
   host : String
   port : Nat
+  deriving DecidableEq
+
+structure Channel where
+  endpoint : Endpoint
+  mode : TLSMode
+  trust : Trust
+  deriving DecidableEq
+
+structure Target where
+  channel : Channel
   user : String
   deriving DecidableEq
 
@@ -25,58 +46,139 @@ structure Sender where
 
 structure Fields where
   target : Target
+  auth : AuthMethod
   minimum : MinimumTLS
   sender : Sender
   deriving DecidableEq
 
+structure Environment where
+  fields : Fields
+  password : Option String
+
+structure ClientPair where
+  certificate : String
+  key : String
+
 structure Settings where
   fields : Fields
   password : Option String
-  deriving DecidableEq
+  roots : Option String
+  client : Option ClientPair
 
-inductive PasswordAction where
-  | keep | replace (value : String) | clear
+inductive Action (α : Type) where
+  | keep | replace (value : α) | clear
 
 /-- A reset is a separate command with no submitted fields. -/
 inductive Edit where
   | reset
-  | update (fields : Fields) (action : PasswordAction)
+  | update (fields : Fields) (upload : Option String)
+      (password : Action String) (client : Action ClientPair)
 
 /-- An override with a user but no stored password keeps a reference to
 the startup credential. Never copy that password into a persistent setting. -/
-def credential (env cfg : Settings) : Option String :=
+def credential (env : Environment) (cfg : Settings) : Option String :=
   cfg.password <|> if cfg.fields.target = env.fields.target then env.password else none
 
-def configure (env old : Settings) : Edit → Option (Option Settings)
-  | .reset => some none
-  | .update fields .keep =>
-    if (credential env old).isSome ∧ fields.target = old.fields.target then
-      some (some ⟨fields, old.password⟩)
+def changeRoots (old : Settings) (channel : Channel) (upload : Option String) :
+    Option (Option String) :=
+  if channel.trust = .custom then
+    if upload.isSome then some upload
+    else if old.fields.target.channel.trust = .custom ∧ old.roots.isSome ∧
+        channel.endpoint = old.fields.target.channel.endpoint then some old.roots
     else none
-  | .update fields (.replace value) =>
-    if fields.target.user ≠ "" ∧ value ≠ "" then some (some ⟨fields, some value⟩) else none
-  | .update fields .clear =>
-    if fields.target.user = "" then some (some ⟨fields, none⟩) else none
+  else if upload.isSome then none else some none
 
-theorem keep_bound (env old : Settings) (fields : Fields) (next : Option Settings) :
-    configure env old (.update fields .keep) = some next ↔
-    (credential env old).isSome ∧ fields.target = old.fields.target ∧
-    next = some ⟨fields, old.password⟩ := by
-  rw [configure]
+theorem custom_roots (old : Settings) (channel : Channel) (bundle : String)
+    (next : Option String) :
+    (channel.trust = .custom →
+      changeRoots old channel (some bundle) = some (some bundle) ∧
+      (changeRoots old channel none = some next ↔
+        old.fields.target.channel.trust = .custom ∧ old.roots.isSome ∧
+        channel.endpoint = old.fields.target.channel.endpoint ∧ next = old.roots)) ∧
+    (channel.trust ≠ .custom →
+      changeRoots old channel (some bundle) = none ∧ changeRoots old channel none = some none) := by
+  by_cases custom : channel.trust = .custom <;> simp [changeRoots, custom]
+  grind
+
+def changePassword (env : Environment) (old : Settings) (target : Target)
+    (upload : Option String) : Action String → Option (Option String)
+  | .keep =>
+    if (credential env old).isSome ∧ target = old.fields.target ∧ upload = none then
+      some old.password
+    else none
+  | .replace value =>
+    if target.user ≠ "" ∧ value ≠ "" then some (some value) else none
+  | .clear =>
+    if target.user = "" then some none else none
+
+theorem keep_bound (env : Environment) (old : Settings) (target : Target)
+    (upload next : Option String) :
+    changePassword env old target upload .keep = some next ↔
+    (credential env old).isSome ∧ target = old.fields.target ∧ upload = none ∧
+    next = old.password := by
+  rw [changePassword]
   split <;> grind
 
-theorem replace_requires_pair (env old : Settings) (fields : Fields) (value : String)
-    (next : Option Settings) :
-    configure env old (.update fields (.replace value)) = some next ↔
-    fields.target.user ≠ "" ∧ value ≠ "" ∧ next = some ⟨fields, some value⟩ := by
-  rw [configure]
+theorem replace_requires_pair (env : Environment) (old : Settings) (target : Target)
+    (upload next : Option String) (value : String) :
+    changePassword env old target upload (.replace value) = some next ↔
+    target.user ≠ "" ∧ value ≠ "" ∧ next = some value := by
+  rw [changePassword]
   split <;> grind
 
-theorem clear_requires_anonymous (env old : Settings) (fields : Fields) (next : Option Settings) :
-    configure env old (.update fields .clear) = some next ↔
-    fields.target.user = "" ∧ next = some ⟨fields, none⟩ := by
-  rw [configure]
+theorem clear_requires_anonymous (env : Environment) (old : Settings) (target : Target)
+    (upload next : Option String) :
+    changePassword env old target upload .clear = some next ↔
+    target.user = "" ∧ next = none := by
+  rw [changePassword]
   split <;> grind
+
+def changeClient (old : Settings) (channel : Channel) (upload : Option String) :
+    Action ClientPair → Option (Option ClientPair)
+  | .keep =>
+    if old.client.isSome ∧ channel = old.fields.target.channel ∧ upload = none then
+      some old.client
+    else none
+  | .replace pair => some (some pair)
+  | .clear => some none
+
+theorem client_bound (old : Settings) (channel : Channel) (upload : Option String)
+    (next : Option ClientPair) :
+    changeClient old channel upload .keep = some next ↔
+    old.client.isSome ∧ channel = old.fields.target.channel ∧ upload = none ∧
+    next = old.client := by
+  rw [changeClient]
+  split <;> grind
+
+theorem client_changes (old : Settings) (channel : Channel) (upload : Option String)
+    (pair : ClientPair) :
+    changeClient old channel upload (.replace pair) = some (some pair) ∧
+    changeClient old channel upload .clear = some none := ⟨rfl, rfl⟩
+
+def configure (env : Environment) (old : Settings) : Edit → Option (Option Settings)
+  | .reset => some none
+  | .update fields upload password client => do
+    let roots ← changeRoots old fields.target.channel upload
+    let secret ← changePassword env old fields.target upload password
+    let pair ← changeClient old fields.target.channel upload client
+    pure (some ⟨fields, secret, roots, pair⟩)
+
+theorem configured (env : Environment) (old next : Settings) (fields : Fields)
+    (upload : Option String) (password : Action String) (client : Action ClientPair) :
+    configure env old (.update fields upload password client) = some (some next) ↔
+    next.fields = fields ∧ changeRoots old fields.target.channel upload = some next.roots ∧
+    changePassword env old fields.target upload password = some next.password ∧
+    changeClient old fields.target.channel upload client = some next.client := by
+  constructor
+  · intro ok
+    obtain ⟨_, ca, rest⟩ := Option.bind_eq_some_iff.mp ok
+    obtain ⟨_, pass, more⟩ := Option.bind_eq_some_iff.mp rest
+    obtain ⟨_, cert, eq⟩ := Option.bind_eq_some_iff.mp more
+    cases eq
+    exact ⟨rfl, ca, pass, cert⟩
+  · rintro ⟨same, ca, pass, cert⟩
+    subst fields
+    simp [configure, ca, pass, cert]
 
 structure Message where
   address : String
@@ -98,17 +200,17 @@ structure State where
   issuer : String
   history : Nat
   revision : Nat
-  environment : Settings
+  environment : Environment
   saved : Option Settings
   proof : Option Administration.Proof
   auditActors : List Nat
   queued : List Message
 
 def current (s : State) : Settings :=
-  s.saved.getD ⟨s.environment.fields, none⟩
+  s.saved.getD ⟨s.environment.fields, none, none, none⟩
 
 /-- The version models equality of the opaque token binding. The fresh revision
-is a nonce supplied independently of the password by the adapter. -/
+is a nonce supplied independently of all secret material by the adapter. -/
 structure Version where
   issuer : String
   history : Nat
@@ -118,12 +220,19 @@ structure Version where
 
 def version (s : State) : Version := ⟨s.issuer, s.history, s.revision, (current s).fields⟩
 
-def adminView (s : State) : Version × Bool × Bool :=
-  (version s, s.saved.isSome, (credential s.environment (current s)).isSome)
+def adminView (s : State) : Version × Bool × Bool × Bool :=
+  (version s, s.saved.isSome, (credential s.environment (current s)).isSome,
+    (current s).client.isSome)
 
-theorem password_hidden (s : State) (fields : Fields) (a b : String) :
-    adminView {s with saved := some ⟨fields, some a⟩} =
-      adminView {s with saved := some ⟨fields, some b⟩} ∧
+theorem material_hidden (s : State) (cfg : Settings) (a b : ClientPair) (ca : Option String) :
+    adminView {s with saved := some {cfg with client := some a}} =
+      adminView {s with saved := some {cfg with client := some b, roots := ca}} ∧
+    adminView {s with saved := some cfg} =
+      adminView {s with saved := some {cfg with roots := ca}} := ⟨rfl, rfl⟩
+
+theorem password_hidden (s : State) (cfg : Settings) (fields : Fields) (a b : String) :
+    adminView {s with saved := some {cfg with password := some a}} =
+      adminView {s with saved := some {cfg with password := some b}} ∧
     adminView {s with environment := ⟨fields, some a⟩} =
       adminView {s with environment := ⟨fields, some b⟩} := by
   refine ⟨rfl, ?_⟩
@@ -180,43 +289,50 @@ theorem competing_save (ok : save s r seen fresh edit = some t) (another : Admin
     exact advanced (congrArg Version.revision eq).symm
   simp [save, stale]
 
-theorem precedence (s : State) (env setting : Settings) :
-    current {s with saved := none, environment := env} = ⟨env.fields, none⟩ ∧
+theorem precedence (s : State) (env : Environment) (setting : Settings) :
+    current {s with saved := none, environment := env} = ⟨env.fields, none, none, none⟩ ∧
     current {s with saved := some setting, environment := env} = setting := ⟨rfl, rfl⟩
 
-def lease (env cfg : Settings) : Option Settings :=
+def lease (env : Environment) (cfg : Settings) : Option Settings :=
   let password := credential env cfg
   if cfg.fields.target.user ≠ "" ∧ password = none then none
-  else some ⟨cfg.fields, password⟩
+  else some {cfg with password}
 
-theorem lease_bound {env cfg transport : Settings} (ok : lease env cfg = some transport)
-    (authenticated : cfg.fields.target.user ≠ "") :
-    transport.fields = cfg.fields ∧ ∃ pass, transport.password = some pass ∧
+theorem lease_bound {env : Environment} {cfg transport : Settings}
+    (ok : lease env cfg = some transport) :
+    transport = {cfg with password := credential env cfg} ∧
+    (cfg.fields.target.user ≠ "" → ∃ pass, transport.password = some pass ∧
       (cfg.password = some pass ∨ (cfg.password = none ∧
-        cfg.fields.target = env.fields.target ∧ env.password = some pass)) := by
+        cfg.fields.target = env.fields.target ∧ env.password = some pass))) := by
+  constructor
+  · simp only [lease] at ok
+    split at ok
+    · contradiction
+    · exact (Option.some.inj ok).symm
+  intro authenticated
   simp [lease, authenticated] at ok
   obtain ⟨present, rfl⟩ := ok
   cases h : cfg.password with
-  | some pass => exact ⟨rfl, pass, by simp [credential, h], Or.inl rfl⟩
+  | some pass => exact ⟨pass, by simp [credential, h], Or.inl rfl⟩
   | none =>
     by_cases same : cfg.fields.target = env.fields.target
     · cases he : env.password <;> simp_all [credential]
     · simp [credential, h, same] at present
 
-theorem startup_reference (env : Settings) (fields : Fields) :
+theorem startup_reference (env : Environment) (fields : Fields) (client : Option ClientPair) :
     (fields.target = env.fields.target → env.password.isSome →
-      lease env ⟨fields, none⟩ = some ⟨fields, env.password⟩) ∧
+      lease env ⟨fields, none, none, client⟩ = some ⟨fields, env.password, none, client⟩) ∧
     (fields.target.user ≠ "" → fields.target ≠ env.fields.target →
-      lease env ⟨fields, none⟩ = none) := by
+      lease env ⟨fields, none, none, client⟩ = none) := by
   constructor
   · intro same available
     cases pass : env.password <;> simp_all [lease, credential]
   · intro user changed
     simp [lease, credential, user, changed]
 
-theorem reset_follows_environment (ok : save s r seen fresh .reset = some t) (env : Settings) :
-    current t = ⟨s.environment.fields, none⟩ ∧
-    current {t with environment := env} = ⟨env.fields, none⟩ := by
+theorem reset_follows_environment (ok : save s r seen fresh .reset = some t) (env : Environment) :
+    current t = ⟨s.environment.fields, none, none, none⟩ ∧
+    current {t with environment := env} = ⟨env.fields, none, none, none⟩ := by
   obtain ⟨_, _, checked, _, _, _, same, _⟩ := guarded_save ok
   have cleared : t.saved = none := (Option.some.inj checked).symm
   simp [current, cleared, same]
@@ -233,36 +349,52 @@ theorem mail_snapshot (name : String) (lang : Localization.Language) (payload : 
 
 /-- An attempt uses the transport resolved at lease time. The message is
 already bound to its sender, language and payload. TLS levels use 12 and 13
-for versions 1.2 and 1.3. A failed or absent STARTTLS has no level. -/
+for versions 1.2 and 1.3. A failed or absent handshake has no level. -/
 def required : MinimumTLS → Nat
   | .tls12 => 12
   | .tls13 => 13
 
-def send (lease : Settings) (m : Message) (verified : Bool) (startTLS : Option Nat) :
-    Option (Target × Option String × Message) := do
-  let level ← startTLS
-  if verified ∧ required lease.fields.minimum ≤ level then
-    some (lease.fields.target, lease.password, m)
+/-- The result records the local transport and message used for delivery.
+Verification uses the leased trust policy. A configured client pair must be
+presented during the handshake. AUTH capabilities are those advertised
+after TLS. Anonymous delivery needs no AUTH mechanism. -/
+def send (lease : Settings) (m : Message) (verified presented : Bool) (mode : TLSMode)
+    (negotiated : Option Nat) (advertised : List AuthMethod) : Option (Settings × Message) := do
+  let level ← negotiated
+  if verified ∧ mode = lease.fields.target.channel.mode ∧ required lease.fields.minimum ≤ level ∧
+      (lease.client.isSome → presented) ∧
+      (lease.fields.target.user = "" ∨ lease.fields.auth ∈ advertised) then
+    some (lease, m)
   else none
 
-theorem verified_transport (lease : Settings) (m : Message) (verified : Bool)
-    (startTLS : Option Nat) {target : Target} {secret : Option String} {sent : Message}
-    (ok : send lease m verified startTLS = some (target, secret, sent)) :
-    verified ∧ (∃ level, startTLS = some level ∧ 12 ≤ level ∧ required lease.fields.minimum ≤ level) ∧
-    target = lease.fields.target ∧ secret = lease.password ∧ sent = m := by
-  obtain ⟨level, negotiated, rest⟩ := Option.bind_eq_some_iff.mp ok
+theorem verified_transport (lease : Settings) (m : Message) (verified presented : Bool)
+    (mode : TLSMode) (negotiated : Option Nat) (advertised : List AuthMethod)
+    {used : Settings} {sent : Message}
+    (ok : send lease m verified presented mode negotiated advertised = some (used, sent)) :
+    verified ∧ mode = lease.fields.target.channel.mode ∧
+    (∃ level, negotiated = some level ∧ 12 ≤ level ∧ required lease.fields.minimum ≤ level) ∧
+    (lease.client.isSome → presented) ∧
+    (lease.fields.target.user = "" ∨ lease.fields.auth ∈ advertised) ∧
+    used = lease ∧ sent = m := by
+  obtain ⟨level, agreed, rest⟩ := Option.bind_eq_some_iff.mp ok
   split at rest
   · rename_i guard
     cases rest
+    obtain ⟨valid, same, floor, client, auth⟩ := guard
     have minimum : 12 ≤ required lease.fields.minimum := by
       cases lease.fields.minimum <;> decide
-    exact ⟨guard.1, ⟨level, negotiated, Nat.le_trans minimum guard.2, guard.2⟩, rfl, rfl, rfl⟩
+    exact ⟨valid, same, ⟨level, agreed, Nat.le_trans minimum floor, floor⟩, client, auth, rfl, rfl⟩
   · contradiction
 
 theorem transport_examples (lease : Settings) (m : Message) :
-    send lease m true none = none ∧ send lease m false (some 13) = none ∧
-    send lease m true (some 11) = none ∧
-    send lease m true (some 13) = some (lease.fields.target, lease.password, m) := by
-  cases h : lease.fields.minimum <;> simp [send, h, required]
+    let mode := lease.fields.target.channel.mode
+    let methods := [lease.fields.auth]
+    send lease m true true mode none methods = none ∧
+    send lease m false true mode (some 13) methods = none ∧
+    send lease m true true mode (some 11) methods = none ∧
+    (lease.client.isSome → send lease m true false mode (some 13) methods = none) ∧
+    (lease.fields.target.user ≠ "" → send lease m true true mode (some 13) [] = none) ∧
+    send lease m true true mode (some 13) methods = some (lease, m) := by
+  cases h : lease.fields.minimum <;> simp [send, h, required] <;> grind
 
 end Flint.MailSettings
