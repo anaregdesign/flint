@@ -30,7 +30,7 @@ func (e AuditEvent) browserView() AuditEvent {
 	default:
 		e.Actor = AccountRef(e.Actor)
 	}
-	if e.Target != "" && !strings.HasPrefix(e.Action, "client-") && e.Action != "signing-keys" && e.Action != "retry-mail" && e.Action != appearanceKey {
+	if e.Target != "" && !strings.HasPrefix(e.Action, "client-") && e.Action != "signing-keys" && e.Action != "retry-mail" && e.Action != appearanceKey && e.Action != smtpKey {
 		e.Target = AccountRef(e.Target)
 	}
 	return e
@@ -159,7 +159,8 @@ func (a *Admin) Consents(id, cursor string) ([]AdminConsent, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
-		if ok {
+		claims = WithoutRetiredClaim(claims)
+		if ok && len(claims) != 0 {
 			rows = append(rows, AdminConsent{client, claims})
 		}
 	}

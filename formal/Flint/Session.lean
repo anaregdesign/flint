@@ -34,7 +34,7 @@ list can be narrower than the scopes, but cannot acquire a claim via approval
 or consent alone. UserInfo checks the same mapping against its typed claims. -/
 def claimScope : String → Option String
   | "email" | "email_verified" => some "email"
-  | "nickname" | "preferred_username" | "picture" | "locale" | "zoneinfo" => some "profile"
+  | "nickname" | "picture" | "locale" | "zoneinfo" => some "profile"
   | _ => none
 
 def supported (scope : String) : Bool :=
@@ -162,6 +162,12 @@ theorem reuse_scoped (ok : evaluate now p r b = .reuse t) :
       have bound := claims.2 c member
       cases h : claimScope c <;> simp [inScope, h] at bound ⊢
       exact bound
+
+theorem retired_claim_excluded (ok : evaluate now p r b = .reuse t) :
+    "preferred_username" ∉ r.personal := by
+  intro old
+  obtain ⟨_, _, mapped⟩ := (reuse_scoped ok).2 _ old
+  contradiction
 
 theorem reauthentication_blocks_reuse
     (force : Prompt.login ∈ r.prompts ∨ r.maxAge = some 0) :

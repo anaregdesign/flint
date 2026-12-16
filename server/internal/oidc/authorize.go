@@ -323,6 +323,7 @@ func (srv *Server) complete(tx *identity.Tx, f *flow, c *client, sess *identity.
 	if _, err := tx.Get(k, &consented); err != nil {
 		return decision{}, err
 	}
+	consented = identity.WithoutRetiredClaim(consented)
 	if allow == nil && (f.has("consent") || !c.FirstParty && !subset(f.Claims, consented)) {
 		if f.has("none") {
 			return f.callback("error", "consent_required"), nil
@@ -427,7 +428,8 @@ func (srv *Server) consents(w http.ResponseWriter, r *http.Request) {
 				unavailable(w)
 				return
 			}
-			if found {
+			claims = identity.WithoutRetiredClaim(claims)
+			if found && len(claims) != 0 {
 				results = append(results, map[string]any{"client_id": id, "client_name": live[id].Name, "claims": claims})
 			}
 		}

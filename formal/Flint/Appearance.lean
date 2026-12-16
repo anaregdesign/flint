@@ -1,5 +1,4 @@
-import Flint.Administration
-import Flint.Localization
+import Flint.MailSettings
 import Flint.UserInfo
 
 /-!
@@ -60,7 +59,7 @@ structure State where
   revision : Nat
   proof : Option Administration.Proof
   auditActors : List Nat
-  queued : List (String × Localization.Language × Nat)
+  queued : List MailSettings.Message
 
 def current (s : State) : Settings := s.saved.getD ⟨s.fallback, .night⟩
 
@@ -131,12 +130,13 @@ theorem identity_unchanged (ok : save s r seen input = some t)
   obtain ⟨_, _, _, _, _, _, _, same, rp, _⟩ := guarded_save ok
   simp [same, rp]
 
-def enqueue (s : State) (lang : Localization.Language) (payload : Nat) : State :=
-  {s with queued := ((current s).name, lang, payload) :: s.queued}
+def enqueue (s : State) (sender : MailSettings.Sender)
+    (lang : Localization.Language) (payload : Nat) : State :=
+  {s with queued := MailSettings.snapshot sender (current s).name lang payload :: s.queued}
 
-theorem mail_snapshot (lang : Localization.Language) (payload : Nat)
-    (ok : save (enqueue s lang payload) r seen input = some t) :
-    ((current s).name, lang, payload) ∈ t.queued := by
+theorem mail_snapshot (sender : MailSettings.Sender) (lang : Localization.Language) (payload : Nat)
+    (ok : save (enqueue s sender lang payload) r seen input = some t) :
+    MailSettings.snapshot sender (current s).name lang payload ∈ t.queued := by
   obtain ⟨_, _, _, _, _, _, _, _, _, same⟩ := guarded_save ok
   rw [same]
   exact List.mem_cons_self

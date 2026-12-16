@@ -81,6 +81,17 @@ button:disabled { opacity: .65; cursor: wait; }
   background: transparent;
 }
 .plain:enabled:hover, .plain:hover, .back:hover { background: none; text-decoration: underline; }
+.language-switch { width: fit-content; }
+.plain.language-switch select {
+  min-height: 2.6rem;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.language-switch option { color: var(--ink); background: var(--paper); }
 .symbol { color: var(--accent); margin-bottom: .75rem; }
 .after { margin-top: .85rem; text-align: center; font-size: .94rem; }
 label {

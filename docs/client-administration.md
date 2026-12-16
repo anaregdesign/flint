@@ -36,6 +36,10 @@ The configured client file and signing key file remain mandatory. Preserve their
 2. Reject attempts to change or remove the original file row of a Web-managed client or to introduce a file row for a Web-created client. Edit those clients through the Web UI. Do not silently revert live settings, credentials or epochs.
 3. Every replica reads the live policy and checks its file identity inside the decision transaction. A Web edit does not require a restart. Stale replicas and conflicting in-flight writes fail closed. Revalidate before attempting a new decision. Use the effective inventory for consent display and deletion cleanup. Reject changes exceeding the [Flashlight operation budget](external-specification.md#atomic-changes) without partial updates.
 
+## Retiring preferred_username
+
+The four optional claims are `nickname`, `picture`, `locale` and `zoneinfo`. Disallow `preferred_username` in new and changed registrations. On upgrade, preserve an unchanged file row's fingerprint, omit the retired claim from the effective registration, remove it from managed registrations and advance affected client versions to invalidate pending flows and codes. A Web-managed file baseline must stay byte-for-byte equivalent in policy content. An operator can remove the claim from a file-only registration with a higher revision. Filter the retired claim from previous consent and token decisions. The next consent write drops the legacy entry. Subjects are unchanged.
+
 ## Browser API
 
 `GET /api/admin/clients` returns `clients` and `keys` arrays. A client view contains `client_id`, `client_name`, `version` as an opaque string, `enabled`, `sector`, `sector_owner`, `redirect_uris`, optional `sector_identifier_uri`, `scopes`, `claims`, `first_party`, `token_endpoint_auth_method` and optional public `jwks`. Each issuer key has `kid`, `alg`, `active` and an optional RFC 3339 `keep_until`.

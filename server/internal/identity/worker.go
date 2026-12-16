@@ -13,7 +13,8 @@ import (
 type Message struct {
 	Account, History, Address, Purpose, Token string
 	Deadline                                  time.Time
-	Language, DisplayName                     string
+	Language, DisplayName, From               string
+	Transport                                 *SMTPTransport `json:"-"`
 }
 type queuedMessage struct {
 	Message
@@ -34,7 +35,16 @@ func (s *Service) enqueue(tx *Tx, account, address, purpose, token string, until
 	if err != nil {
 		return err
 	}
-	m := Message{Account: account, History: s.History, Address: address, Purpose: purpose, Token: token, Deadline: until, Language: Language(tx.ctx), DisplayName: appearance.DisplayName}
+	r, err := s.smtpRecord(tx)
+	if err != nil {
+		return err
+	}
+	settings := s.smtpFields(r)
+	name := settings.DisplayName
+	if name == "" {
+		name = appearance.DisplayName
+	}
+	m := Message{From: settings.From, Account: account, History: s.History, Address: address, Purpose: purpose, Token: token, Deadline: until, Language: Language(tx.ctx), DisplayName: name}
 	return tx.Create(Key("mail", Random()), m, now)
 }
 
@@ -80,6 +90,10 @@ func (s *Service) sweepKey(ctx context.Context, sender Sender, k string, cutoff 
 		if !eligible {
 			return s.discard(tx, k)
 		}
+		transport, err := s.smtpTransport(tx)
+		if err != nil {
+			return err
+		}
 		if m.Attempts < math.MaxInt {
 			m.Attempts++
 		}
@@ -90,6 +104,7 @@ func (s *Service) sweepKey(ctx context.Context, sender Sender, k string, cutoff 
 		if err = tx.Commit(); err != nil {
 			return err
 		}
+		m.Transport = &transport
 		sendErr := sender.Send(ctx, m.Message)
 		if s.OnDelivery != nil {
 			s.OnDelivery(sendErr == nil)

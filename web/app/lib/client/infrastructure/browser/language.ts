@@ -1,4 +1,15 @@
-export type Language = "en" | "ja";
+export const languages = {
+  en: "English",
+  ja: "日本語",
+  es: "Español",
+  fr: "Français",
+} as const;
+
+export type Language = keyof typeof languages;
+
+export function isLanguage(value: unknown): value is Language {
+  return typeof value === "string" && Object.hasOwn(languages, value);
+}
 
 export function rememberLanguage(language: Language) {
   try {
@@ -9,12 +20,13 @@ export function rememberLanguage(language: Language) {
 export function browserLanguage(): Language {
   try {
     const prefix = "flint-language=";
-    const choice = document.cookie.split(/;\s*/).find(part => part.startsWith(prefix))?.slice(prefix.length);
-    if (choice === "en" || choice === "ja") return choice;
+    const choices = document.cookie.split(/;\s*/).filter(part => part.startsWith(prefix));
+    const choice = choices.length === 1 && choices[0].slice(prefix.length);
+    if (isLanguage(choice)) return choice;
   } catch { /* Continue with browser preferences. */ }
   for (const tag of navigator.languages) {
     const primary = tag.split("-")[0].toLowerCase();
-    if (primary === "ja" || primary === "en") return primary;
+    if (isLanguage(primary)) return primary;
   }
   return "en";
 }

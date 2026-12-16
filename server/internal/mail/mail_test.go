@@ -22,8 +22,14 @@ func TestTranslatedMessage(t *testing.T) {
 		if link {
 			m.Token = identity.Random()
 		}
-		for _, language := range []string{"ja", "en", ""} {
-			m.Language = language
+		for _, tc := range []struct{ language, signup, expiry string }{
+			{"ja", "メールアドレスを確認してください", "心当たり"},
+			{"en", "Confirm your email", "Expires"},
+			{"es", "Confirma tu correo electrónico", "Este enlace caduca"},
+			{"fr", "Confirmez votre adresse e-mail", "Ce lien expire"},
+			{"", "Confirm your email", "Expires"},
+		} {
+			m.Language = tc.language
 			data, err := smtp.render(m)
 			if err != nil {
 				t.Fatal(err)
@@ -36,8 +42,9 @@ func TestTranslatedMessage(t *testing.T) {
 				t.Fatal("invalid mail headers")
 			}
 			subject, err := new(mime.WordDecoder).DecodeHeader(message.Header.Get("Subject"))
-			if err != nil || subject == "" || (strings.ContainsAny(subject, "アパメ") != (language == "ja")) {
-				t.Fatalf("subject %s %s %q", purpose, language, subject)
+			if err != nil || subject == "" || (purpose == "signup" && subject != tc.signup) ||
+				(tc.language != "" && tc.language != "en" && subject == translations["en"].subjects[purpose]) {
+				t.Fatalf("subject %s %s %q", purpose, tc.language, subject)
 			}
 			b, err := io.ReadAll(quotedprintable.NewReader(message.Body))
 			if err != nil {
@@ -47,7 +54,7 @@ func TestTranslatedMessage(t *testing.T) {
 			if !strings.Contains(body, subject) || strings.Contains(body, "https://") != link {
 				t.Fatal("incorrect message content")
 			}
-			if link && (!strings.Contains(body, smtp.issuer+"/verify-email?purpose="+purpose+"#token="+m.Token+"\r\n") || !strings.Contains(body, "2030-01-01T08:00:00Z") || (strings.Contains(body, "心当たり") != (language == "ja"))) {
+			if link && (!strings.Contains(body, smtp.issuer+"/verify-email?purpose="+purpose+"#token="+m.Token+"\r\n") || !strings.Contains(body, "2030-01-01T08:00:00Z") || !strings.Contains(body, tc.expiry)) {
 				t.Fatal("link or expiry changed")
 			}
 		}

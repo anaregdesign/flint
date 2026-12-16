@@ -13,25 +13,38 @@ import (
 	"mime/quotedprintable"
 	"net"
 	stdmail "net/mail"
+	"net/netip"
 	"net/smtp"
 	"os"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/anaregdesign/flint/server/internal/config"
 	"github.com/anaregdesign/flint/server/internal/identity"
+	"github.com/anaregdesign/flint/server/internal/outbound"
 )
 
 type SMTP struct {
-	address, host, from, user, password, issuer, defaultDisplayName string
-	roots                                                           *x509.CertPool
+	from, issuer, defaultDisplayName string
+	defaults                         identity.SMTPTransport
+	roots                            *x509.CertPool
 }
 
 func New(c config.Runtime) (*SMTP, error) {
-	host, _, err := net.SplitHostPort(c.SMTPAddr)
+	host, port, err := net.SplitHostPort(c.SMTPAddr)
 	if err != nil {
 		return nil, errors.New("invalid SMTP address")
 	}
-	m := &SMTP{address: c.SMTPAddr, host: host, from: c.From, user: c.User, password: c.Password, issuer: c.Issuer, defaultDisplayName: c.RPName}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return nil, errors.New("invalid SMTP port")
+	}
+	m := &SMTP{from: c.From, issuer: c.Issuer, defaultDisplayName: c.RPName, defaults: identity.SMTPTransport{
+		SMTPFields: identity.SMTPFields{Host: host, Port: n, From: c.From, Username: c.User, MinimumTLS: "1.2"},
+		Password:   c.Password,
+	}}
 	if c.SMTPCA != "" {
 		m.roots = x509.NewCertPool()
 		certs, e := os.ReadFile(c.SMTPCA)
@@ -42,29 +55,68 @@ func New(c config.Runtime) (*SMTP, error) {
 	return m, nil
 }
 
+func (m *SMTP) Defaults() identity.SMTPTransport { return m.defaults }
+
+type translation struct {
+	subjects map[string]string
+	fullStop string
+	expiry   string
+}
+
+var translations = map[string]translation{
+	"en": {
+		subjects: map[string]string{
+			"signup": "Confirm your email", "recovery": "Recover your account",
+			"email": "Confirm your new address", "changed": "Your email address changed",
+			"replaced": "Your passkeys were replaced",
+		},
+		fullStop: ".",
+		expiry:   "Expires %s. If you did not request this, ignore this message.",
+	},
+	"ja": {
+		subjects: map[string]string{
+			"signup": "メールアドレスを確認してください", "recovery": "アカウントの復旧手続き",
+			"email": "新しいメールアドレスを確認してください", "changed": "メールアドレスが変更されました",
+			"replaced": "パスキーが再登録されました",
+		},
+		fullStop: "。",
+		expiry:   "このリンクは %s（UTC）まで有効です。心当たりがない場合は、このメールを破棄してください。",
+	},
+	"es": {
+		subjects: map[string]string{
+			"signup": "Confirma tu correo electrónico", "recovery": "Recupera tu cuenta",
+			"email": "Confirma tu nueva dirección de correo electrónico", "changed": "Se ha cambiado tu dirección de correo electrónico",
+			"replaced": "Se han sustituido tus llaves de acceso",
+		},
+		fullStop: ".",
+		expiry:   "Este enlace caduca el %s. Si no lo has solicitado, ignora este mensaje.",
+	},
+	"fr": {
+		subjects: map[string]string{
+			"signup": "Confirmez votre adresse e-mail", "recovery": "Récupérez votre compte",
+			"email": "Confirmez votre nouvelle adresse e-mail", "changed": "Votre adresse e-mail a été modifiée",
+			"replaced": "Vos clés d’accès ont été remplacées",
+		},
+		fullStop: ".",
+		expiry:   "Ce lien expire le %s. Si vous n’avez pas fait cette demande, ignorez ce message.",
+	},
+}
+
 // render uses the language stored at enqueue. The verification URL and
 // absolute deadline are independent of that choice, even after a retry.
 func (m *SMTP) render(msg identity.Message) ([]byte, error) {
-	subjects := map[string][2]string{
-		"signup":   {"Confirm your email", "メールアドレスを確認してください"},
-		"recovery": {"Recover your account", "アカウントの復旧手続き"},
-		"email":    {"Confirm your new address", "新しいメールアドレスを確認してください"},
-		"changed":  {"Your email address changed", "メールアドレスが変更されました"},
-		"replaced": {"Your passkeys were replaced", "パスキーが再登録されました"},
+	text, ok := translations[msg.Language]
+	if !ok {
+		text = translations["en"]
 	}
-	titles, ok := subjects[msg.Purpose]
+	title, ok := text.subjects[msg.Purpose]
 	link := msg.Purpose == "signup" || msg.Purpose == "email" || msg.Purpose == "recovery"
 	if !ok || link != (msg.Token != "") {
 		return nil, identity.ErrInvalid
 	}
-	title, body := titles[0], titles[0]+"."
-	date := msg.Deadline.UTC().Format(time.RFC3339)
-	validity := "Expires " + date + ". If you did not request this, ignore this message."
-	if msg.Language == "ja" {
-		title, body = titles[1], titles[1]+"。"
-		validity = "このリンクは " + date + "（UTC）まで有効です。心当たりがない場合は、このメールを破棄してください。"
-	}
+	body := title + text.fullStop
 	if link {
+		validity := fmt.Sprintf(text.expiry, msg.Deadline.UTC().Format(time.RFC3339))
 		body += "\r\n\r\n" + m.issuer + "/verify-email?purpose=" + msg.Purpose + "#token=" + msg.Token + "\r\n\r\n" + validity
 	}
 	// Legacy deliveries predate the name snapshot. Keep the envelope
@@ -90,13 +142,41 @@ func (m *SMTP) render(msg identity.Message) ([]byte, error) {
 	return data.Bytes(), nil
 }
 
-func (m *SMTP) Send(ctx context.Context, msg identity.Message) error {
+// Check the actual resolved address on each connection, including fallback
+// addresses. Private relays must be explicitly configured by the operator.
+func checkRelay(_ string, address string, _ syscall.RawConn) error {
+	dest, err := netip.ParseAddrPort(address)
+	if err != nil || !outbound.Public(dest.Addr()) {
+		return errors.New("private relay requires operator configuration")
+	}
+	return nil
+}
+
+func (m SMTP) Send(ctx context.Context, msg identity.Message) error {
+	cfg := m.defaults
+	if msg.Transport != nil {
+		cfg = *msg.Transport
+	}
+	if msg.From != "" {
+		m.from = msg.From
+	}
+	minimum := uint16(tls.VersionTLS12)
+	switch cfg.MinimumTLS {
+	case "1.2":
+	case "1.3":
+		minimum = tls.VersionTLS13
+	default:
+		return identity.ErrInvalid
+	}
 	data, err := m.render(msg)
 	if err != nil {
 		return err
 	}
 	dialer := net.Dialer{Timeout: 5 * time.Second}
-	conn, err := dialer.DialContext(ctx, "tcp", m.address)
+	if cfg.Host != m.defaults.Host || cfg.Port != m.defaults.Port {
+		dialer.Control = checkRelay
+	}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)))
 	if err != nil {
 		return err
 	}
@@ -111,16 +191,22 @@ func (m *SMTP) Send(ctx context.Context, msg identity.Message) error {
 	if err = conn.SetDeadline(deadline); err != nil {
 		return err
 	}
-	c, err := smtp.NewClient(conn, m.host)
+	c, err := smtp.NewClient(conn, cfg.Host)
 	if err != nil {
 		return err
 	}
 	defer c.Close()
-	if err = c.StartTLS(&tls.Config{ServerName: m.host, MinVersion: tls.VersionTLS12, RootCAs: m.roots}); err != nil {
+	// Public relays may reject the standard library's default "localhost".
+	if _, domain, ok := strings.Cut(m.from, "@"); ok && strings.Contains(domain, ".") {
+		if err = c.Hello(domain); err != nil {
+			return err
+		}
+	}
+	if err = c.StartTLS(&tls.Config{ServerName: cfg.Host, MinVersion: minimum, RootCAs: m.roots}); err != nil {
 		return err
 	}
-	if m.user != "" {
-		if err = c.Auth(smtp.PlainAuth("", m.user, m.password, m.host)); err != nil {
+	if cfg.Username != "" {
+		if err = c.Auth(smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)); err != nil {
 			return err
 		}
 	}

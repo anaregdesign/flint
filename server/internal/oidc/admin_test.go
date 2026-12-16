@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/anaregdesign/flint/server/internal/identity"
+	"github.com/anaregdesign/flint/server/internal/outbound"
 )
 
 // Exercise administration and the protocol on independent replicas. The
@@ -315,6 +316,7 @@ func TestSectorApprovalAndAuthTransitions(t *testing.T) {
 		func(r *ClientRegistration) { r.SectorIdentifierURI = "https://127.0.0.1/manifest" },
 		func(r *ClientRegistration) { r.Scopes = []string{"openid"} },
 		func(r *ClientRegistration) { r.Scopes = []string{"openid email profile"} },
+		func(r *ClientRegistration) { r.Claims = []string{"preferred_username"} },
 		func(r *ClientRegistration) { r.JWKS = &keySet{} },
 		func(r *ClientRegistration) { r.TokenEndpointAuthMethod = privateJWT },
 	} {
@@ -366,12 +368,12 @@ func TestSectorApprovalAndAuthTransitions(t *testing.T) {
 
 func TestManifestAddressBoundaryAndCounterLimits(t *testing.T) {
 	for _, s := range []string{"127.0.0.1", "10.0.0.1", "100.64.0.1", "192.168.1.1", "169.254.169.254", "::ffff:127.0.0.1", "::1", "fd00::1", "2002::1", "2001:db8::1", "64:ff9b::a00:1"} {
-		if publicEndpoint(netip.MustParseAddr(s)) {
+		if outbound.Public(netip.MustParseAddr(s)) {
 			t.Fatalf("non-public endpoint %s accepted", s)
 		}
 	}
 	for _, s := range []string{"8.8.8.8", "2606:4700:4700::1111"} {
-		if !publicEndpoint(netip.MustParseAddr(s)) {
+		if !outbound.Public(netip.MustParseAddr(s)) {
 			t.Fatalf("public endpoint %s rejected", s)
 		}
 	}
@@ -380,5 +382,71 @@ func TestManifestAddressBoundaryAndCounterLimits(t *testing.T) {
 		if a.advance(true) || a != before {
 			t.Fatal("counter overflow must fail atomically")
 		}
+	}
+}
+
+func TestRetireUsernameFromRegistryAndGrants(t *testing.T) {
+	f := setup(t)
+	f.change(f.admin(), ClientCommand{Action: "create", ClientID: "reader", Registration: registration()})
+	issue := func() string { return f.code("blog", "openid profile") }
+	access := data(t, f.redeem("blog", issue(), verifier, ""), 200)["access_token"].(string)
+	pending := issue()
+
+	// Reconstruct a v1 registry containing the old claim in both a pinned
+	// file entry and a Web-managed registration, plus a live pre-upgrade grant.
+	tx := f.s.Begin(t.Context())
+	var p policy
+	_, err := tx.Get(policyKey, &p)
+	must(t, err)
+	p.Clients["reader"].Managed.Claims = []string{"preferred_username", "nickname"}
+	f.doc.Clients[0].Claims = append(f.doc.Clients[0].Claims, "preferred_username")
+	p.ClientsHash = "registry-v1:" + fingerprint(f.doc)
+	blog := p.Clients["blog"]
+	baseline := *f.doc.Clients[0]
+	baseline.Enabled = false
+	blog.Hash = fingerprint(baseline)
+	p.Clients["blog"] = blog
+	must(t, tx.Put(policyKey, p, time.Time{}))
+	key := identity.Key("token", access)
+	var token tokenRecord
+	_, err = tx.Get(key, &token)
+	must(t, err)
+	token.Grant.Claims = append(token.Grant.Claims, "preferred_username")
+	must(t, tx.Put(key, token, token.Expires))
+	profile := identity.Key("profile", "a")
+	_, err = tx.Get(profile, nil)
+	must(t, err)
+	must(t, tx.Put(profile, map[string]string{"nickname": "Test", "preferred_username": "old"}, time.Time{}))
+	must(t, tx.Create(identity.Key("consent", "a", "blog"), []string{"nickname", "preferred_username"}, time.Time{}))
+	must(t, tx.Create(identity.Key("consent", "a", "reader"), []string{"preferred_username"}, time.Time{}))
+	must(t, tx.Commit())
+
+	f.handler = f.open()
+	stale := &Server{s: f.s, policy: p.policyID}
+	if !errors.Is(stale.Ready(t.Context()), errPolicy) {
+		t.Fatal("old replica still authorized")
+	}
+	inventory := f.inventory(f.admin()) // reopening must not advance versions again
+	for _, c := range inventory.Clients {
+		if slices.Contains(c.Claims, "preferred_username") || (c.ClientID == "blog" || c.ClientID == "reader") && c.Version != "2" {
+			t.Fatal("registration was not migrated exactly once", c.ClientID)
+		}
+	}
+	for _, path := range []string{"/.well-known/openid-configuration", "/api/consents"} {
+		w := f.do("GET", path, "first", nil)
+		if w.Code != 200 || strings.Contains(w.Body.String(), "preferred_username") || strings.Contains(w.Body.String(), "reader") {
+			t.Fatal("unexpected discovery or consent response", w.Body)
+		}
+	}
+	data(t, f.redeem("blog", pending, verifier, ""), 400)
+	info := data(t, f.info(access), 200)
+	if info["nickname"] != "Test" || info["preferred_username"] != nil {
+		t.Fatal("unexpected legacy token disclosure")
+	}
+	f.doc.Revision++
+	f.doc.Clients[1].Claims = []string{"preferred_username"}
+	writeJSON(t, f.clients, f.doc)
+	if _, err := New(f.s, f.clients, f.keys); !errors.Is(err, errClients) {
+		t.Fatalf("new retired claim in file was accepted: %v", err)
 	}
 }

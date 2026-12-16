@@ -43,7 +43,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
       </head>
       <body>
         <LanguageContext.Provider value={{ language, choose, appearance: initial?.appearance }}>{children}</LanguageContext.Provider>
-        <noscript>Enable JavaScript to continue. JavaScript を有効にしてください。</noscript>
+        <noscript>
+          <p lang="en">Enable JavaScript to continue.</p>
+          <p lang="ja">JavaScript を有効にしてください。</p>
+          <p lang="es">Activa JavaScript para continuar.</p>
+          <p lang="fr">Activez JavaScript pour continuer.</p>
+        </noscript>
         <Scripts />
       </body>
     </html>
@@ -51,7 +56,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 export function HydrateFallback() {
-  return <main className="loading" role="status" aria-label="Loading"><LoaderCircle className="spin" aria-hidden /></main>;
+  const { t } = useLanguage();
+  return <main className="loading" role="status" aria-label={t("Loading…")}><LoaderCircle className="spin" aria-hidden /></main>;
 }
 
 export default function App() {

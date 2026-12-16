@@ -256,9 +256,9 @@ test.describe("administrator", () => {
       const follow = (name: string) => page.getByRole("link", { name, exact: true }).click();
       await expect(page.getByRole("heading", { name: "最初の管理者を登録" })).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("setup-ja.png") });
-      await click("English");
+      await page.locator("select[data-language]").selectOption("en");
       await expect(page.getByRole("heading", { name: "Set up the first administrator" })).toBeVisible();
-      await click("日本語");
+      await page.locator("select[data-language]").selectOption("ja");
       await click("パスキーを作成");
       await follow("ログインに進む");
       expect((await page.request.get("/__setup")).status()).toBe(409);
@@ -291,7 +291,7 @@ test.describe("administrator", () => {
       await page.setViewportSize({ width: 320, height: 680 });
       const userPath = new URL(page.url()).pathname;
       for (const path of [userPath, "/admin", "/admin/users", "/admin/administrators", "/admin/audit",
-        "/admin/appearance", "/admin/system", "/admin/mail", "/admin/clients", "/admin/sectors", "/admin/keys"]) {
+        "/admin/appearance", "/admin/system", "/admin/mail", "/admin/smtp", "/admin/clients", "/admin/sectors", "/admin/keys"]) {
         await page.goto(path);
         await expect(page.locator("html")).toHaveAttribute("lang", "ja");
         await expect(page.locator(".admin h1")).toBeVisible();
@@ -305,7 +305,7 @@ test.describe("administrator", () => {
         }
       }
       await page.goto("/admin/clients");
-      await click("English");
+      await page.locator("select[data-language]").selectOption("en");
       await page.getByText("New client", { exact: true }).click();
       const create = page.locator("details").filter({ has: page.getByText("New client", { exact: true }) });
       await create.getByLabel("Client ID", { exact: true }).fill("notes-test");
@@ -355,7 +355,7 @@ test.describe("administrator", () => {
       await expect(page.locator("figure")).toContainText("月明かり ID");
       await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
       await expect(page.locator(".brand")).toHaveText("Anareg ID");
-      await click("日本語");
+      await page.locator("select[data-language]").selectOption("ja");
       await page.screenshot({ path: testInfo.outputPath("appearance-preview.png"), fullPage: true });
       await click("本人確認して保存");
       await expect(page.getByRole("status")).toHaveText("外観を保存しました。");
@@ -367,6 +367,36 @@ test.describe("administrator", () => {
       await expect(page.getByRole("radio", { name: "港" })).toBeChecked();
       await expect(page.getByRole("button", { name: "本人確認して保存" })).toBeDisabled();
       expect(proofs).toBe(10);
+
+      await follow("メール送信設定");
+      await page.locator("select[data-language]").selectOption("en");
+      const host = page.getByLabel("SMTP host", { exact: true });
+      await expect(host).toHaveValue("relay.example.org");
+      await host.fill("smtp.example.net");
+      await page.getByLabel("From address").fill("alerts@example.net");
+      await page.getByLabel("Sender name").fill("Example notifications");
+      await page.getByLabel("Minimum TLS version").selectOption("1.3");
+      const login = page.locator("select[name=password_action]");
+      await login.selectOption("replace");
+      await page.getByLabel("Username", { exact: true }).fill("example");
+      const secret = randomBytes(16).toString("hex");
+      await page.getByLabel("New SMTP password").fill(secret);
+      const saved = page.waitForResponse(res => res.url().endsWith("/api/admin/smtp") && res.request().method() === "POST");
+      await click("Verify and save");
+      expect((await (await saved).text()).includes(secret)).toBe(false);
+      await expect(page.getByRole("status")).toHaveText("Change saved.");
+      await expect(login).toHaveValue("keep");
+      await page.reload();
+      await expect(page.getByLabel("Sender name")).toHaveValue("Example notifications");
+      await expect(page.getByLabel("Minimum TLS version")).toHaveValue("1.3");
+      await expect(page.locator("input[type=password]")).toHaveCount(0);
+      await host.fill("different.example.net");
+      await expect(page.getByRole("button", { name: "Verify and save" })).toBeDisabled();
+      await page.getByText("Restore startup settings", { exact: true }).click();
+      await click("Verify and restore");
+      await expect(host).toHaveValue("relay.example.org");
+      await expect(login).toHaveValue("clear");
+      expect(proofs).toBe(12);
 
       // A different browser with no session sees the public settings.
       await target.goto("/login");

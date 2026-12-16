@@ -1,0 +1,44 @@
+.profile-choice { min-width: 0; }
+.choice-input { position: relative; margin-block: .45rem .2rem; }
+.choice-input svg {
+  position: absolute;
+  top: 50%;
+  right: .8rem;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--secondary);
+}
+.choice-input input[role="combobox"] { padding-right: 2.35rem; }
+.choice-input input[aria-invalid="true"] { border-color: var(--danger); }
+.choice-input ul {
+  list-style: none;
+  position: absolute;
+  z-index: 2;
+  inset-inline: 0;
+  top: calc(100% + .4rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  max-height: min(14rem, 40svh);
+  border-radius: .55rem;
+  border: 1px solid var(--border);
+  padding: .25rem;
+  background: var(--paper);
+  box-shadow: 0 .45rem 1.45rem rgb(0 0 0 / .16);
+}
+.choice-input ul.above { top: auto; bottom: calc(100% + .4rem); }
+.choice-input li {
+  display: flex;
+  gap: .68rem;
+  justify-content: space-between;
+  align-items: center;
+  padding: .6rem .7rem;
+  border-radius: .35rem;
+  cursor: pointer;
+}
+.choice-input li small { white-space: nowrap; }
+.choice-input li:hover { background: var(--hover); }
+.choice-input li[aria-selected="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.choice-input li[aria-selected="true"] small { color: inherit; }

@@ -64,7 +64,7 @@
 }
 .admin button:disabled { cursor: default; }
 .admin .admin-filters { align-items: end; }
-.admin :is(input:not([type=checkbox], [type=radio]), textarea, select) {
+.admin :is(input:not([type=checkbox], [type=radio]), textarea, select:where(:not([data-language]))) {
   font: inherit;
   font-weight: 425;
   background-color: var(--field);

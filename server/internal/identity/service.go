@@ -10,6 +10,7 @@ import (
 const SessionCookie = "__Host-flint-session"
 
 type Service struct {
+	DefaultSMTP SMTPTransport
 	ClientIDsTx func(*Tx) ([]string, error)
 	OnDelivery  func(success bool)
 	OnLogin     func(success bool)
