@@ -2,13 +2,14 @@ import { useState } from "react";
 import { Link, NavLink, Outlet, isRouteErrorResponse } from "react-router";
 import {
   ArrowLeft, Blocks, ChevronDown, History, KeyRound, LayoutDashboard, Mail, Send, Network, Palette,
-  Settings2, ShieldCheck, UsersRound,
+  FileText, Settings2, ShieldCheck, UsersRound,
 } from "lucide-react";
 import { Brand } from "~/components/shared/Brand";
 import { LanguageSwitch } from "~/components/shared/LanguageSwitch";
 import { administrator } from "~/lib/client/usecase/administration";
 import { useLanguage } from "~/lib/client/usecase/localization";
 import { mailText } from "~/lib/client/usecase/mailText";
+import { termsText } from "~/lib/client/usecase/termsText";
 import type { Route } from "./+types/admin";
 import "~/styles/administration.css";
 
@@ -23,6 +24,7 @@ const navigation = [
   ["smtp", null, Send],
   ["keys", "Signing keys", KeyRound],
   ["appearance", "Appearance", Palette],
+  ["terms", null, FileText],
   ["system", "System", Settings2],
 ] as const;
 
@@ -50,7 +52,8 @@ export default function Administration({ loaderData }: Route.ComponentProps) {
           <nav id="admin-nav" className={open ? "expanded" : ""} aria-label={t("Administration")}>
             {navigation.map(([path, title, Icon]) => (
               <NavLink key={path} to={path || "."} end={!path} onClick={() => setOpen(false)}>
-                <Icon size={18} aria-hidden />{title ? t(title) : mailText(language).title}
+                <Icon size={18} aria-hidden />
+                {title ? t(title) : path === "terms" ? termsText(language).title : mailText(language).title}
               </NavLink>
             ))}
           </nav>

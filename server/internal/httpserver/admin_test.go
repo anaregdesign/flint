@@ -83,7 +83,7 @@ func TestConsoleBoundary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	proof, smtpProof := identity.Random(), identity.Random()
+	proof, smtpProof, termsProof := identity.Random(), identity.Random(), identity.Random()
 	principal := func(admin bool) (id, raw string) {
 		id, raw = identity.Random(), identity.Random()
 		a := identity.Account{ID: id, Admin: admin, Email: fmt.Sprintf("member%t@example.org", admin), Status: "active", Revision: identity.Random(), Keys: []identity.Credential{{ID: "private-credential-handle", Data: json.RawMessage(`{}`)}}}
@@ -93,7 +93,7 @@ func TestConsoleBoundary(t *testing.T) {
 		check(seed.Create(sess.ID, sess, now.Add(s.Idle)))
 		if admin {
 			expiry := now.Add(s.ProofTTL)
-			for _, token := range []string{proof, smtpProof} {
+			for _, token := range []string{proof, smtpProof, termsProof} {
 				check(seed.Create(identity.Key("proof", token), map[string]any{
 					"Account": id, "Purpose": "reauth", "History": s.History, "Session": sess.ID, "Revision": a.Revision, "Expires": expiry,
 				}, expiry))
@@ -123,7 +123,7 @@ func TestConsoleBoundary(t *testing.T) {
 			t.Fatalf("%s: got %d, want %d", path, res.Code, status)
 		}
 		b := res.Body.String()
-		for _, value := range []string{adminID, userID, admin, user, proof, smtpProof, "only-on-the-operator-channel", "browser-fixture", identity.Digest([]byte("browser-fixture")), "discard-this-input", "BEGIN PRIVATE KEY", "BEGIN CERTIFICATE"} {
+		for _, value := range []string{adminID, userID, admin, user, proof, smtpProof, termsProof, "only-on-the-operator-channel", "browser-fixture", identity.Digest([]byte("browser-fixture")), "discard-this-input", "BEGIN PRIVATE KEY", "BEGIN CERTIFICATE"} {
 			if strings.Contains(b, value) {
 				t.Fatalf("%s leaked restricted data", path)
 			}
@@ -133,7 +133,7 @@ func TestConsoleBoundary(t *testing.T) {
 		}
 		return b
 	}
-	for _, path := range []string{"/setup", "/admin", "/admin/users/any", "/admin/clients", "/admin/keys", "/admin/mail", "/admin/smtp", "/admin/sectors", "/admin/administrators", "/admin/system", "/admin/audit"} {
+	for _, path := range []string{"/setup", "/admin", "/admin/users/any", "/admin/clients", "/admin/keys", "/admin/mail", "/admin/smtp", "/admin/terms", "/admin/sectors", "/admin/administrators", "/admin/system", "/admin/audit"} {
 		request(path, "", "", 200)
 	}
 	request("/__setup", "", "", 404)
@@ -239,4 +239,39 @@ func TestConsoleBoundary(t *testing.T) {
 	request(read, admin, fmt.Sprintf(`{"view":"user","account":"%s"}`, userID), 400)
 	expect(request(read, admin, `{"view":"audit"}`, 200), "denied", "admin-change", ref)
 	expect(request(read, admin, fmt.Sprintf(`{"view":"audit","actor":"%s","target":"%s"}`, identity.AccountRef(adminID), ref), 200), "promote")
+
+	const terms = "/api/admin/terms"
+	const published = "/api/terms"
+	expect(request(published, "", "", 200), `"default_language":""`, `"texts":{}`)
+	request(terms, "", "", 401)
+	request(terms, user, "", 403)
+	request(terms, user, "{}", 403)
+	request(terms, admin, "{}", 401)
+	var edition identity.TermsView
+	check(json.Unmarshal([]byte(request(terms, admin, "", 200)), &edition))
+	submitTerms := func(publication string) string {
+		return fmt.Sprintf(`{"proof":%q,"version":%q,%s}`, termsProof, edition.Version, publication)
+	}
+	for _, invalid := range []string{
+		`"texts":{}`, `"default_language":null,"texts":{}`, `"default_language":""`,
+		`"default_language":"ja","texts":{"ja":"a","ja":"b"}`,
+		`"default_language":"ja","texts":{"ja":null}`,
+	} {
+		request(terms, admin, submitTerms(invalid), 400)
+	}
+	body := submitTerms(`"default_language":"fr","texts":{"fr":"Mon service","es":"Mi servicio"}`)
+	request(terms, admin, strings.Replace(body, edition.Version, "stale", 1), 409)
+	savedTerms := request(terms, admin, body, 200)
+	if request(terms, admin, "", 200) != savedTerms {
+		t.Fatal("terms did not persist")
+	}
+	request(terms, admin, body, 401)
+	if publicTerms := request(published, "", "", 200); strings.TrimSpace(publicTerms) != `{"default_language":"fr","texts":{"es":"Mi servicio","fr":"Mon service"}}` {
+		t.Fatal("unexpected terms projection")
+	}
+	events := request(read, admin, `{"view":"audit","action":"terms","target":"terms"}`, 200)
+	expect(events, `"outcome":"success"`, `"outcome":"denied"`, `"outcome":"failed"`)
+	if strings.Contains(events, "Mon service") || strings.Contains(events, edition.Version) {
+		t.Fatal("terms in audit")
+	}
 }

@@ -15,24 +15,28 @@ scripts/flashlight-test.sh scripts/local.sh docker compose -f deploy/compose/com
 
 Flint uses one [Flashlight database](docs/flashlight.md) per issuer. Leave `FLINT_FLASHLIGHT_DATABASE` unset for the default `flint`. To select a different database, set the variable before starting the fixture. The collection remains `flint`.
 
-Open [the sign-in page](https://localhost:8443/login) and use [Mailpit](http://localhost:8025) for test addresses. A passkey is required for sign-in. You can optionally type an email or [choose a saved address](web/README.md#sign-in-email) first. Stop the foreground command to discard the test database and credentials. The [local client example](docs/integration.md) requires a separate relying party.
+Open [the sign-in page](https://localhost:8443/login) and choose **Create an account**. Read the terms, enter a test email address and open the confirmation link in [Mailpit](http://localhost:8025). Register a passkey, then [choose it to sign in](web/README.md#passkey-sign-in). The passkey determines which account you use. Stop the foreground command to discard the test database and credentials. The [local client example](docs/integration.md) requires a separate relying party.
 
-For the first administrator, keep the fixture running and follow [local administrator enrollment](deploy/compose/README.md#enroll-the-local-administrator). Use the private setup link, register a passkey and sign in to [Administration](https://localhost:8443/admin). A public signup always creates an ordinary account. The language switch changes the interface and future email requests between Japanese, English, Spanish and French. Profile language and time zone are optional preferences. Search by language name, city or current UTC offset at **Account → Profile**.
+The browser that completes registration supplies your initial profile language and time zone when available. In [Account → Profile](https://localhost:8443/account/profile), change or clear either value. Choose **Include regions and scripts** for more specific language tags. Flint draws a default icon for each account. **Preview picture** loads a supplied HTTPS URL directly in your browser.
+
+The language switch independently changes the interface and future email requests between Japanese, English, Spanish and French.
+
+For the first administrator, keep the fixture running and follow [local administrator enrollment](deploy/compose/README.md#enroll-the-local-administrator). Use the private setup link, register a passkey and sign in to [Administration](https://localhost:8443/admin). A public signup always creates an ordinary account.
 
 Flint is the project name. The local issuer starts as **Anareg ID** with the Night theme. In [Administration → Appearance](https://localhost:8443/admin/appearance), preview a new display name and choose Night, Dawn, Harbor or Sakura. The default typeface is sans-serif, with Gothic fonts for Japanese.
 
-Use **Administration → Mail settings** to configure the sender, Gmail or another SMTP relay, TLS trust and optional client certificate with a fresh passkey check. [Review the upgrade and delivery notes](docs/operations.md#change-mail-settings) before changing an existing issuer.
+Review the [registration terms](docs/operations.md#publish-registration-terms) in all four languages under **Administration → Terms of service**. In **Administration → Mail settings**, choose Gmail, Google Workspace SMTP Relay or a manual configuration. Check the [delivery instructions](docs/operations.md#change-mail-settings) before using a live relay.
 
 ## Container releases
 
 The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. Pull an exact version with Docker.
 
 ```sh
-docker pull ghcr.io/anaregdesign/flint:v0.3.0
-docker buildx imagetools inspect ghcr.io/anaregdesign/flint:v0.3.0
+docker pull ghcr.io/anaregdesign/flint:v0.5.0
+docker buildx imagetools inspect ghcr.io/anaregdesign/flint:v0.5.0
 ```
 
-Use the index digest from the inspection output for a [Kubernetes deployment](deploy/kubernetes/README.md). The disposable Compose fixture uses a separate `:local` image. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.
+Read the [v0.5.0 upgrade notes](docs/operations.md#upgrade-to-v050) before updating an existing issuer. Use the index digest from the inspection output for a [Kubernetes deployment](deploy/kubernetes/README.md). The disposable Compose fixture uses a separate `:local` image. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.
 
 ## Guides
 

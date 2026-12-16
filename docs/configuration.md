@@ -26,13 +26,13 @@ All entries are required unless marked optional. Values in the [local fixture](.
 | `FLINT_HISTORY` | Stable unique identifier for this database history. Keep it across restarts. |
 | `FLINT_PREVIOUS_HISTORY` | Optional distinct previous ID, only during [isolated restore](operations.md#backup-and-restore). No surrounding whitespace on either ID. |
 | `FLINT_LISTEN` | TCP bind address with port 1–65535, for example `:8443` inside a container. |
-| `FLINT_WEB_DIR` | Built SPA directory, `/web` in the image. |
+| `FLINT_WEB_DIR` | Built SPA directory, `/web` in the image. Includes the four standard translations of the [registration terms](operations.md#publish-registration-terms). |
 | `FLINT_TLS_CERT_FILE`, `FLINT_TLS_KEY_FILE` | Currently valid PEM certificate chain covering the issuer host and matching private key. |
 | `FLINT_FLASHLIGHT_URL` | Private HTTPS origin for the [Flashlight Document service](flashlight.md#provision-an-issuer). |
 | `FLINT_FLASHLIGHT_DATABASE` | Optional. Only an unset variable defaults to `flint`. Supply one case-sensitive [database name](flashlight.md#provision-an-issuer) matching `^[0-9A-Za-z][0-9A-Za-z._/-]{0,63}$`. Empty or padded values fail startup. All replicas must use the same database. |
 | `FLINT_FLASHLIGHT_CA_FILE`, `FLINT_FLASHLIGHT_CERT_FILE`, `FLINT_FLASHLIGHT_KEY_FILE` | PEM trust bundle, authorized Document client chain and private key for mTLS. |
 | `FLINT_CLIENTS_FILE`, `FLINT_SIGNING_KEYS_FILE` | Revisioned [client and signing JSON](integration.md). Keep client credentials and signing keys separate. |
-| `FLINT_DATA_KEY_FILE` | 32 random bytes encoded as unpadded base64url. Used for record encryption and private address indexes. Back up separately. |
+| `FLINT_DATA_KEY_FILE` | 32 random bytes encoded as unpadded base64url. Used for record encryption and to derive private address indexes and account icon seeds. Back up separately. |
 | `FLINT_OPERATOR_TOKEN_FILE` | Independent 32 random bytes encoded as unpadded base64url. Use the encoded string as the [management bearer token](operations.md#account-administration). |
 | `FLINT_SMTP_ADDR`, `FLINT_SMTP_FROM` | SMTP host and port 1–65535 with STARTTLS, plus a single sender address without a display name. |
 | `FLINT_SMTP_CA_FILE` | Optional PEM trust bundle replacing system roots for SMTP. |
@@ -42,7 +42,9 @@ All entries are required unless marked optional. Values in the [local fixture](.
 
 ### SMTP defaults and overrides
 
-Supply the same startup settings on each replica. They apply until an administrator saves [mail settings](administration.md#mail-settings) and again after reset. Startup secrets remain file references even when an administrator keeps an existing password. Rotating a mounted file requires restarting the replicas. Startup uses STARTTLS, TLS 1.2 or later, and AUTH PLAIN when a username and password are configured. Leave `FLINT_SMTP_CA_FILE` unset for system roots. The console can select the startup trust pool, system roots independently of the startup file, or only the uploaded CA bundle for SMTP. It can also select implicit TLS, AUTH LOGIN and an optional SMTP client certificate. These overrides and any passwords or keys submitted in the console are encrypted in the issuer record. They have no effect on HTTPS, Flashlight or the operating system trust store. See [Gmail and private relays](operations.md#change-mail-settings).
+Supply the same startup settings on each replica. They apply until an administrator saves [mail settings](administration.md#mail-settings) and again after reset. Startup secrets remain file references even when an administrator keeps an existing password. Rotating a mounted file requires restarting the replicas. Startup uses STARTTLS, TLS 1.2 or later, and AUTH PLAIN when a username and password are configured. Leave `FLINT_SMTP_CA_FILE` unset for system roots.
+
+The console can select the startup trust pool, system roots independently of the startup file, or only the uploaded CA bundle for SMTP. It can also select implicit TLS, AUTH LOGIN and an optional SMTP client certificate. These overrides and any passwords or keys submitted in the console are encrypted in the issuer record. They have no effect on HTTPS, Flashlight or the operating system trust store. The [Gmail and Google Workspace SMTP Relay presets](operations.md#change-mail-settings) fill these same fields and leave the environment unchanged.
 
 A private relay must use the exact startup host and port. For any other endpoint the dialer rejects loopback, link-local, private, carrier-grade NAT and other non-global unicast destinations at connect time. Restrict outbound network access to trusted relays. A mail administrator can change where future verification links are delivered.
 
@@ -51,6 +53,8 @@ A private relay must use the exact startup host and port. For any other endpoint
 Every replica requires the same valid `FLINT_RP_NAME` at startup. Use 1–64 Unicode code points after trimming surrounding whitespace, including a visible letter, number, punctuation mark or symbol. Flint rejects invalid UTF-8, U+FFFD, control characters, bidirectional controls and line or paragraph separators before trimming. The [same validation](administration.md#issuer-appearance) applies to administrator edits.
 
 Until the first save, the issuer uses this name and the Night theme. [Saved appearance settings](operations.md#change-the-service-name-and-theme) in Flashlight take precedence across restarts. Changing the environment cannot override a saved name. The RP ID remains the host of `FLINT_ISSUER`.
+
+The standard registration terms use the effective display name. Administrators publish custom translations in the console. Those texts are stored in Flashlight and keep their wording when the name changes. The browser supplies optional registration preferences. Neither feature requires additional environment variables.
 
 ### Other durations
 

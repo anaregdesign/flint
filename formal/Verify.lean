@@ -3,7 +3,7 @@ import Flint
 
 open Lean Elab Command System
 
-private def reviewedSpec := "d79be82cc0ba30bccfad2dd1f2005414c668be53"
+private def reviewedSpec := "c3fd161fc87d937d66c9213064e5a97b9cb5cfee"
 
 private partial def sourceModules (dir : FilePath) (parent : Name) : IO (Array Name) := do
   let mut result := #[]
@@ -21,8 +21,8 @@ run_cmd do
   let hash ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/external-specification.md"]}
   unless hash.exitCode == 0 && hash.stdout.trimAscii.toString == reviewedSpec do
     throwError "Review the changed specification against the proofs before updating reviewedSpec."
-  for (name, expected) in [("administration", "55188dbdf2703ccb592d4aecda29ef90ae6b969b"), ("admin-storage", "faccdeb9c8ad17881903957a3f3fe0d686a4de17"),
-      ("client-administration", "c256e33416964ccfaa7240a5c155bce13fb2ae18"), ("localization", "861205546d609137924858a9631fb24ba00d2418")] do
+  for (name, expected) in [("administration", "76a5aabdef5086b9b084ac06c0053f4766e58655"), ("admin-storage", "faccdeb9c8ad17881903957a3f3fe0d686a4de17"),
+      ("client-administration", "c256e33416964ccfaa7240a5c155bce13fb2ae18"), ("localization", "c9ede7b837e9793b05aa68a42433500398dc2638")] do
     let actual ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/" ++ name ++ ".md"]}
     unless actual.exitCode == 0 && actual.stdout.trimAscii.toString == expected do
       throwError "Review {name}.md against the implementation contract and proofs."

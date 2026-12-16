@@ -7,7 +7,7 @@ This is the issuer-local administration extension for [Issue #23](https://github
 | Principal | Granted operations | Evidence |
 | --- | --- | --- |
 | User | Own profile, passkeys, address, consent and sign-out | Current authenticated account, with fresh verification for protected edits |
-| Administrator | Manage issuer appearance, other accounts, approved clients and sector membership within pinned owner boundaries. Inspect operational data and audit. | Current active administrator with a valid Flint session. Every change also requires a fresh one-use reauthentication proof. |
+| Administrator | Manage issuer appearance, registration terms, mail settings, other accounts, approved clients and sector membership within pinned owner boundaries. Inspect operational data and audit. | Current active administrator with a valid Flint session. Every change also requires a fresh one-use reauthentication proof. |
 | Operator | Provision the first administrator, verify administrator recovery independently, inspect audit, take emergency account actions, maintain deployment credentials and rotate issuer keys | Trusted provisioning client or deployment access, independent of browser identity |
 
 Keep the existing non-browser `/operator` channel private. Reject an Origin header there. Never send its credential or a signing private key to a browser. The operator handles identity checks and retains individual attribution for shared infrastructure actions externally. Browser administration uses the ordinary same-origin HTTPS and host-only secure HttpOnly session cookie. Each request rechecks the session ID, history, idle and absolute expiry, actor ID, active status, epoch and administrator flag. No client claim, profile value, header, cached admin flag or UI route grants these rights.
@@ -51,7 +51,18 @@ Validate the startup and submitted names alike. Reject invalid UTF-8, U+FFFD, Un
 
 Use the service name in every supported language, including page titles and accessible labels. Read the name in the same guarded transaction as a new credential creation challenge or [outgoing notification](localization.md#browser-and-mail). Set WebAuthn `rp.name` for new registrations while keeping `rp.id` and user handles fixed. Existing passkeys continue working. The display name and theme never grant access or change OIDC metadata, claims or consent.
 
+## Registration terms
+
+[Issue #48](https://github.com/anaregdesign/flint/issues/48) adds `/admin/terms`. Let administrators edit and preview all four languages locally before publishing. A draft and its preview are private to that browser. Retain edits across language switches. Distinguish built-in text, custom translations and the edition's fallback. Explain that the Japanese-based templates require operator review before use, including the service's actual purposes, contact details and notice practices.
+
+- Public `GET /api/terms` returns only `default_language` and `texts` from the guarded issuer record. Before first publication or after reset, return an empty string and an empty object to select the bundled templates. Report a failed read or corrupt record as unavailable.
+- Administrator `GET /api/admin/terms` also returns an opaque `version` bound to issuer, history and revision. Require that version, a fresh single-use `proof` and the complete publication for `POST /api/admin/terms`. Check [live authority](#authority) and reject stale submissions with HTTP 409. An explicit empty edition restores the templates. Preserve custom publications across upgrades.
+- A custom edition maps one or more of `ja`, `en`, `es`, `fr` to plain text. Its default language must have a translation. Limit each to 16 KiB of UTF-8 and require a letter, number, punctuation mark or symbol. Reject replacement characters, bidirectional controls and control characters except tab and line endings. Render as text with preserved line breaks, including in previews. Reject invalid changes with HTTP 400.
+- Store the full edition under a fresh random revision, even on reset. Commit the change, proof consumption, audit and receipt [atomically](external-specification.md#atomic-changes). Audit the actor with fixed action and target `terms`, omitting the text. Never publish a draft or automatically repeat a failed save.
+
 ## Mail settings
+
+[Issue #46](https://github.com/anaregdesign/flint/issues/46) adds a Google Workspace SMTP Relay preset distinct from Gmail. Set `smtp-relay.gmail.com`, port 587, STARTTLS, minimum TLS 1.2, system trust and AUTH PLAIN. Preserve the sender and display name, leave the username independent and initially empty, and clear unsaved secrets, custom CA and client certificate material. Allow disabling AUTH for a relay configured accordingly. Selecting a preset neither saves settings nor contacts a relay. Apply the same credential and authorization rules as manual changes.
 
 [Issue #43](https://github.com/anaregdesign/flint/issues/43) extends the [mail console](https://github.com/anaregdesign/flint/issues/41) at `/admin/smtp`. Only a live administrator can read `GET /api/admin/smtp`. Return the effective `host`, `port`, `tls_mode`, `minimum_tls`, `trust`, `auth_method`, `from`, `display_name`, `username`, `has_password`, `has_client_cert`, `overridden` and opaque `version`. Exclude passwords, certificates, keys, file paths and digests. Derive the version from issuer, history, an independent random revision and the public settings fields.
 

@@ -1,16 +1,13 @@
 import { redirectDocument, replace } from "react-router";
 import { api, object, text } from "../infrastructure/api/http";
 import { checkSupport, passkey } from "../infrastructure/browser/passkeys";
-import { rememberLoginEmail } from "../infrastructure/browser/loginEmails";
+import { initialProfile } from "../infrastructure/browser/initialProfile";
 import { callbackTarget, rememberFlow, takeFlow } from "../infrastructure/browser/links";
 import { failure, type Feedback } from "./feedback";
 
-export { forgetLoginEmail, loginEmails } from "../infrastructure/browser/loginEmails";
-
 type Ceremony =
   | { mode: "signup" | "recovery"; grant: string }
-  | { mode: "login"; email?: string }
-  | { mode: "reauth" }
+  | { mode: "login" | "reauth" }
   | { mode: "add"; proof: string };
 
 export async function ceremony(input: Ceremony, signal: AbortSignal) {
@@ -19,7 +16,9 @@ export async function ceremony(input: Ceremony, signal: AbortSignal) {
   const challenge = text(begin.challenge);
   const enroll = input.mode !== "login" && input.mode !== "reauth";
   const credential = await passkey(enroll, object(begin.publicKey), signal);
-  return api("passkeys/finish", signal, { challenge, credential });
+  return api("passkeys/finish", signal, {
+    challenge, credential, initial_profile: input.mode === "signup" ? initialProfile() : undefined,
+  });
 }
 
 export function pathWithFlow(path: string, flow: string | null) {
@@ -48,15 +47,10 @@ export async function consent(request: Request, flow: string | null) {
 
 export async function signIn(request: Request, flow: string | null) {
   const { signal } = request;
-  const form = await request.formData();
-  const email = String(form.get("email") ?? "").trim();
   try {
-    const confirmed = await ceremony({ mode: "login", email: email || undefined }, signal);
-    if (form.get("remember") === "on") rememberLoginEmail(confirmed.email);
+    await ceremony({ mode: "login" }, signal);
   } catch (error) {
-    return failure(error, email
-      ? "We couldn’t sign you in. Check the email and choose its passkey."
-      : "We couldn’t sign you in. Try another passkey or recover your account.");
+    return failure(error, "We couldn’t sign you in. Try another passkey or recover your account.");
   }
   rememberFlow("signup", null);
   if (!flow) return replace("/account");

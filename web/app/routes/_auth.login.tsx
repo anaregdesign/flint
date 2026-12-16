@@ -1,11 +1,16 @@
 import { useLanguage } from "~/lib/client/usecase/localization";
 import { Form, Link, useSearchParams } from "react-router";
 import { ArrowUpRight, Fingerprint } from "lucide-react";
-import { LoginEmail } from "~/components/authentication/LoginEmail";
 import { Notice } from "~/components/shared/Notice";
 import { Submit } from "~/components/shared/Submit";
+import { clearLegacyLoginEmails } from "~/lib/client/infrastructure/browser/loginEmails";
 import { signIn, pathWithFlow } from "~/lib/client/usecase/authentication";
 import type { Route } from "./+types/_auth.login";
+
+export function clientLoader() {
+  clearLegacyLoginEmails();
+  return null;
+}
 
 export function clientAction({ request, url }: Route.ClientActionArgs) {
   return signIn(request, url.searchParams.get("flow"));
@@ -23,7 +28,6 @@ export default function Login({ actionData }: Route.ComponentProps) {
       <p>{t(select ? "Select the passkey for the account you want to use." :
         "Sign in to {service} with your fingerprint, face, device PIN or security key.")}</p>
       <Form method="post" className="stack">
-        <LoginEmail />
         <Notice feedback={actionData} />
         <Submit pending="Waiting for your passkey…"><Fingerprint size={23} />{t("Sign in with a passkey")}</Submit>
       </Form>

@@ -13,9 +13,18 @@ Use the [disposable Compose deployment](../deploy/compose/README.md) for develop
 
 When upgrading from Flashlight v0.9.0, [register the existing database](flashlight.md#upgrade-from-flashlight-v090) and deploy compatible Flashlight servers first. Verify `FLINT_FLASHLIGHT_DATABASE` on all Flint replicas before enabling writes.
 
-For v0.2.0, check [display name validation](configuration.md#display-name-validation) on every replica. Update all servers before serving the new sign-in page. A v0.1.0 server cannot enforce the optional email selection.
-
 Before first startup, stop old replicas and workers. Reconcile existing administrators, including suspended or deleted accounts, and verify current client files and ownership. Follow the [roster migration](admin-storage.md#upgrade-and-restore) and [client registry migration](integration.md#upgrade-from-a-file-only-registry). Use one isolated replica for the first startup. Allow time for a paginated scan of all account records before starting health checks. Each page has a 30-second budget. Preserve the resulting marker, client policy and revocation epochs in backups. Never mix old and new writers or downgrade in place.
+
+### Upgrade to v0.5.0
+
+1. Back up the issuer and keys. If upgrading from before v0.3.0, review the [registry migration](#upgrade-to-v030) first. Deploy the matching server and Web assets together. Start interrupted sign-ins in a fresh tab. Request a new link if enrollment was interrupted after consuming the confirmation link.
+2. Check any custom sign-in UI. Send only `{"mode":"login"}` to `POST /api/passkeys/begin`. Supplying `email`, even an empty string, returns HTTP 400. Old email-bound challenges fail at completion. On successful login, `POST /api/passkeys/finish` sets the session cookie and returns `{}`. The Web UI removes the old `flint.loginEmails` key when the sign-in page opens and local storage is accessible.
+3. Review the [registration terms](#publish-registration-terms) and [profile defaults](integration.md#profile-claims-after-registration) before opening signup. Existing accounts keep their saved preferences, including empty values. No profile backfill is required. Check the gateway’s [image policy](architecture.md#web-application-and-image) if external picture previews are in use.
+4. Verify readiness, direct sign-in and OIDC account selection. Open signup in each display language and check the published text. Existing SMTP settings remain in effect. Review the [relay rules](#change-mail-settings) before changing providers.
+
+### Upgrade to v0.3.0
+
+Back up the issuer, configuration and encryption keys. Drain older replicas before starting the new version. The first startup upgrades the OIDC registry to `registry-v2` and prevents previous OIDC readers from using the upgraded policy. Keep pinned file baselines unchanged and check [retired claims](client-administration.md#retiring-preferred_username). Clients must tolerate an absent `preferred_username`. Restart interrupted authorization flows. Verify readiness before routing traffic. Rolling back the image alone cannot reverse this migration. Follow the restore procedure with a compatible backup and a new history if rollback is necessary.
 
 ## Account administration
 
@@ -48,15 +57,30 @@ The dashboard combines [rolling counts](admin-storage.md#bounded-discovery) from
 2. Choose **Verify and save** and verify your passkey. The issuer stores both settings together in Flashlight. All replicas use the saved settings without a restart. If another administrator saved first, reload the page, review the current settings and reapply any changes you still want.
 3. Open a fresh sign-in page to check the result. The new name also appears in new passkey registration prompts. Existing passkeys keep working. The issuer URL, RP ID, client names, accounts and pairwise subjects stay the same.
 
+### Publish registration terms
+
+1. Open **Administration → Terms of service** at `/admin/terms`. Review the data-use notice and full terms in **Registration preview**. The standard edition ships in Japanese, English, Spanish and French. Check each translation against the service you operate, including recovery, profile defaults, claim sharing, important notices and account deletion. Operators manage the delivery of important service announcements separately.
+2. To publish your own edition, choose **Customize this version** for a language. Add the operator’s name and contact details. Use plain text up to 16 KiB of UTF-8 per translation. Switch languages to edit and preview each version. The selected fallback language must have text. A missing translation displays that language from the same edition with a notice. The short data-use notice remains part of the Web UI.
+3. Choose **Verify and save** and confirm with your passkey. All languages publish together. If another administrator saved first, copy your draft, reload the editor and reconcile the changes. Check a fresh `/signup` page for the result. A failed terms lookup offers **Retry**. Check `GET /api/terms` and storage access before resuming public enrollment.
+4. Review the templates again after upgrades. The built-in terms follow the service name and Web release. Saved custom text survives upgrades and needs a manual review after a rename. **Restore standard terms** removes all custom translations after verification. Keep a copy if you may need them again.
+
+Registration displays the terms before the first confirmation email and before passkey creation. Viewing them creates no acceptance record and grants no client permissions.
+
 ### Change mail settings
 
-Open **Administration → Mail settings**. On upgrade, drain all older replicas before using the new options. Earlier workers do not understand custom trust, client certificates or implicit TLS. Existing settings continue to use STARTTLS and the startup trust pool.
+Open **Administration → Mail settings**. Choosing a preset fills the form and clears any pending password, custom CA and client certificate and key. It makes no SMTP connection. Select the preset before entering credentials.
 
 **Gmail**
 
 1. Turn on 2-Step Verification and generate a dedicated [Google app password](https://support.google.com/accounts/answer/185833). Some accounts restrict app passwords. Flint does not support OAuth-only SMTP accounts.
 2. Enter the Google mailbox as the From address and choose **Use Gmail settings**. Check that the username is the full Google email address. The preset selects `smtp.gmail.com`, port 587, STARTTLS, TLS 1.2 or later, system CAs, AUTH PLAIN and no client certificate. Enter the app password without display spaces. Keep your normal Google password private.
 3. If your network requires [implicit TLS](https://developers.google.com/workspace/gmail/imap/imap-smtp), select it and check port 465 before entering the password. Gmail needs no uploaded certificate.
+
+**Google Workspace SMTP Relay**
+
+1. Check the [organization’s relay rules](https://knowledge.workspace.google.com/admin/gmail/advanced/route-outgoing-smtp-relay-messages-through-google) for allowed senders, outbound IP addresses and required SMTP authentication. Check each replica’s egress address when using IP restrictions.
+2. Choose **Use Google Workspace SMTP Relay**. It keeps the From address and display name, sets `smtp-relay.gmail.com` on port 587 with STARTTLS, TLS 1.2 or later, system CAs and no client certificate. It selects AUTH PLAIN and leaves both credential fields empty.
+3. Enter the approved username and password separately. Changing the sender keeps this username. If the organization authorizes the source IP alone, choose **No SMTP AUTH**. Keep TLS and server certificate verification enabled.
 
 **Other relays**
 
@@ -68,10 +92,6 @@ Open **Administration → Mail settings**. On upgrade, drain all older replicas 
 Choose **Verify and save** and verify with a passkey. Saving only commits the settings. Test delivery using a mailbox you control and check **Administration → Mail** for retries. **Restore startup settings** removes all overrides, including the saved password, CA bundle and client key pair, after another passkey check.
 
 Each queued message retains its sender, [language](localization.md) and original deadline. Empty sender names follow the service name at enqueue. Older messages without a sender snapshot use startup defaults for the missing values. Review pending deliveries before changing relays. The next attempt uses the current relay and credentials. Check that the relay accepts the original sender.
-
-### Upgrade to v0.3.0
-
-Back up the issuer, configuration and encryption keys. Drain older replicas before starting the new version. The first startup upgrades the OIDC registry to `registry-v2` and prevents previous OIDC readers from using the upgraded policy. Keep pinned file baselines unchanged and check [retired claims](client-administration.md#retiring-preferred_username). Clients must tolerate an absent `preferred_username`. Restart interrupted authorization flows. Verify readiness before routing traffic. Rolling back the image alone cannot reverse this migration. Follow the restore procedure with a compatible backup and a new history if rollback is necessary.
 
 ## Delivery and cleanup
 
@@ -110,4 +130,4 @@ Publishing an image leaves running issuers unchanged. Each installation needs it
 
 ## Before launch
 
-Confirm the final issuer, RP ID, trusted DNS, TLS, approved sectors, SMTP, service name, administrator verification procedure and client key custody. Set lifetimes, send limits, clock tolerances, retention and recovery objectives. Exercise the [release scenarios](external-specification.md#operations-and-release-acceptance) with the actual gateway, backup mechanism, supported browsers and physical authenticators. Qualify database failover separately. See [implementation coverage](verification.md#implementation-checks) for the local evidence and its limits.
+Confirm the final issuer, RP ID, trusted DNS, TLS, approved sectors, SMTP, service name, administrator verification procedure and client key custody. [Review the registration terms](#publish-registration-terms) for your deployment before inviting users. Set lifetimes, send limits, clock tolerances, retention and recovery objectives. Exercise the [release scenarios](external-specification.md#operations-and-release-acceptance) with the actual gateway, backup mechanism, supported browsers and physical authenticators. Qualify database failover separately. See [implementation coverage](verification.md#implementation-checks) for the local evidence and its limits.

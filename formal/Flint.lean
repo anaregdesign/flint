@@ -15,3 +15,4 @@ import Flint.ClientAdmin
 import Flint.Localization
 import Flint.MailSettings
 import Flint.Appearance
+import Flint.Terms

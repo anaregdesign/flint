@@ -26,6 +26,8 @@ async function authenticator(page: Page) {
   return {
     clear: () => cdp.send("WebAuthn.clearCredentials", { authenticatorId }),
     keys: async () => (await cdp.send("WebAuthn.getCredentials", { authenticatorId })).credentials,
+    bogusSignature: (isBogusSignature: boolean) =>
+      cdp.send("WebAuthn.setResponseOverrideBits", { authenticatorId, isBogusSignature }),
   };
 }
 
@@ -125,23 +127,27 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   const updated = `lights-${suffix}@example.net`;
   const authorization = await startAuthorization(page, "openid email profile", "login consent");
   await follow("Create an account");
-  // The previous route still has an optional email field during SPA navigation.
   await expect(page.getByRole("heading", { name: "Create an account", exact: true })).toBeVisible();
   await page.getByLabel("Email address", { exact: true }).fill(address);
   await click("Send confirmation link");
   await expect(page.getByRole("heading", { name: "Check your inbox" })).toBeVisible();
   await openMail(page, "signup");
   await click("Confirm email");
+  // The enrollment browser can have a different language than the UI and
+  // than the browser that requested the email.
+  const zone = await page.evaluate(() => {
+    Object.defineProperty(navigator, "languages", { value: ["bad_locale", "de-de", "fr"] });
+    return new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  });
   await click("Create passkey");
   await follow("Continue to sign in");
   const first = (await device.keys())[0];
   expect(first.isResidentCredential).toBe(true);
-  await page.getByLabel("Email address (optional)").fill(address.replace("example.net", "EXAMPLE.NET"));
-  await page.getByLabel("Save my email in this browser").check();
+  const login = page.waitForRequest("**/api/passkeys/begin");
   await click("Sign in with a passkey");
+  expect((await login).postDataJSON()).toEqual({ mode: "login" });
   await expect(page.getByRole("heading")).toContainText("Field notes");
-  const savedEmails = () => page.evaluate(() => JSON.parse(localStorage.getItem("flint.loginEmails") ?? "[]"));
-  expect(await savedEmails()).toEqual([address]);
+  expect(await page.evaluate(() => localStorage.getItem("flint.loginEmails"))).toBeNull();
   await expect(page.getByText(address)).toBeVisible();
   await click("Allow and continue");
   const grant = await redeem(page, request, authorization);
@@ -165,6 +171,14 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   await expect(page.getByRole("button", { name: "Remove passkey 1" })).toHaveCount(0);
 
   await follow("Profile");
+  const icon = page.getByRole("img", { name: "Default profile icon" });
+  const avatar = await icon.evaluate(node => node.outerHTML);
+  const locale = page.getByRole("combobox", { name: "Language tag" });
+  const timeZone = page.getByRole("combobox", { name: "Time zone" });
+  await expect(locale).toHaveValue("de-DE");
+  await expect(timeZone).toHaveValue(zone);
+  await locale.fill("");
+  await timeZone.fill("");
   await page.getByLabel("Nickname").fill("Mika");
   await click("Save profile");
   await expect(page.getByRole("status")).toHaveText("Profile saved.");
@@ -199,21 +213,13 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   expect((await page.request.get("/api/account")).status()).toBe(401);
   expect((await grant.info()).status()).toBe(401);
   await follow("Continue to sign in");
-  // A previously saved address no longer belongs to this passkey.
-  const choices = page.getByRole("combobox", { name: "Email address (optional)" });
-  await choices.selectOption(address);
-  await click("Sign in with a passkey");
-  await expect(page.getByRole("alert")).toContainText("Check the email");
-  expect((await page.request.get("/api/account")).status()).toBe(401);
-  expect(await savedEmails()).toEqual([address]);
-  await click("Enter another email");
-  await page.getByLabel("Email address (optional)").fill(updated);
-  await page.getByLabel("Save my email in this browser").check();
   await click("Sign in with a passkey");
   await expect(page.getByText(updated)).toBeVisible();
-  expect(await savedEmails()).toEqual([updated, address]);
   await follow("Profile");
   await expect(page.getByLabel("Nickname")).toHaveValue("Mika");
+  await expect(locale).toHaveValue("");
+  await expect(timeZone).toHaveValue("");
+  expect(await icon.evaluate(node => node.outerHTML)).toBe(avatar);
   const silent = await startAuthorization(page, "openid", "none");
   const next = await redeem(page, request, silent);
   expect(next.sub).toBe(grant.sub);
@@ -224,10 +230,6 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   await expect(page.getByRole("status")).toContainText("signed out");
   await page.goto("/account");
   await expect(page).toHaveURL("/login");
-  await choices.selectOption(address);
-  await click("Forget this email");
-  expect(await savedEmails()).toEqual([updated]);
-  await choices.selectOption(updated);
   await click("Sign in with a passkey");
   await expect(page.getByText(updated)).toBeVisible();
   await follow("Sign out");
@@ -237,7 +239,7 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
 });
 
 test.describe("administrator", () => {
-  test.use({ locale: "ja-JP" });
+  test.use({ locale: "ja-JP", timezoneId: "Asia/Tokyo" });
 
   test("Japanese setup, independent user, protected administration and navigation", async ({ browser, page, baseURL }, testInfo) => {
     test.setTimeout(90_000);
@@ -268,6 +270,7 @@ test.describe("administrator", () => {
       const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
       const follow = (name: string) => page.getByRole("link", { name, exact: true }).click();
       await expect(page.getByRole("heading", { name: "最初の管理者を登録" })).toBeVisible();
+      await expect(page.locator("summary")).toHaveText("利用規約");
       await page.screenshot({ path: testInfo.outputPath("setup-ja.png") });
       await page.locator("select[data-language]").selectOption("en");
       await expect(page.getByRole("heading", { name: "Set up the first administrator" })).toBeVisible();
@@ -277,6 +280,8 @@ test.describe("administrator", () => {
       expect((await page.request.get("/__setup")).status()).toBe(409);
       await click("パスキーでログイン");
       await follow("管理画面");
+      expect((await (await page.request.get("/api/account")).json()).profile)
+        .toEqual({ locale: "ja-JP", zoneinfo: "Asia/Tokyo" });
       await expect(page.getByRole("heading", { name: "概要" })).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath("admin-ja.png"), fullPage: true });
       await follow("ユーザー");
@@ -304,7 +309,7 @@ test.describe("administrator", () => {
       await page.setViewportSize({ width: 320, height: 680 });
       const userPath = new URL(page.url()).pathname;
       for (const path of [userPath, "/admin", "/admin/users", "/admin/administrators", "/admin/audit",
-        "/admin/appearance", "/admin/system", "/admin/mail", "/admin/smtp", "/admin/clients", "/admin/sectors", "/admin/keys"]) {
+        "/admin/appearance", "/admin/system", "/admin/mail", "/admin/smtp", "/admin/terms", "/admin/clients", "/admin/sectors", "/admin/keys"]) {
         await page.goto(path);
         await expect(page.locator("html")).toHaveAttribute("lang", "ja");
         await expect(page.locator(".admin h1")).toBeVisible();
@@ -409,6 +414,7 @@ test.describe("administrator", () => {
       await method.selectOption("login");
       await page.getByLabel("Username", { exact: true }).fill("example");
       const secret = randomBytes(16).toString("hex");
+      const relaySecret = randomBytes(16).toString("hex");
       await page.getByLabel("New SMTP password").fill(secret);
       const saveSMTP = async () => {
         const saved = page.waitForResponse(res => res.url().endsWith("/api/admin/smtp") && res.request().method() === "POST");
@@ -416,7 +422,7 @@ test.describe("administrator", () => {
         const response = await saved;
         expect(response.status()).toBe(200);
         const body = await response.text();
-        expect(body.includes(secret) || body.includes("-----BEGIN")).toBe(false);
+        expect(body.includes(secret) || body.includes(relaySecret) || body.includes("-----BEGIN")).toBe(false);
         await expect(page.locator("input[name=version]").first()).toHaveValue(JSON.parse(body).version);
         await expect(page.getByRole("status")).toHaveText("Change saved.");
       };
@@ -441,11 +447,81 @@ test.describe("administrator", () => {
       await expect(login).toHaveValue("keep");
       await host.fill("different.example.net");
       await expect(page.getByRole("button", { name: "Verify and save" })).toBeDisabled();
+
+      await click("Use Google Workspace SMTP Relay");
+      const username = page.getByLabel("Username", { exact: true });
+      await expect(login).toHaveValue("replace");
+      await expect(username).toHaveValue("");
+      await expect(page.getByLabel("New SMTP password")).toHaveValue("");
+      expect(proofs).toBe(13);
+      await username.fill("sender@example.org");
+      await page.getByLabel("New SMTP password").fill(relaySecret);
+      await saveSMTP();
+      const read = page.waitForResponse("**/api/admin/smtp");
+      await page.reload();
+      expect((await (await read).text()).includes(relaySecret)).toBe(false);
+      await expect(host).toHaveValue("smtp-relay.gmail.com");
+      await expect(page.getByLabel("From address")).toHaveValue("alerts@example.net");
+      await expect(page.getByLabel("Sender name")).toHaveValue("Updated sender");
+      await expect(username).toHaveValue("sender@example.org");
+      await expect(login).toHaveValue("keep");
+      await expect(method).toHaveValue("plain");
+      await expect(tls).toHaveValue("starttls");
+      await expect(trust).toHaveValue("system");
+      await expect(mtls).toHaveValue("clear");
+      await expect(page.locator("input[type=password]")).toHaveCount(0);
+      await login.selectOption("clear");
+      await saveSMTP();
+      await page.reload();
+      await expect(host).toHaveValue("smtp-relay.gmail.com");
+      await expect(login).toHaveValue("clear");
+      await expect(login.locator("option[value=keep]")).toHaveCount(0);
+      await expect(username).toHaveCount(0);
       await page.getByText("Restore startup settings", { exact: true }).click();
       await click("Verify and restore");
       await expect(host).toHaveValue("relay.example.org");
       await expect(login).toHaveValue("clear");
-      expect(proofs).toBe(14);
+      expect(proofs).toBe(16);
+
+      // A different browser with no session sees only published terms.
+      const beforeTerms = proofs;
+      await follow("Terms of service");
+      await click("Customize this version");
+      const english = "Account terms\nWrite to support@example.org.";
+      const japanese = "アカウント利用規約\nお問い合わせ先は support@example.org です。";
+      const termsLanguage = page.locator("select[name=language]");
+      const termsBody = page.locator("#terms-body");
+      await termsBody.fill(english);
+      await termsLanguage.selectOption("ja");
+      await termsBody.fill(japanese);
+      await page.locator("select[name=fallback]").selectOption("ja");
+      expect(await (await target.request.get("/api/terms")).json()).toEqual({ default_language: "", texts: {} });
+      expect((await target.request.get("/api/admin/terms")).status()).toBe(401);
+      await click("Verify and save");
+      await expect(page.getByRole("status")).toHaveText("Change saved.");
+      expect(proofs).toBe(beforeTerms + 1);
+      await page.reload();
+      await expect(termsBody).toHaveValue(english);
+      await expect(page.locator("select[name=fallback]")).toHaveValue("ja");
+      expect(await (await target.request.get("/api/terms")).json()).toEqual({
+        default_language: "ja", texts: { en: english, ja: japanese },
+      });
+      await target.goto("/signup");
+      await target.locator("summary").click();
+      const publicTerms = target.getByRole("region");
+      await expect(publicTerms).toHaveText(english);
+      await target.locator("select[data-language]").selectOption("es");
+      await expect(publicTerms).toHaveAttribute("lang", "ja");
+      await expect(publicTerms).toHaveText(japanese);
+      await target.locator("select[data-language]").selectOption("en");
+      await page.getByText("Restore standard terms", { exact: true }).click();
+      await click("Verify and restore");
+      await expect(page.getByRole("button", { name: "Customize this version" })).toBeVisible();
+      expect(proofs).toBe(beforeTerms + 2);
+      await target.reload();
+      await target.locator("summary").click();
+      await expect(publicTerms).toContainText("月明かり ID");
+      await expect(publicTerms).toContainText("Important notices");
 
       // A different browser with no session sees the public settings.
       await target.goto("/login");
@@ -460,11 +536,10 @@ test.describe("administrator", () => {
   });
 });
 
-test("OIDC account selection binds the chosen email to the passkey and keeps the previous session on mismatch", async ({ page, request }) => {
+test("OIDC account selection preserves the session until a different passkey verifies", async ({ page, request }) => {
   const device = await authenticator(page);
   const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
   const signIn = () => click("Sign in with a passkey");
-  const select = page.getByRole("combobox", { name: "Email address (optional)" });
   const first = randomBytes(8).toString("hex") + "@example.net";
   const second = randomBytes(8).toString("hex") + "@example.net";
   async function enroll(email: string) {
@@ -479,38 +554,46 @@ test("OIDC account selection binds the chosen email to the passkey and keeps the
   }
 
   await enroll(first);
-  // The email may be remembered even when only a passkey was provided.
-  await page.getByLabel("Save my email in this browser").check();
   await signIn();
   await expect(page.getByText(first)).toBeVisible();
   await device.clear();
   await enroll(second);
   const flow = await startAuthorization(page, "openid email", "select_account consent");
   await expect(page.getByRole("heading")).toHaveText("Choose an account");
-  await select.selectOption(first);
+  await expect(page.locator("form input, form select")).toHaveCount(0);
+  // Cancel a single prompt. Subsequent calls use the virtual authenticator.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.credentials, "get", {
+      configurable: true,
+      value: async () => {
+        Reflect.deleteProperty(navigator.credentials, "get");
+        throw new DOMException("Cancelled", "NotAllowedError");
+      },
+    });
+  });
   await signIn();
-  await expect(page.getByRole("alert")).toContainText("Check the email");
+  await expect(page.getByRole("alert")).toContainText("prompt closed");
   expect((await (await page.request.get("/api/account")).json()).email).toBe(first);
-  await click("Enter another email");
-  await page.getByLabel("Email address (optional)").fill(second);
-  await page.getByLabel("Save my email in this browser").check();
+
+  await device.bogusSignature(true);
+  const rejected = page.waitForResponse("**/api/passkeys/finish");
+  await signIn();
+  expect((await rejected).status()).toBe(401);
+  await expect(page.getByRole("alert")).toContainText("Try another passkey");
+  expect((await (await page.request.get("/api/account")).json()).email).toBe(first);
+
+  await device.bogusSignature(false);
   await signIn();
   await expect(page.getByText(second)).toBeVisible();
   await click("Allow and continue");
   const signedIn = await redeem(page, request, flow);
   expect((await (await signedIn.info()).json()).email).toBe(second);
-  await page.goto("/login");
-  await expect(select.locator("option")).toHaveText(["Choose a passkey without an email", second, first]);
-  await select.selectOption(second);
-  await signIn();
-  await expect(page.getByText(second)).toBeVisible();
 
   // Storage failure must not turn a confirmed login into an apparent failure.
   await page.addInitScript(() => {
     Object.defineProperty(window, "localStorage", { get() { throw new DOMException("blocked", "SecurityError"); } });
   });
   await page.goto("/login");
-  await page.getByLabel("Save my email in this browser").check();
   await signIn();
   await expect(page.getByText(second)).toBeVisible();
 });

@@ -26,7 +26,7 @@ bun run e2e:integrated
 - `e2e` serves the production files through Playwright interception. It stubs browser API responses for pending and rejected requests, consent, withdrawal and direct navigation. It checks keyboard help, 320-pixel reflow, language switching with unsaved input, localized error handling, and pagination with private search filters. Screenshots are saved under `test-results/`.
 - `e2e:integrated` also requires the Go toolchain specified in [go.mod](../server/go.mod) and a free loopback port 48572. Playwright starts [TestBrowserServer](../server/internal/httpserver/browser_test.go) and stops it after the run. The fixture uses a temporary TLS certificate, a test mailbox and an isolated in-memory store. Only this test configuration ignores the local certificate error. The test follows authorization through consent, PKCE exchange, RS256 verification via JWKS, UserInfo updates, withdrawal, revocation and silent SSO with a stable pairwise subject. Chromium's virtual authenticator exercises actual WebAuthn registration and assertions, adding and removing passkeys, profile edits, email replacement, recovery, session invalidation and logout. The administrator test uses a separate browser context for an ordinary user. It covers Japanese setup, role enforcement, suspension, reinstatement, promotion, demotion, reauthentication, client registration and editing, disablement and re-enablement, one-time secret rotation and 320-pixel navigation.
 
-The mail settings tests check the Gmail preset, credential safeguards, custom CA and client certificate uploads, password and certificate retention, removal and reset. The integrated test uses the OpenSSL CLI to generate temporary certificates in memory. Neither suite needs live mail or personal credentials. These checks do not qualify a production deployment, Flashlight failover or other browser and authenticator combinations.
+The mail settings tests check switching between Gmail and Google Workspace SMTP Relay, saving with or without SMTP AUTH, credential safeguards, custom CA and client certificate uploads, password and certificate retention, removal and reset. The integrated test uses the OpenSSL CLI to generate temporary certificates in memory. Neither suite needs live mail or personal credentials. These checks do not qualify a production deployment, Flashlight failover or other browser and authenticator combinations.
 
 CI also runs the [setup regression test](https://github.com/anaregdesign/flint/issues/39) in WebKit. It verifies that the Go server accepts the browser's POST to `/api/passkeys/begin` with the issuer's `Origin` and no `Referer`. It stops before saving a passkey on the device. Run it separately from the full Chromium suite so it starts with an unenrolled issuer.
 
@@ -37,15 +37,23 @@ bun run e2e:integrated --browser=webkit --grep @issuer-origin
 
 ## Browser boundaries
 
-React Router `clientLoader` and `clientAction` exports delegate to client use cases. Browser adapters use the native WebAuthn JSON codecs in a secure context. The issuer validates every operation and supplies the permitted callback after sign-in or consent. The UI loads no third-party scripts or profile images.
+React Router `clientLoader` and `clientAction` exports delegate to client use cases. Browser adapters use the native WebAuthn JSON codecs in a secure context. The issuer validates every operation and supplies the permitted callback after sign-in or consent. The UI loads no third-party scripts. The SPA's Content Security Policy permits HTTPS images for the optional profile preview.
 
 Confirmation and recovery links carry their secret in the fragment. The verification page removes it from the address bar and waits for an explicit action. Reopen the original link after refreshing the page. A tab can remember its pending application flow in session storage. The server checks its browser binding. When email opens elsewhere, complete enrollment there and return to the original tab to sign in.
 
-## Sign-in email
+## Passkey sign-in
 
-On `/login` or when an OIDC client requests account selection, leave the email blank to sign in with any eligible passkey. To use a specific account, type its email or select one saved in this browser. The browser still prompts for a passkey. The server checks the verified passkey against the account's current email. A mismatch produces a generic error. Try the correct passkey or clear the email and try again.
+On `/login`, choose **Sign in with a passkey** and select the passkey for the account you want. The same prompt handles OIDC account selection. Canceling the prompt or failing verification leaves an existing session in place. Successful sign-in resumes the requesting application’s original flow or opens your account.
 
-[Saved addresses](https://github.com/anaregdesign/flint/issues/34) come only from this browser. Flint saves an address in this origin's `localStorage` only after you opt in and successfully sign in. The list holds up to five addresses and contains no credentials. Avoid saving addresses on shared devices. Remove an individual entry on the sign-in page to forget it without changing the account or its passkeys. The issuer exposes no account directory to the sign-in page.
+[Issue #45](https://github.com/anaregdesign/flint/issues/45) retires the optional email field and saved suggestions. Opening the sign-in page removes the old `flint.loginEmails` key from this origin’s local storage when accessible. Sign-in works even if the browser blocks storage. Signup and recovery still use email.
+
+## Profile
+
+During initial passkey registration, including first administrator setup, the completing browser supplies its first valid preferred language tag and its IANA time zone when available. Each is optional. At **Account → Profile**, change or clear either field. Sign-in, recovery, adding a passkey and changing the interface language do not refill them.
+
+The language list shows one entry per language. Select **Include regions and scripts** or search for a specific tag such as `pt-BR` or `zh-Hant` for more options. Saved tags retain their spelling until you change them.
+
+The default icon is drawn locally from an account-specific seed. **Preview picture** contacts the HTTPS image host from your browser without a referrer. The host can see your IP address. Even a saved URL requires an explicit preview. Clear the URL to return to your default icon. Saving stores only the URL. Neither the default icon nor its seed is an OIDC claim.
 
 ## Language and administration
 
@@ -53,6 +61,8 @@ The language switch updates the current page in place. Its cookie is independent
 
 The first administrator opens the operator-provided `/setup#grant=…` link and registers a passkey, then signs in. Active administrators can open `/admin` from their account. The [administration contract](../docs/administration.md) defines the server checks on every read and write. Every change requires fresh passkey verification. Email filters and continuation cursors travel in same-origin JSON POST bodies.
 
-The [appearance editor](../docs/operations.md#change-the-service-name-and-theme) previews the sign-in page locally. Both languages use the same service name in the interface, accessible labels and page titles. If appearance settings are unavailable, the Web UI can temporarily show the host and Night theme. Reload the editor to retrieve the current settings before saving.
+The [appearance editor](../docs/operations.md#change-the-service-name-and-theme) previews the sign-in page locally. All four languages use the same service name in the interface, accessible labels and page titles. If appearance settings are unavailable, the Web UI can temporarily show the host and Night theme. Reload the editor to retrieve the current settings before saving.
+
+In [Mail settings](../docs/operations.md#change-mail-settings), **Use Gmail settings** copies the From address into the username. **Use Google Workspace SMTP Relay** keeps the sender and leaves the username blank. Enter the relay credentials separately or choose **No SMTP AUTH** if your organization authorizes the source IP and permits unauthenticated connections. Selecting a preset clears pending credentials and uploads. Verify and save the settings with a passkey, then check delivery separately.
 
 [Client administration](../docs/client-administration.md) keeps sector ownership fixed. A newly generated client secret appears once after a confirmed change. Save it securely before closing the dialog. Rotate the credential if the value is lost. Operator credentials and issuer signing private keys remain outside the UI.

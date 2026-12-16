@@ -1,0 +1,30 @@
+.policy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .55rem;
+  min-width: 0;
+}
+div.policy p { margin: 0; font-size: .9rem; line-height: 1.6; }
+div.policy details { padding: 0; border-top: 1px solid var(--stroke); }
+div.policy summary {
+  padding: .65rem 0 .25rem;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: .95rem;
+  font-weight: 620;
+}
+.policy summary:hover { text-decoration: underline; }
+.policy button { justify-self: start; }
+.body {
+  margin-top: .6rem;
+  padding: 1rem;
+  font-size: .95rem;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: min(52svh, 26rem);
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  border-radius: .55rem;
+}

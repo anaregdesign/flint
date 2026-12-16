@@ -55,6 +55,9 @@ func TestHTTPBoundary(t *testing.T) {
 	for _, path := range []string{"/", "/account/profile", "/verify-email?purpose=signup", "/login", "/admin/appearance"} {
 		w := request("GET", path, "", "", "", "", 200)
 		policy := w.Header().Get("Content-Security-Policy")
+		if !strings.Contains(policy, "img-src 'self' https:;") || strings.Count(policy, "https:") != 1 {
+			t.Fatal("only images may use external HTTPS resources")
+		}
 		if !strings.Contains(policy, "'sha256-") || strings.Contains(policy, "unsafe-inline") || !strings.Contains(policy, "frame-ancestors 'none'") {
 			t.Fatal("unexpected script policy")
 		}

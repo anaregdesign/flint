@@ -1,0 +1,26 @@
+.editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 1.6rem clamp(1.4rem, 3.5vw, 3rem);
+  max-width: 63rem;
+}
+.editor textarea { margin-top: .55rem; line-height: 1.6; }
+.preview {
+  min-width: 0;
+  padding: clamp(1rem, 2vw, 1.5rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  background: var(--panel);
+  border: var(--line);
+  border-radius: .8rem;
+}
+.actions {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 1rem;
+}
+@media (width < 60rem) {
+  .editor { grid-template-columns: minmax(0, 1fr); }
+}

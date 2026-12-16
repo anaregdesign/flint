@@ -1,7 +1,7 @@
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Undo2, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLanguage } from "~/lib/client/usecase/localization";
-import { profileChoices, searchKey, type ProfileField } from "~/lib/client/usecase/profileChoices";
+import { matchingChoices, profileChoices, searchKey, type ProfileField } from "~/lib/client/usecase/profileChoices";
 import { profileText } from "~/lib/client/usecase/profileText";
 import "~/styles/profile.css";
 
@@ -16,12 +16,13 @@ export function ProfileChoice({ name, label, initial = "" }: Props) {
   const [previous, setPrevious] = useState(initial);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [details, setDetails] = useState(false);
   const [above, setAbove] = useState(false);
   const [index, setIndex] = useState(-1);
   const choices = useMemo(() => profileChoices(name, language, initial), [name, language, initial]);
   const selected = choices.find(choice => choice.value === value);
-  const query = searchKey(value);
-  const matches = !editing || !query ? choices : choices.filter(choice => choice.search.includes(query));
+  const query = editing ? searchKey(value) : "";
+  const matches = matchingChoices(choices, name, query, details);
   const active = matches[index];
   const invalid = value !== "" && !selected;
 
@@ -37,12 +38,13 @@ export function ProfileChoice({ name, label, initial = "" }: Props) {
     setAbove(window.innerHeight - box.bottom < 245 && box.top > 245);
     setOpen(true);
     setEditing(invalid);
-    setIndex(selected ? choices.indexOf(selected) : -1);
+    setIndex(selected ? matchingChoices(choices, name, "", details).indexOf(selected) : -1);
   }
 
   function choose(next: string) {
     setValue(next);
     setPrevious(next);
+    setEditing(false);
     setOpen(false);
   }
 
@@ -94,6 +96,16 @@ export function ProfileChoice({ name, label, initial = "" }: Props) {
               else setOpen(false);
             }
           }} />
+        {name === "locale" && value && (
+          <button type="button" className="plain choice-reset" aria-label={editing && value !== previous ? text.cancel : text.clear}
+            onMouseDown={event => event.preventDefault()}
+            onClick={() => {
+              choose(editing && value !== previous ? previous : "");
+              input.current?.focus();
+            }}>
+            {editing && value !== previous ? <Undo2 size={18} aria-hidden /> : <X size={18} aria-hidden />}
+          </button>
+        )}
         {open && <ul className={above ? "above" : ""} id={id + "-options"} role="listbox" aria-label={text[name]}
           onMouseDown={event => event.preventDefault()}>
           {matches.length === 0 && <li role="option" aria-disabled="true">{text.none}</li>}
@@ -106,6 +118,15 @@ export function ProfileChoice({ name, label, initial = "" }: Props) {
         </ul>}
       </div>
       <small id={id + "-detail"} aria-live="polite">{selected?.label ?? (invalid && !open ? text.invalid : "")}</small>
+      {name === "locale" && (
+        <label className="choice-details">
+          <input type="checkbox" checked={details} onChange={event => {
+            setDetails(event.currentTarget.checked);
+            setIndex(-1);
+          }} />
+          {text.variants}
+        </label>
+      )}
     </div>
   );
 }

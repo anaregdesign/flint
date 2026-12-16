@@ -6,6 +6,8 @@ import type { Feedback } from "~/lib/client/usecase/feedback";
 import { Notice } from "../shared/Notice";
 import { Submit } from "../shared/Submit";
 import { pathWithFlow } from "~/lib/client/usecase/authentication";
+import { useRegistrationTerms } from "~/lib/client/usecase/terms";
+import { RegistrationTerms } from "../shared/Terms";
 
 type Props = {
   purpose: "signup" | "recovery";
@@ -17,6 +19,7 @@ export function RequestLink({ purpose, result }: Props) {
   const [query] = useSearchParams();
   const flow = query.get("flow");
   const signingUp = purpose === "signup";
+  const policy = useRegistrationTerms(signingUp && !result?.sent);
   const busy = useNavigation().state !== "idle";
   const title = t(signingUp ? "Create an account" : "Recover access");
   const back = pathWithFlow("/login", flow);
@@ -48,8 +51,11 @@ export function RequestLink({ purpose, result }: Props) {
             <input type="email" autoComplete="email" name="email" placeholder="you@example.com"
               required readOnly={busy} defaultValue={result?.email} />
           </label>
+          {signingUp && <RegistrationTerms {...policy} />}
           <Notice feedback={result} />
-          <Submit pending="Sending…">{t(signingUp ? "Send confirmation link" : "Send recovery link")} <ArrowRight size={19} /></Submit>
+          <Submit pending="Sending…" disabled={signingUp && !policy.terms}>
+            {t(signingUp ? "Send confirmation link" : "Send recovery link")} <ArrowRight size={19} />
+          </Submit>
         </Form>
       </>}
     </>

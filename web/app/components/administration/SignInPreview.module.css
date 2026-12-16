@@ -33,17 +33,6 @@
 .photo svg { width: 1.45rem; height: 1.45rem; color: var(--photo-accent); }
 .panel { display: grid; gap: .55rem; padding: 1.4rem clamp(1.15rem, 2.5vw, 2rem) 1.7rem; }
 .panel b { margin-bottom: .5rem; font-size: 1.4rem; letter-spacing: -.02em; }
-.email {
-  display: flex;
-  align-items: center;
-  gap: .5rem;
-  padding: .5rem .75rem;
-  background: var(--field);
-  color: var(--secondary);
-  border: 1px solid var(--border);
-  border-radius: .44rem;
-  font-size: .8rem;
-}
 .panel span {
   display: flex;
   align-items: center;

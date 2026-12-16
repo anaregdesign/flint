@@ -4,11 +4,15 @@ import { Notice } from "~/components/shared/Notice";
 import type { readLink } from "~/lib/client/infrastructure/browser/links";
 import { pathWithFlow, type verify } from "~/lib/client/usecase/authentication";
 import { useLanguage } from "~/lib/client/usecase/localization";
+import { useRegistrationTerms } from "~/lib/client/usecase/terms";
+import { RegistrationTerms } from "../shared/Terms";
 
 export function Confirmation({ link, setup }: { link: ReturnType<typeof readLink>; setup?: boolean }) {
   const { t, pageTitle } = useLanguage();
   const confirm = useFetcher<typeof verify>();
   const enroll = useFetcher<typeof verify>();
+  const registration = link?.purpose === "signup" || link?.purpose === "bootstrap";
+  const policy = useRegistrationTerms(registration);
   if (!link) return (
     <>
       <title>{pageTitle(t("Link unavailable"))}</title>
@@ -54,8 +58,9 @@ export function Confirmation({ link, setup }: { link: ReturnType<typeof readLink
         : email ? "Confirm this address to replace your current email. We’ll notify your old address."
         : recovery ? "Only continue if you requested recovery. You’ll create a replacement passkey next."
         : "Confirm that you requested this account. You’ll create your first passkey next.")}</p>
+      {registration && <RegistrationTerms {...policy} />}
       <Notice feedback={feedback} />
-      <button type="button" disabled={busy} aria-busy={busy} onClick={() => {
+      <button type="button" disabled={busy || (purpose === "signup" && !policy.terms)} aria-busy={busy} onClick={() => {
         if (grant) void enroll.submit({ purpose, grant }, { method: "post" });
         else void confirm.submit({ purpose, token: secret }, { method: "post" });
       }}>

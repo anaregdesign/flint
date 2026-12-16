@@ -65,7 +65,15 @@ For file registration, generate at least 32 random bytes and encode them as an u
 4. Verify the ID token's RS256 signature against the published `/jwks`, plus the exact issuer, audience, expiry, nonce and any required authentication time. Use `(iss, sub)` as the application identity. The ID token has no profile or email claims.
 5. Call `/userinfo` with the access token in the `Authorization: Bearer` header. Use GET or POST with no body. Require the exact `sub` from the ID token before accepting any claims. A missing profile, a reduced client approval or withdrawn consent can omit individual fields. With `openid` alone the response contains only `sub`.
 
-Use `prompt=none` for silent access. Handle `login_required` or `consent_required` by starting an interactive request. Other supported prompts are `login`, `select_account` and `consent`. Fresh passkey selection satisfies account selection. `max_age=0` requires new authentication. A different browser may finish email verification, but only the original browser can resume the authorization.
+Use `prompt=none` for silent access. Handle `login_required` or `consent_required` by starting an interactive request. Other supported prompts are `login`, `select_account` and `consent`. For `select_account`, the user chooses the account through a fresh passkey prompt. Canceling or failing that prompt leaves the previous session intact. `max_age=0` requires new authentication.
+
+If users create an account during authorization, they can read the issuer’s terms before requesting the confirmation email and before registering a passkey. This grants no permissions to your application. A different browser can finish registration. Resume authorization in the original browser after sign-in.
+
+### Profile claims after registration
+
+The browser that completes first registration can supply a language tag and time zone. With the `profile` scope, approval for the relevant claims and any required consent, `locale` and `zoneinfo` may therefore appear in UserInfo before a user edits the profile. Either can be absent, changed or cleared. Preserve regional and script distinctions such as `pt-BR` and `zh-Hant`. A profile language can differ from the language of the issuer’s UI and email.
+
+Only a user-supplied HTTPS picture URL can populate the `picture` claim. Flint’s generated icon and its seed stay private to the issuer. Grouping the language choices in the editor leaves existing profile values and client approvals intact.
 
 ## Change registrations and signing keys
 

@@ -27,7 +27,11 @@ function languages(language: Language, current: string): Choice[] {
   const names = new Intl.DisplayNames(language, { type: "language" });
   const english = new Intl.DisplayNames("en", { type: "language" });
   const order = new Intl.Collator(language);
-  return [...new Set([...tags, current])].filter(Boolean).map(value => {
+  // Collapse spelling variants for display, retaining the exact saved string
+  // so that editing another field cannot normalize an existing claim.
+  const distinct = new Map(tags.map(tag => [tag.toLowerCase(), tag]));
+  if (current) distinct.set(current.toLowerCase(), current);
+  return [...distinct.values()].map(value => {
     let label = value, aliases = "";
     try {
       label = names.of(value) ?? value;
@@ -36,6 +40,11 @@ function languages(language: Language, current: string): Choice[] {
     } catch { /* Preserve an existing tag even if this browser cannot name it. */ }
     return { value, label, search: searchKey([label, value, aliases].join(" ")) };
   }).sort((a, b) => order.compare(a.label, b.label));
+}
+
+export function matchingChoices(choices: Choice[], field: ProfileField, query: string, details: boolean) {
+  const baseOnly = field === "locale" && !details && !query.includes("-");
+  return choices.filter(choice => (!baseOnly || !choice.value.includes("-")) && choice.search.includes(query));
 }
 
 // Some ICU versions still return the historical zone names.
