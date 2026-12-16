@@ -25,6 +25,7 @@ services:
       FLINT_SMTP_ADDR: mailpit:1025
       FLINT_SMTP_CA_FILE: /keys/tls.crt
       FLINT_FLASHLIGHT_URL: ${FLINT_TEST_FLASHLIGHT_INTERNAL_URL:?run scripts/flashlight-test.sh}
+      FLINT_FLASHLIGHT_DATABASE:
       FLINT_FLASHLIGHT_CA_FILE: /flashlight/ca.pem
       FLINT_FLASHLIGHT_CERT_FILE: /flashlight/cert.pem
       FLINT_FLASHLIGHT_KEY_FILE: /flashlight/key.pem

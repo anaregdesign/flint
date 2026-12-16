@@ -80,6 +80,7 @@ func TestLoadRuntime(t *testing.T) {
 		t.Setenv(key, value)
 	}
 	t.Setenv("FLINT_RP_NAME", "　Example ID ")
+	t.Setenv("FLINT_FLASHLIGHT_DATABASE", "ID/Accounts_v2.0-prod")
 	t.Setenv("FLINT_PREVIOUS_HISTORY", "generation-z")
 	t.Setenv("FLINT_SMTP_USER", "mailer")
 	t.Setenv("FLINT_SMTP_PASSWORD_FILE", runtimeFile(t, "private-password\r\n"))
@@ -87,6 +88,9 @@ func TestLoadRuntime(t *testing.T) {
 	got, err := LoadRuntime()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if db, err := LoadFlashlightDatabase(); err != nil || db != "ID/Accounts_v2.0-prod" || got.FlashlightDatabase != db {
+		t.Fatal("runtime and standalone checks must preserve the configured database name")
 	}
 	if got.RPName != "Example ID" || got.PreviousHistory != "generation-z" || got.History != "generation-a" ||
 		got.TLS.Leaf == nil || got.User != "mailer" || got.Password != "private-password" || got.SMTPCA != "/smtp/ca" ||
@@ -104,6 +108,20 @@ func TestLoadRuntime(t *testing.T) {
 	os.Args = append(os.Args, "--private-argument")
 	if _, err := LoadRuntime(); err == nil || strings.Contains(err.Error(), "private") {
 		t.Fatal("application arguments must be rejected without echoing their values")
+	}
+}
+
+func TestRuntimeFlashlightDatabase(t *testing.T) {
+	env := runtimeEnv(t)
+	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+	if c, err := runtimeSettings(nil, lookup); err != nil || c.FlashlightDatabase != "flint" {
+		t.Fatalf("unset database did not use the default: %v", err)
+	}
+	for _, name := range []string{"0", "A", "a", strings.Repeat("z", 64)} {
+		env["FLINT_FLASHLIGHT_DATABASE"] = name
+		if c, err := runtimeSettings(nil, lookup); err != nil || c.FlashlightDatabase != name {
+			t.Errorf("valid database name %q was rejected or changed: %v", name, err)
+		}
 	}
 }
 
@@ -137,6 +155,8 @@ func TestRuntimeInvalidSettings(t *testing.T) {
 			"https://id.example.test:443", "https://id.example.test:0", "https://id.example.test:65536",
 			"https://id.example.test:01", "https://id.example.test:", "https://ID.example.test", "https://id.example.test?private"},
 		"RP_NAME": {"private\u2067", "\u200b", strings.Repeat("名", 65)},
+		"FLASHLIGHT_DATABASE": {"", " ", " private", "private ", "private\n", "private:value", "private名",
+			"_private", ".private", "-private", "/private", strings.Repeat("a", 65)},
 		"HISTORY": {" ", "private\nvalue", " private"}, "LISTEN": {":0", ":123456", "private"},
 		"PREVIOUS_HISTORY": {"generation-a", "private\rvalue", "private "},
 		"SMTP_ADDR":        {":587", "private:abc"}, "SMTP_FROM": {"private <user@example.test>"},

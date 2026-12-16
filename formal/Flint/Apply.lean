@@ -1,4 +1,4 @@
-import Std
+import Flint.Startup
 
 /-!
 Projection of one Flashlight history onto document presence and update times.
@@ -135,6 +135,52 @@ theorem effect (ok : commit db stamp b ops = some next) (mem : op ∈ ops) :
       | .delete => none := by
   rw [(committed ok).2.2.2.2.2]
   exact changed (committed ok).2.2.2.1 mem
+
+/-- One endpoint serves multiple databases. Only a registered database
+can return an observation, including an explicit observation of absence. -/
+abbrev Endpoint := String → Option DB
+
+def readAt (server : Endpoint) (cfg : Startup.Runtime) (key : Key) : Option (Option Nat) :=
+  (server cfg.database).map (fun rows => rows key)
+
+def commitAt (server : Endpoint) (cfg : Startup.Runtime)
+    (stamp : Nat) (b : Budget) (ops : List Op) : Option Endpoint := do
+  let rows ← server cfg.database
+  let updated ← commit rows stamp b ops
+  return fun name => if name = cfg.database then some updated else server name
+
+variable {server updated : Endpoint} {cfg : Startup.Runtime}
+
+theorem unregistered (missing : server cfg.database = none) (key : Key) :
+    readAt server cfg key = none ∧ commitAt server cfg stamp b ops = none := by
+  simp [readAt, commitAt, missing]
+
+theorem observed_absence {key : Key} :
+    readAt server cfg key = some none ↔
+      ∃ rows, server cfg.database = some rows ∧ rows key = none := by
+  cases h : server cfg.database <;> simp [readAt, h]
+
+/-- All guards use the selected database, the batch has exactly its
+specified effect there and every other database stays unchanged. -/
+theorem scoped_commit (ok : commitAt server cfg stamp b ops = some updated) :
+    (∀ x ∈ ops, readAt server cfg x.key = some x.expected) ∧
+    (∃ rows, server cfg.database = some rows ∧
+      updated cfg.database = some (changes rows stamp ops)) ∧
+    (∀ name, name ≠ cfg.database → updated name = server name) := by
+  cases found : server cfg.database with
+  | none => simp [commitAt, found] at ok
+  | some rows =>
+    cases result : commit rows stamp b ops with
+    | none => simp [commitAt, found, result] at ok
+    | some after =>
+      simp [commitAt, found, result] at ok
+      subst updated
+      obtain ⟨_, _, _, _, guards, rfl⟩ := committed result
+      refine ⟨?_, ⟨rows, rfl, by simp⟩, ?_⟩
+      · intro x hx
+        simp [readAt, found, guards x hx]
+      · intro name different
+        simp [different]
 
 /-- Two first writers contend on the same key, even across replicas. -/
 theorem single_reservation {k : Key} {other : List Op} {t : Nat} {cost : Budget}

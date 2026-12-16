@@ -13,6 +13,8 @@ docker build -t ghcr.io/anaregdesign/flint:local .
 scripts/flashlight-test.sh scripts/local.sh docker compose -f deploy/compose/compose.yaml up
 ```
 
+Flint uses one [Flashlight database](docs/flashlight.md) per issuer. Leave `FLINT_FLASHLIGHT_DATABASE` unset for the default `flint`. To select a different database, set the variable before starting the fixture. The collection remains `flint`.
+
 Open [the sign-in page](https://localhost:8443/login) and use [Mailpit](http://localhost:8025) for test addresses. A passkey is required for sign-in. You can optionally type an email or [choose a saved address](web/README.md#sign-in-email) first. Stop the foreground command to discard the test database and credentials. The [local client example](docs/integration.md) requires a separate relying party.
 
 For the first administrator, keep the fixture running and follow [local administrator enrollment](deploy/compose/README.md#enroll-the-local-administrator). Use the private setup link, register a passkey and sign in to [Administration](https://localhost:8443/admin). A public signup always creates an ordinary account. The language switch changes the interface and future email requests between Japanese and English.
@@ -48,6 +50,6 @@ Use the Go version in [go.mod](server/go.mod), Elan for [Lean](formal/lean-toolc
 (cd formal && lake build && lake env lean -DwarningAsError=true Verify.lean && lake env leanchecker -v Flint)
 (cd web && bun install --frozen-lockfile && bun run typecheck && bun run build && bunx playwright install chromium && bun run e2e && bun run e2e:integrated)
 bun test deploy/kubernetes/manifest.test.ts
-scripts/flashlight-test.sh
-scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
+FLINT_TEST_FLASHLIGHT_OTHER_DATABASE=isolation-test scripts/flashlight-test.sh
+FLINT_FLASHLIGHT_DATABASE=identity/ci scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
 ```

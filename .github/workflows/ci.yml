@@ -90,8 +90,12 @@ jobs:
           go-version-file: server/go.mod
           cache: false
       - name: Test two Flashlight servers and three Hitch Stores
+        env:
+          FLINT_TEST_FLASHLIGHT_OTHER_DATABASE: "isolation-test"
         run: scripts/flashlight-test.sh
       - name: Exercise the packaged issuer and test mailbox
+        env:
+          FLINT_FLASHLIGHT_DATABASE: "identity/ci"
         run: |
           docker build -t ghcr.io/anaregdesign/flint:local .
           scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh

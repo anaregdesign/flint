@@ -54,7 +54,7 @@ func run() error {
 	defer stop()
 	setup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	db, err := flashlightstore.Open(setup, c.FlashlightURL, c.CAFile, c.CertFile, c.KeyFile)
+	db, err := flashlightstore.Open(setup, c.FlashlightURL, c.FlashlightDatabase, c.CAFile, c.CertFile, c.KeyFile)
 	if err != nil {
 		return errors.New("Flashlight setup failed")
 	}

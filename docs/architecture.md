@@ -78,7 +78,7 @@ The [identity transaction](../server/internal/identity/store.go) assembles guard
 
 Operations such as `ActivateAccount`, `RecoverAccount`, `AllocateSubject`, `RedeemAuthorizationCode` and `DeleteAccount` express complete decisions. For example, redemption must check the live grant, client and account and commit consumption, the spent record, token and receipt together. Map the guards and effects of each atomic change to one Flashlight `Apply`. On a definite conflict, re-read and revalidate. Reconcile an unknown outcome using the receipt before deciding how to proceed. Never blindly retry.
 
-Keep SDK imports in `flashlightstore`. Use private mTLS to a separate Flashlight deployment. Only Flashlight accesses Hitch. Keep Hitch and Tarp out of Flint's module graph. The [persistence contract](external-specification.md#flashlight-persistence-contract) specifies the backend versions, isolation, capacity checks and recovery requirements.
+Resolve the database name in `config` and bind one `sdk.Database` in `flashlightstore` at startup. All reads, index probes, pages and guarded batches use this handle. The collection name is independent of database selection. Keep SDK imports in `flashlightstore`. Use private mTLS to a separate Flashlight deployment. Only Flashlight accesses Hitch. Keep Hitch and Tarp out of Flint's module graph. The [persistence contract](external-specification.md#flashlight-persistence-contract) specifies the backend versions, isolation, capacity checks and recovery requirements.
 
 ## Web application and image
 
@@ -106,7 +106,7 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 ### Environment isolation
 
 - Publish the local service on loopback and use a certificate for `localhost` trusted by the development browser and OIDC clients. Port `8443` is illustrative. Keep the chosen port consistent across the issuer, origin and Discovery URL. Local work requires no public DNS or production credentials.
-- Use development-only signing keys, client registrations, test accounts, passkeys and a separate Flashlight Keyspace. Keep the Flint session cookie host-only. Run only trusted services on the same host because [cookies are shared across ports](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5).
+- Use development-only signing keys, client registrations, test accounts, passkeys and a separate Flashlight database and endpoint. Keep the Flint session cookie host-only. Run only trusted services on the same host because [cookies are shared across ports](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5).
 - Register each client's exact redirect URI. To test [different pairwise sectors](external-specification.md#sector-registration), use distinct callback hosts under your control. Changing only the port on `localhost` leaves the default sector unchanged.
 - Before [production enrollment](external-specification.md#operations-and-release-acceptance), confirm the final hostname, DNS and TLS, then fix the issuer URL and RP ID. Keep production enrollment independent of local accounts and credentials. Clients identify users by `(iss, sub)` and passkeys are scoped to their RP ID.
 
@@ -114,11 +114,11 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 
 | Lean modules | Implementation checks |
 | --- | --- |
-| `Startup` | Test environment parsing and diagnostics in `config`, then check process startup in `cmd/flint`. |
+| `Startup` | Test database selection, environment parsing and diagnostics in `config`, then check process startup in `cmd/flint`. |
 | `Account`, `Identity`, `UserData` | Exercise lifecycle, pairwise subjects, minimal storage and claim disclosure in `identity`. |
 | `UserInfo` | Check token lookup, current registration, per-client consent and replay revocation across `identity`, `oidc` and `flashlightstore`. |
 | `Session` | Check prompts, consent and both deadlines in `identity` and `oidc`. |
-| `Allocation`, `Apply` | Exercise guards, contention and reservations in `identity` and `flashlightstore`. |
+| `Allocation`, `Apply` | Exercise database isolation, guards, contention and reservations in `identity` and `flashlightstore`. |
 | `Exchange` | Test grant binding, single use, replay and uncertain outcomes across `identity`, `oidc` and `flashlightstore`. |
 | `Flow` | Run cross-replica scenarios against a real Flashlight backend under `server/integration`. Drive browser flows with Playwright in `web/e2e`. |
 | `Administration`, `AdminStorage` | Exercise first activation, concurrent administrator changes, session invalidation, encrypted pagination, audit and retry in `identity` and `httpserver`. |

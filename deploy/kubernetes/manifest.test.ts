@@ -60,6 +60,9 @@ test("both examples use the image entry point and supply the same required envir
   ]);
   common.delete("FLINT_TEST_FLASHLIGHT_NETWORK");
   common.delete("FLINT_SMTP_CA_FILE");
+  // Forward the host setting when present. Let Flint own the default.
+  expect(local.environment.FLINT_FLASHLIGHT_DATABASE).toBeNull();
+  common.delete("FLINT_FLASHLIGHT_DATABASE");
   const production = new Set(Object.keys(config.data));
   production.delete("FLINT_SMTP_USER");
   production.delete("FLINT_SMTP_PASSWORD_FILE");

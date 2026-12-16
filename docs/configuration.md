@@ -29,6 +29,7 @@ All entries are required unless marked optional. Values in the [local fixture](.
 | `FLINT_WEB_DIR` | Built SPA directory, `/web` in the image. |
 | `FLINT_TLS_CERT_FILE`, `FLINT_TLS_KEY_FILE` | Currently valid PEM certificate chain covering the issuer host and matching private key. |
 | `FLINT_FLASHLIGHT_URL` | Private HTTPS origin for the [Flashlight Document service](flashlight.md#provision-an-issuer). |
+| `FLINT_FLASHLIGHT_DATABASE` | Optional. Only an unset variable defaults to `flint`. Supply one case-sensitive [database name](flashlight.md#provision-an-issuer) matching `^[0-9A-Za-z][0-9A-Za-z._/-]{0,63}$`. Empty or padded values fail startup. All replicas must use the same database. |
 | `FLINT_FLASHLIGHT_CA_FILE`, `FLINT_FLASHLIGHT_CERT_FILE`, `FLINT_FLASHLIGHT_KEY_FILE` | PEM trust bundle, authorized Document client chain and private key for mTLS. |
 | `FLINT_CLIENTS_FILE`, `FLINT_SIGNING_KEYS_FILE` | Revisioned [client and signing JSON](integration.md). Keep client credentials and signing keys separate. |
 | `FLINT_DATA_KEY_FILE` | 32 random bytes encoded as unpadded base64url. Used for record encryption and private address indexes. Back up separately. |

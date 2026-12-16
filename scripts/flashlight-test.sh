@@ -3,14 +3,34 @@
 set -euo pipefail
 umask 077
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+fixture_database() {
+    (cd "$repo/server" && go run -mod=readonly ./integration/fixturedb)
+}
+selected=$(fixture_database)
+provision=("$selected")
+# A normal issuer uses one database. Only the standalone isolation test
+# requests another, validated using the same environment parser.
+if [[ $# -eq 0 && -n ${FLINT_TEST_FLASHLIGHT_OTHER_DATABASE:-} ]]; then
+    other=$(FLINT_FLASHLIGHT_DATABASE="$FLINT_TEST_FLASHLIGHT_OTHER_DATABASE" fixture_database)
+    if [[ "$other" == "$selected" ]]; then
+        echo 'The isolation test requires distinct database names.' >&2
+        exit 1
+    fi
+    provision+=("$other")
+else
+    unset FLINT_TEST_FLASHLIGHT_OTHER_DATABASE
+fi
+# Canonical Keyspace names contain no quotes or JSON escapes.
+databases=$(printf '"%s",' "${provision[@]}")
+databases="[${databases%,}]"
 host=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
 if [[ "$host" != unix://* ]]; then
     echo 'The test fixture requires a local Docker daemon.' >&2
     exit 1
 fi
 
-# Multi-platform indexes from the Flashlight v0.9.0 / Hitch Store v0.16.0 release.
-flashlight=ghcr.io/anaregdesign/flashlight@sha256:b146ec81ecbe5113cb1f2a5a52713c3d3fd773b53488aaf46e355da4c98749eb
+# Multi-platform indexes from the Flashlight v0.10.0 / Hitch Store v0.16.0 release.
+flashlight=ghcr.io/anaregdesign/flashlight@sha256:36031ed0f22cf2f5dcfa116a11ce623082dc2517bf29b3be6d1b424399b5af1b
 store=ghcr.io/anaregdesign/hitch-store@sha256:d3cb3b51d1c17b857cdba26c062d15dbbcd80b4121ca3661240a10cedfb24306
 seeds=1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
 name="flint-test-$(openssl rand -hex 8)"
@@ -76,19 +96,20 @@ for id in 1 2 3; do
         --mount "type=bind,source=$work/store-$id,target=/tls,readonly" \
         --env HITCH_STORE_ID="$id" --env HITCH_STORE_DATA_DIR=/var/lib/hitch \
         --env HITCH_STORE_SEEDS="$seeds" --env HITCH_STORE_BOOTSTRAP=true \
-        --env HITCH_CLUSTER_INCARNATION="$incarnation" --env HITCH_STORE_SPLITS=flint:03 \
+        --env HITCH_CLUSTER_INCARNATION="$incarnation" --env HITCH_STORE_SPLITS="$selected:03" \
         --env HITCH_TLS_CA_FILE=/tls/ca.pem --env HITCH_TLS_CERT_FILE=/tls/cert.pem \
         --env HITCH_TLS_KEY_FILE=/tls/key.pem "$store" >/dev/null
 done
 
 database=("${run[@]}" --mount "type=bind,source=$work/coordinator,target=/hitch,readonly"
-    --env FLASHLIGHT_HITCH_KEYSPACE=flint --env FLASHLIGHT_HITCH_SEEDS="$seeds"
+    --env FLASHLIGHT_HITCH_SEEDS="$seeds"
     --env FLASHLIGHT_HITCH_CA_FILE=/hitch/ca.pem --env FLASHLIGHT_HITCH_CERT_FILE=/hitch/cert.pem
     --env FLASHLIGHT_HITCH_KEY_FILE=/hitch/key.pem)
 
 # Wait for an authenticated read of the empty Keyspace. Never retry initialization.
 for attempt in {1..15}; do
-    "${database[@]}" --rm --env FLASHLIGHT_HITCH_OPERATION_TIMEOUT=3s "$flashlight" >"$work/check.log" 2>&1 || true
+    "${database[@]}" --rm --env FLASHLIGHT_DATABASES="$databases" \
+        --env FLASHLIGHT_HITCH_OPERATION_TIMEOUT=3s "$flashlight" >"$work/check.log" 2>&1 || true
     if grep -Fq 'Flashlight keyspace is not initialized' "$work/check.log"; then
         break
     fi
@@ -98,12 +119,14 @@ for attempt in {1..15}; do
     fi
     sleep 0.5
 done
-"${database[@]}" --rm --entrypoint /usr/local/bin/flashlight-init \
-    --env 'FLASHLIGHT_INDEXES=[
-      {"collection":"flint","name":"by_expiry","fields":[{"path":["expiry_ms"],"type":"int64"}]},
-      {"collection":"flint","name":"by_audit_expiry","fields":[{"path":["audit_order"],"type":"int64"}]}
-    ]' \
-    "$flashlight"
+for db in "${provision[@]}"; do
+    "${database[@]}" --rm --entrypoint /usr/local/bin/flashlight-init \
+        --env FLASHLIGHT_DATABASE="$db" \
+        --env 'FLASHLIGHT_INDEXES=[
+          {"collection":"flint","name":"by_expiry","fields":[{"path":["expiry_ms"],"type":"int64"}]},
+          {"collection":"flint","name":"by_audit_expiry","fields":[{"path":["audit_order"],"type":"int64"}]}
+        ]' "$flashlight"
+done
 
 export FLINT_FLASHLIGHT_CA_FILE="$work/document/ca.pem"
 export FLINT_FLASHLIGHT_CERT_FILE="$work/document/cert.pem"
@@ -112,6 +135,7 @@ start_server() {
     local role=$1 alias=$2 url
     "${database[@]}" --detach --name "$name-$role" --network-alias "$alias" --publish 127.0.0.1::8080 \
         --mount "type=bind,source=$work/server,target=/tls,readonly" \
+        --env FLASHLIGHT_DATABASES="$databases" \
         --env FLASHLIGHT_LISTEN_ADDR=0.0.0.0:8080 \
         --env FLASHLIGHT_TLS_CERT_FILE=/tls/cert.pem --env FLASHLIGHT_TLS_KEY_FILE=/tls/key.pem \
         --env FLASHLIGHT_TLS_CLIENT_CA_FILE=/tls/ca.pem \
