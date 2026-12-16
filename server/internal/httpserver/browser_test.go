@@ -32,7 +32,8 @@ func (m *mailbox) Send(_ context.Context, msg identity.Message) error {
 func service(t *testing.T) *identity.Service {
 	t.Helper()
 	const origin = "https://localhost:48572"
-	auth, err := webauthn.New(origin, "Flint", time.Minute)
+	const displayName = "Anareg ID"
+	auth, err := webauthn.New(origin, displayName, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +41,7 @@ func service(t *testing.T) *identity.Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &identity.Service{Store: db, PrivacyKey: []byte(identity.Random()), Auth: auth, Issuer: origin, History: "test", Now: time.Now, Idle: time.Minute * 15, Lifetime: time.Hour * 8,
+	s := &identity.Service{Store: db, PrivacyKey: []byte(identity.Random()), Auth: auth, Issuer: origin, DefaultDisplayName: displayName, History: "test", Now: time.Now, Idle: time.Minute * 15, Lifetime: time.Hour * 8,
 		FlowTTL: 10 * time.Minute, CodeTTL: time.Minute, IDTokenTTL: 5 * time.Minute, AccessTokenTTL: 5 * time.Minute,
 		LinkTTL: time.Minute * 10, GrantTTL: time.Minute * 5, ChallengeTTL: time.Minute, ProofTTL: time.Minute, AuditTTL: time.Hour, ReceiptTTL: time.Hour,
 		NotificationTTL: time.Hour, RetryInterval: time.Minute, RateWindow: time.Minute, RateLimit: 100, MaxKeys: 8}

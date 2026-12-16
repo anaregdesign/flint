@@ -22,7 +22,7 @@ All entries are required unless marked optional. Values in the [local fixture](.
 | Environment variable | Requirement |
 | --- | --- |
 | `FLINT_ISSUER` | Canonical HTTPS origin such as `https://localhost:8443`. Use a lowercase host, no trailing slash, no explicit default port, no path, query, credentials or fragment. Its host is the RP ID. |
-| `FLINT_RP_NAME` | Nonempty relying party display name for passkeys. |
+| `FLINT_RP_NAME` | Initial public service name, for example `Anareg ID`. See [display name validation](#display-name-validation). |
 | `FLINT_HISTORY` | Stable unique identifier for this database history. Keep it across restarts. |
 | `FLINT_PREVIOUS_HISTORY` | Optional distinct previous ID, only during [isolated restore](operations.md#backup-and-restore). No surrounding whitespace on either ID. |
 | `FLINT_LISTEN` | TCP bind address with port 1–65535, for example `:8443` inside a container. |
@@ -38,6 +38,12 @@ All entries are required unless marked optional. Values in the [local fixture](.
 | `FLINT_SMTP_USER`, `FLINT_SMTP_PASSWORD_FILE` | Optional pair for SMTP authentication over TLS. Omit both for a trusted relay. Trailing line endings are removed from the password file. |
 | `FLINT_RATE_LIMIT` | Integer requests per fixed window, 1–1000000. Each protected route and direct peer IP has a bucket. Sends also share a bucket per normalized address. Account for gateway and NAT sharing. |
 | `FLINT_MAX_KEYS` | Integer passkeys per account, 2–12. |
+
+### Display name validation
+
+Every replica requires the same valid `FLINT_RP_NAME` at startup. Use 1–64 Unicode code points after trimming surrounding whitespace, including a visible letter, number, punctuation mark or symbol. Flint rejects invalid UTF-8, U+FFFD, control characters, bidirectional controls and line or paragraph separators before trimming. The [same validation](administration.md#issuer-appearance) applies to administrator edits.
+
+Until the first save, the issuer uses this name and the Night theme. [Saved appearance settings](operations.md#change-the-service-name-and-theme) in Flashlight take precedence across restarts. Changing the environment cannot override a saved name. The RP ID remains the host of `FLINT_ISSUER`.
 
 ### Other durations
 

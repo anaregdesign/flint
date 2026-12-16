@@ -8,11 +8,11 @@ import { Pager } from "./Pager";
 type Props = { data: Awaited<ReturnType<typeof directory>>; administrators?: boolean };
 
 export function Directory({ data, administrators }: Props) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   const title = t(administrators ? "Administrators" : "Users");
   return (
     <>
-      <title>{title + " · Flint"}</title>
+      <title>{pageTitle(title)}</title>
       <h1>{title}</h1>
       {administrators && <p>{t("Only an operator can verify administrator recovery.")}</p>}
       <Form method="post" className="admin-filters" autoComplete="off">

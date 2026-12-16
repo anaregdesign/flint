@@ -67,6 +67,10 @@ if request("/healthz")[0] != 204 or request("/")[0] != 200:
 status, data = request("/.well-known/openid-configuration")
 if status != 200 or json.loads(data)["issuer"] != issuer:
     sys.exit("Discovery returned the wrong issuer")
+status, data = request("/api/appearance")
+appearance = json.loads(data)
+if status != 200 or appearance["display_name"] != "Anareg ID" or appearance["theme"] != "night" or not appearance["version"]:
+    sys.exit("Unexpected default appearance")
 
 
 def signup(address):
@@ -82,6 +86,8 @@ def signup(address):
 
     mid = wait_for(confirmation, "Mailpit signup message")
     status, data = request("/api/v1/message/" + mid, mailbox=True)
+    if json.loads(data)["From"]["Name"] != appearance["display_name"]:
+        sys.exit("Unexpected sender display name")
     prefix = issuer + "/verify-email?purpose=signup#token="
     match = re.search(re.escape(prefix) + r"([A-Za-z0-9_-]+)", json.loads(data)["Text"])
     if status != 200 or not match:
@@ -142,6 +148,8 @@ if status != 200:
     sys.exit("The restarted replica failed to continue enrollment")
 options = json.loads(data)
 pk = options["publicKey"]
+if pk["rp"]["name"] != appearance["display_name"]:
+    sys.exit("Unexpected WebAuthn display name")
 if not options["challenge"] or not pk["challenge"] or pk["rp"]["id"] != "localhost" or pk["user"]["name"] != address:
     sys.exit("Unexpected WebAuthn challenge after failover")
 stop("flint")

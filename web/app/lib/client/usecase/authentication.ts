@@ -1,12 +1,16 @@
 import { redirectDocument, replace } from "react-router";
 import { api, object, text } from "../infrastructure/api/http";
 import { checkSupport, passkey } from "../infrastructure/browser/passkeys";
+import { rememberLoginEmail } from "../infrastructure/browser/loginEmails";
 import { callbackTarget, rememberFlow, takeFlow } from "../infrastructure/browser/links";
 import { failure, type Feedback } from "./feedback";
 
+export { forgetLoginEmail, loginEmails } from "../infrastructure/browser/loginEmails";
+
 type Ceremony =
   | { mode: "signup" | "recovery"; grant: string }
-  | { mode: "login" | "reauth" }
+  | { mode: "login"; email?: string }
+  | { mode: "reauth" }
   | { mode: "add"; proof: string };
 
 export async function ceremony(input: Ceremony, signal: AbortSignal) {
@@ -42,11 +46,17 @@ export async function consent(request: Request, flow: string | null) {
   }
 }
 
-export async function signIn(signal: AbortSignal, flow: string | null) {
+export async function signIn(request: Request, flow: string | null) {
+  const { signal } = request;
+  const form = await request.formData();
+  const email = String(form.get("email") ?? "").trim();
   try {
-    await ceremony({ mode: "login" }, signal);
+    const confirmed = await ceremony({ mode: "login", email: email || undefined }, signal);
+    if (form.get("remember") === "on") rememberLoginEmail(confirmed.email);
   } catch (error) {
-    return failure(error, "We couldn’t sign you in. Try another passkey or recover your account.");
+    return failure(error, email
+      ? "We couldn’t sign you in. Check the email and choose its passkey."
+      : "We couldn’t sign you in. Try another passkey or recover your account.");
   }
   rememberFlow("signup", null);
   if (!flow) return replace("/account");
@@ -101,7 +111,7 @@ export async function signOut(signal: AbortSignal): Promise<Feedback> {
   try {
     await api("logout", signal, {});
     rememberFlow("signup", null);
-    return { message: "You’ve signed out of Flint." };
+    return { message: "You’ve signed out of {service}." };
   } catch (error) {
     return failure(error, "We couldn’t sign you out. Try again before leaving this device.");
   }

@@ -17,10 +17,10 @@ export function clientAction({ request }: Route.ClientActionArgs) {
 }
 
 export default function Clients({ loaderData, actionData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   return (
     <>
-      <title>{t("Clients") + " · Flint"}</title>
+      <title>{pageTitle(t("Clients"))}</title>
       <h1>{t("Clients")}</h1>
       <Notice feedback={actionData} />
       {actionData?.secret && actionData.id && <ClientSecret id={actionData.id} secret={actionData.secret} />}

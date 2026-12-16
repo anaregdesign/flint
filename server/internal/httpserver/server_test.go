@@ -52,7 +52,7 @@ func TestHTTPBoundary(t *testing.T) {
 		}
 		return w
 	}
-	for _, path := range []string{"/", "/account/profile", "/verify-email?purpose=signup", "/login"} {
+	for _, path := range []string{"/", "/account/profile", "/verify-email?purpose=signup", "/login", "/admin/appearance"} {
 		w := request("GET", path, "", "", "", "", 200)
 		policy := w.Header().Get("Content-Security-Policy")
 		if !strings.Contains(policy, "'sha256-") || strings.Contains(policy, "unsafe-inline") || !strings.Contains(policy, "frame-ancestors 'none'") {
@@ -79,12 +79,16 @@ func TestHTTPBoundary(t *testing.T) {
 	request("GET", "/metrics", "", "", "", "", 403)
 	request("GET", "/metrics", "", "", "only-here", "", 200)
 	request("GET", "/api/account", "", "", "", "", 401)
+	request("GET", "/api/appearance", "", "", "", "", 200)
+	request("GET", "/api/admin/appearance", "", "", "", "", 405)
+	request("POST", "/api/admin/appearance", "{}", s.Issuer, "", "text/plain", 403)
 	const json = "application/json"
 	request("POST", "/operator", "{}", "", "wrong", json, 403)
 	request("POST", "/operator", "{}", s.Issuer, "only-here", json, 403)
 	request("POST", "/operator", `{"action":"bootstrap","email":"owner@example.net"}`, "", "only-here", json, 200)
 	for _, o := range []string{"", "https://other.test", "null"} {
 		request("POST", "/api/logout", "{}", o, "", json, 403)
+		request("POST", "/api/admin/appearance", "{}", o, "", json, 403)
 	}
 	request("POST", "/api/logout", "{}", s.Issuer, "", "text/plain", 403)
 	request("DELETE", "/api/logout", "", s.Issuer, "", json, 405)

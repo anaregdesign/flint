@@ -94,8 +94,12 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   await follow("Continue to sign in");
   const first = (await device.keys())[0];
   expect(first.isResidentCredential).toBe(true);
+  await page.getByLabel("Email address (optional)").fill(address.replace("example.net", "EXAMPLE.NET"));
+  await page.getByLabel("Save my email in this browser").check();
   await click("Sign in with a passkey");
   await expect(page.getByRole("heading")).toContainText("Field notes");
+  const savedEmails = () => page.evaluate(() => JSON.parse(localStorage.getItem("flint.loginEmails") ?? "[]"));
+  expect(await savedEmails()).toEqual([address]);
   await expect(page.getByText(address)).toBeVisible();
   await click("Allow and continue");
   const grant = await redeem(page, request, authorization);
@@ -153,8 +157,19 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   expect((await page.request.get("/api/account")).status()).toBe(401);
   expect((await grant.info()).status()).toBe(401);
   await follow("Continue to sign in");
+  // A previously saved address no longer belongs to this passkey.
+  const choices = page.getByRole("combobox", { name: "Email address (optional)" });
+  await choices.selectOption(address);
+  await click("Sign in with a passkey");
+  await expect(page.getByRole("alert")).toContainText("Check the email");
+  expect((await page.request.get("/api/account")).status()).toBe(401);
+  expect(await savedEmails()).toEqual([address]);
+  await click("Enter another email");
+  await page.getByLabel("Email address (optional)").fill(updated);
+  await page.getByLabel("Save my email in this browser").check();
   await click("Sign in with a passkey");
   await expect(page.getByText(updated)).toBeVisible();
+  expect(await savedEmails()).toEqual([updated, address]);
   await follow("Profile");
   await expect(page.getByLabel("Nickname")).toHaveValue("Mika");
   const silent = await startAuthorization(page, "openid", "none");
@@ -167,6 +182,15 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   await expect(page.getByRole("status")).toContainText("signed out");
   await page.goto("/account");
   await expect(page).toHaveURL("/login");
+  await choices.selectOption(address);
+  await click("Forget this email");
+  expect(await savedEmails()).toEqual([updated]);
+  await choices.selectOption(updated);
+  await click("Sign in with a passkey");
+  await expect(page.getByText(updated)).toBeVisible();
+  await follow("Sign out");
+  await click("Sign out");
+  await expect(page.getByRole("status")).toContainText("signed out");
   expect(csp).toEqual([]);
 });
 
@@ -189,6 +213,7 @@ test.describe("administrator", () => {
       await target.getByRole("link", { name: "Continue to sign in" }).click();
       await target.getByRole("button", { name: "Sign in with a passkey" }).click();
       await expect(target.getByText(address)).toBeVisible();
+      expect(await target.evaluate(() => localStorage.getItem("flint.loginEmails"))).toBeNull();
       await target.goto("/admin");
       await expect(target.getByRole("heading", { name: "Administrator access required" })).toBeVisible();
 
@@ -237,7 +262,7 @@ test.describe("administrator", () => {
       await page.setViewportSize({ width: 320, height: 680 });
       const userPath = new URL(page.url()).pathname;
       for (const path of [userPath, "/admin", "/admin/users", "/admin/administrators", "/admin/audit",
-        "/admin/system", "/admin/mail", "/admin/clients", "/admin/sectors", "/admin/keys"]) {
+        "/admin/appearance", "/admin/system", "/admin/mail", "/admin/clients", "/admin/sectors", "/admin/keys"]) {
         await page.goto(path);
         await expect(page.locator("html")).toHaveAttribute("lang", "ja");
         await expect(page.locator(".admin h1")).toBeVisible();
@@ -291,8 +316,93 @@ test.describe("administrator", () => {
       await expect(page.getByText("Updated test", { exact: true })).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("lang", "en");
       expect(proofs).toBe(9);
+
+      await page.setViewportSize({ width: 1360, height: 900 });
+      await follow("Appearance");
+      const displayName = page.getByLabel("Display name", { exact: true });
+      await expect(displayName).toHaveValue("Anareg ID");
+      await displayName.fill("  月明かり ID  ");
+      await page.getByRole("radio", { name: "Harbor" }).check();
+      await expect(page.locator("figure")).toContainText("月明かり ID");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+      await expect(page.locator(".brand")).toHaveText("Anareg ID");
+      await click("日本語");
+      await page.screenshot({ path: testInfo.outputPath("appearance-preview.png"), fullPage: true });
+      await click("本人確認して保存");
+      await expect(page.getByRole("status")).toHaveText("外観を保存しました。");
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "harbor");
+      await expect(page.locator(".brand")).toHaveText("月明かり ID");
+      await expect(page).toHaveTitle("外観 · 月明かり ID");
+      await page.reload();
+      await expect(page.getByLabel("表示名", { exact: true })).toHaveValue("月明かり ID");
+      await expect(page.getByRole("radio", { name: "港" })).toBeChecked();
+      await expect(page.getByRole("button", { name: "本人確認して保存" })).toBeDisabled();
+      expect(proofs).toBe(10);
+
+      // A different browser with no session sees the public settings.
+      await target.goto("/login");
+      await expect(target.locator("html")).toHaveAttribute("data-theme", "harbor");
+      await expect(target.getByRole("link", { name: "月明かり ID home" })).toBeVisible();
+      await expect(target).toHaveTitle("Sign in · 月明かり ID");
+      await target.getByRole("button", { name: "Sign in with a passkey" }).click();
+      await expect(target.getByText(address)).toBeVisible();
     } finally {
       await target.close();
     }
   });
+});
+
+test("OIDC account selection binds the chosen email to the passkey and keeps the previous session on mismatch", async ({ page, request }) => {
+  const device = await authenticator(page);
+  const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  const signIn = () => click("Sign in with a passkey");
+  const select = page.getByRole("combobox", { name: "Email address (optional)" });
+  const first = randomBytes(8).toString("hex") + "@example.net";
+  const second = randomBytes(8).toString("hex") + "@example.net";
+  async function enroll(email: string) {
+    await page.goto("/signup");
+    await page.getByLabel("Email address").fill(email);
+    await click("Send confirmation link");
+    await expect(page.getByRole("heading", { name: "Check your inbox" })).toBeVisible();
+    await openMail(page, "signup");
+    await click("Confirm email");
+    await click("Create passkey");
+    await page.getByRole("link", { name: "Continue to sign in" }).click();
+  }
+
+  await enroll(first);
+  // The email may be remembered even when only a passkey was provided.
+  await page.getByLabel("Save my email in this browser").check();
+  await signIn();
+  await expect(page.getByText(first)).toBeVisible();
+  await device.clear();
+  await enroll(second);
+  const flow = await startAuthorization(page, "openid email", "select_account consent");
+  await expect(page.getByRole("heading")).toHaveText("Choose an account");
+  await select.selectOption(first);
+  await signIn();
+  await expect(page.getByRole("alert")).toContainText("Check the email");
+  expect((await (await page.request.get("/api/account")).json()).email).toBe(first);
+  await click("Enter another email");
+  await page.getByLabel("Email address (optional)").fill(second);
+  await page.getByLabel("Save my email in this browser").check();
+  await signIn();
+  await expect(page.getByText(second)).toBeVisible();
+  await click("Allow and continue");
+  const signedIn = await redeem(page, request, flow);
+  expect((await (await signedIn.info()).json()).email).toBe(second);
+  await page.goto("/login");
+  await expect(select.locator("option")).toHaveText(["Choose a passkey without an email", second, first]);
+  await select.selectOption(second);
+  await signIn();
+  await expect(page.getByText(second)).toBeVisible();
+
+  // Storage failure must not turn a confirmed login into an apparent failure.
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", { get() { throw new DOMException("blocked", "SecurityError"); } });
+  });
+  await page.goto("/login");
+  await page.getByLabel("Save my email in this browser").check();
+  await signIn();
+  await expect(page.getByText(second)).toBeVisible();
 });

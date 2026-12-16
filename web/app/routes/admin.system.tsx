@@ -8,11 +8,11 @@ export function clientLoader({ request }: Route.ClientLoaderArgs) {
 }
 
 export default function System({ loaderData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   const { settings, ready, smtp } = loaderData;
   return (
     <>
-      <title>{t("System") + " · Flint"}</title>
+      <title>{pageTitle(t("System"))}</title>
       <h1>{t("System")}</h1>
       <dl className="admin-facts">
         <div><dt>Flashlight</dt><dd className={ready ? "good" : "danger"}>{t(ready ? "Ready" : "Unavailable")}</dd></div>

@@ -12,11 +12,11 @@ export function clientAction({ request }: Route.ClientActionArgs) {
 }
 
 export default function Overview({ actionData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   const user = useOutletContext<Account>();
   return (
     <>
-      <title>{t("Your account") + " · Flint"}</title>
+      <title>{pageTitle(t("Your account"))}</title>
       <h1>{t("Your account")}</h1>
       <p className="identity"><BadgeCheck size={20} />{user.email}{user.admin && " · " + t("Administrator")}</p>
       <Link className="row" to="/account/passkeys">
@@ -36,7 +36,7 @@ export default function Overview({ actionData }: Route.ComponentProps) {
       </section>
       <section className="stack">
         <h2>{t("Account deletion")}</h2>
-        <p>{t("Contact your Flint administrator to request deletion. Creating another account with this address will give you a new identity.")}</p>
+        <p>{t("Contact your {service} administrator to request deletion. Creating another account with this address will give you a new identity.")}</p>
       </section>
     </>
   );

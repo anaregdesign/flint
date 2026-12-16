@@ -22,14 +22,14 @@ export function shouldRevalidate({ formData, defaultShouldRevalidate }: ShouldRe
 }
 
 export default function User({ loaderData, actionData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   const { user } = loaderData;
   const sessions = actionData?.sessions ?? loaderData.sessions;
   const consents = actionData?.consents ?? loaderData.consents;
   const self = user.id === useOutletContext<{ id: string }>().id;
   return (
     <>
-      <title>{t("User") + " · Flint"}</title>
+      <title>{pageTitle(t("User"))}</title>
       <Link className="back" to="/admin/users"><ArrowLeft size={16} />{t("View all users")}</Link>
       <h1 className="user-title"><bdi>{user.email}</bdi></h1>
       <code>{user.id}</code>

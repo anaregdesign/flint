@@ -9,10 +9,10 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs) {
 }
 
 export default function Keys({ loaderData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   return (
     <>
-      <title>{t("Signing keys") + " · Flint"}</title>
+      <title>{pageTitle(t("Signing keys"))}</title>
       <h1>{t("Signing keys")}</h1>
       <p>{t("Issuer signing keys are rotated by the operator. Only public key metadata is shown here.")}</p>
       {!loaderData.length && <p>{t("No matching records on this page.")}</p>}

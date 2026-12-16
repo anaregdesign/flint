@@ -19,7 +19,7 @@ type Service struct {
 	bound                                                            time.Time
 	ClientIDs                                                        func() []string
 	Store                                                            Store
-	Issuer, History                                                  string
+	Issuer, History, DefaultDisplayName                              string
 	Now                                                              func() time.Time
 	CodeTTL, FlowTTL, IDTokenTTL, AccessTokenTTL                     time.Duration
 	Idle, Lifetime, LinkTTL, GrantTTL, ChallengeTTL, ProofTTL        time.Duration

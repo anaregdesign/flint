@@ -79,6 +79,7 @@ func TestLoadRuntime(t *testing.T) {
 	for key, value := range runtimeEnv(t) {
 		t.Setenv(key, value)
 	}
+	t.Setenv("FLINT_RP_NAME", "　Example ID ")
 	t.Setenv("FLINT_PREVIOUS_HISTORY", "generation-z")
 	t.Setenv("FLINT_SMTP_USER", "mailer")
 	t.Setenv("FLINT_SMTP_PASSWORD_FILE", runtimeFile(t, "private-password\r\n"))
@@ -87,7 +88,7 @@ func TestLoadRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.PreviousHistory != "generation-z" || got.History != "generation-a" ||
+	if got.RPName != "Example ID" || got.PreviousHistory != "generation-z" || got.History != "generation-a" ||
 		got.TLS.Leaf == nil || got.User != "mailer" || got.Password != "private-password" || got.SMTPCA != "/smtp/ca" ||
 		!bytes.Equal(got.DataKey, bytes.Repeat([]byte{1}, 32)) ||
 		got.OperatorToken != base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)) {
@@ -135,6 +136,7 @@ func TestRuntimeInvalidSettings(t *testing.T) {
 		"ISSUER": {"http://id.example.test", "https://id.example.test/", "https://private@id.example.test",
 			"https://id.example.test:443", "https://id.example.test:0", "https://id.example.test:65536",
 			"https://id.example.test:01", "https://id.example.test:", "https://ID.example.test", "https://id.example.test?private"},
+		"RP_NAME": {"private\u2067", "\u200b", strings.Repeat("名", 65)},
 		"HISTORY": {" ", "private\nvalue", " private"}, "LISTEN": {":0", ":123456", "private"},
 		"PREVIOUS_HISTORY": {"generation-a", "private\rvalue", "private "},
 		"SMTP_ADDR":        {":587", "private:abc"}, "SMTP_FROM": {"private <user@example.test>"},

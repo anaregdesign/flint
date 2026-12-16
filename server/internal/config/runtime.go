@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/anaregdesign/flint/server/internal/identity"
 )
 
 // Runtime is the complete deployment input. Secret material is read through
@@ -57,6 +59,9 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 			return Runtime{}, fmt.Errorf("%s is required", name)
 		}
 		*v.dst = value
+	}
+	if c.RPName, err = identity.NormalizeDisplayName(c.RPName); err != nil {
+		return Runtime{}, errors.New("FLINT_RP_NAME must be a valid service display name")
 	}
 	u, err := url.Parse(c.Issuer)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || "https://"+strings.ToLower(u.Host) != c.Issuer || u.Port() == "443" || strings.HasSuffix(u.Host, ":") || !validPort(u.Port(), true) {

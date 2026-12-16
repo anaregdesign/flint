@@ -14,6 +14,8 @@ For example, `fr, ja-JP;q=0.7, en;q=0.5` selects Japanese. A cookie of `en` take
 
 Use the same selection rule for the request that queues a message. Keep its language with the message until delivery or expiry, including retries. Translate the subject and explanatory copy. Keep the intended recipient, link, purpose, token and deadline unchanged. A browser opening the link chooses its own display language.
 
+Snapshot the [issuer display name](administration.md#issuer-appearance) when queuing each message. Format it as the MIME-safe display name in the `From` header. Preserve the configured sender address and SMTP envelope. A later name change does not alter a queued message or a retry. For a legacy message with no recorded name, use the validated startup value of `FLINT_RP_NAME`. Preserve the service name verbatim in either language.
+
 ## Presentation boundary
 
 Localize Flint's sign-in, enrollment, setup, recovery, consent, account and administration screens, including help, accessible labels, pending and empty states, notices and human-readable errors. A service error maps to safe, local guidance. Do not echo exception text, server diagnostics or secrets. Browser and authenticator dialogs use their own language settings.

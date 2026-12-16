@@ -13,11 +13,11 @@ export function clientAction({ request }: Route.ClientActionArgs) {
 }
 
 export default function Passkeys({ actionData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   const { passkeys } = useOutletContext<Account>();
   return (
     <>
-      <title>{t("Passkeys") + " · Flint"}</title>
+      <title>{pageTitle(t("Passkeys"))}</title>
       <h1>{t("Passkeys")}</h1>
       <p>{t("Keep a second passkey on another device in case you lose access. For each change, verify with a current passkey first.")}</p>
       <div>

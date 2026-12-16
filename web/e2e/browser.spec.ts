@@ -15,6 +15,7 @@ test.beforeEach(async ({ page }) => {
     if (pathname.startsWith("/api/")) {
       const fixtures: Record<string, object> = {
         "/api/account": account,
+        "/api/appearance": { display_name: "Anareg ID", theme: "night", version: "initial" },
         "/api/consents": { clients: [client] },
         "/api/consent": { ...client, scopes: ["openid", "email", "profile"], email: account.email },
       };
@@ -181,4 +182,141 @@ test("admin filters post an email and carry it across an empty page without chan
   await page.getByRole("button", { name: "Next page" }).click();
   await expect(page.getByText(account.email)).toBeVisible();
   await expect(page).toHaveURL("/admin/users");
+});
+
+test("appearance drafts, Japanese labels and the Gothic font across themes", async ({ page }, testInfo) => {
+  await page.route("**/api/account", route => route.fulfill({ json: { ...account, admin: true } }));
+  await page.route("**/api/language", route => route.fulfill({ json: { language: "ja" } }));
+  let theme = "night";
+  const publicName = "月明かり ID";
+  await page.route("**/api/appearance", route => route.fulfill({
+    json: { theme, display_name: publicName, version: "v1" },
+  }));
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.goto("/admin/appearance");
+  const field = page.getByLabel("表示名", { exact: true });
+  const save = page.getByRole("button", { name: "本人確認して保存" });
+  await expect(save).toBeDisabled();
+  for (const invalid of ["　", "a".repeat(65), "\u200B", "bad\u202Ename"]) {
+    await field.fill(invalid);
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(save).toBeDisabled();
+  }
+  await field.fill("🌸".repeat(64));
+  await expect(save).toBeEnabled();
+  await page.getByRole("radio", { name: "桜" }).check();
+  await expect(page.locator("figure [data-theme]")).toHaveAttribute("data-theme", "sakura");
+  await page.getByRole("button", { name: "変更を取り消す" }).click();
+  await expect(field).toHaveValue(publicName);
+  await expect(page.getByRole("radio", { name: "夜景" })).toBeChecked();
+  await expect(save).toBeDisabled();
+  const colors = new Set<string>();
+  for (theme of ["night", "dawn", "harbor", "sakura"]) {
+    await page.goto("/login");
+    await expect(page).toHaveTitle("ログイン · " + publicName);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(page.locator("body")).not.toContainText("Flint");
+    colors.add(await page.locator("html").evaluate(node => getComputedStyle(node).backgroundColor));
+    for (const selector of [".brand", "h1", "main button"]) {
+      const family = await page.locator(selector).first().evaluate(node => getComputedStyle(node).fontFamily);
+      expect(family).toContain("Hiragino Sans");
+      expect(family).not.toMatch(/Newsreader|Mincho/);
+    }
+    await fits(page);
+    await page.screenshot({ path: testInfo.outputPath(theme + "-login.png") });
+  }
+  expect(colors.size).toBe(4);
+});
+
+test("issuer names are plain text in titles, prompts and narrow headers", async ({ page }) => {
+  const name = "<strong>Example $& {service}</strong>".padEnd(64, "名");
+  await page.route("**/api/account", route => route.fulfill({ json: { ...account, admin: true } }));
+  await page.route("**/api/appearance", route => route.fulfill({
+    json: { theme: "dawn", display_name: name, version: "v1" },
+  }));
+  await page.setViewportSize({ width: 320, height: 660 });
+  for (const path of ["/login", "/account", "/admin/appearance"]) {
+    await page.goto(path);
+    await expect(page.locator(".brand bdi")).toHaveText(name);
+    await expect(page.locator(".brand strong")).toHaveCount(0);
+    await fits(page);
+  }
+  await page.goto("/login");
+  await expect(page).toHaveTitle("Sign in · " + name);
+  await expect(page.locator("main p").first()).toContainText(name);
+  await page.getByRole("button", { name: "Help" }).click();
+  await expect(page.getByRole("dialog")).toContainText(name);
+});
+
+test("appearance failures cannot overwrite the issuer with a fallback", async ({ page }) => {
+  await page.route("**/api/account", route => route.fulfill({ json: { ...account, admin: true } }));
+  await page.route("**/api/appearance", route => route.fulfill({
+    json: { theme: "unrecognized", display_name: "Unexpected", version: "v1" },
+  }));
+  await page.goto("/admin/appearance");
+  await expect(page.getByRole("alert")).toContainText("Couldn’t load");
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+  await expect(page.locator(".brand")).toHaveText("localhost:48572");
+});
+
+test("choose and forget a local email without exposing it to other requests", async ({ page }, testInfo) => {
+  await page.route("**/api/language", route => route.fulfill({ json: { language: "ja" } }));
+  const emails = ["mika@example.net", "sora@example.net", "yui@example.net", "aki@example.net",
+    "u".repeat(64) + "@example.net", "beyond-the-limit@example.net"];
+  await page.goto("/login");
+  await page.evaluate(list => localStorage.setItem("flint.loginEmails", JSON.stringify(list)), emails);
+  const requests: string[] = [];
+  page.on("request", req => requests.push(req.url()));
+  const sent: object[] = [];
+  await page.route("**/api/passkeys/begin", async route => {
+    sent.push(route.request().postDataJSON());
+    await route.fulfill({ status: 401, json: {} });
+  });
+  await page.goto("/login?flow=original&select=1");
+  const field = page.getByLabel("メールアドレス（任意）");
+  await expect(field).toHaveValue("");
+  await expect(field.locator("option")).toHaveCount(6);
+  await field.selectOption(emails[1]);
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+  await fits(page);
+  await page.screenshot({ path: testInfo.outputPath("choose-email.png") });
+  expect(sent).toHaveLength(0);
+  const submit = page.getByRole("button", { name: "パスキーでログイン" });
+  await submit.click();
+  await expect(page.getByRole("alert")).toContainText("メールアドレスを確認");
+  expect(sent).toEqual([{ mode: "login", email: emails[1] }]);
+  await expect(page).toHaveURL("/login?flow=original&select=1");
+  await page.setViewportSize({ width: 320, height: 670 });
+  await field.selectOption(emails[4]);
+  await fits(page);
+  await page.getByRole("button", { name: "候補から削除" }).click();
+  await expect(field).toHaveValue("");
+  await page.getByRole("button", { name: "別のメールアドレスを入力" }).click();
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
+  await field.fill("unverified@example.net");
+  await page.getByRole("checkbox").check();
+  await submit.click();
+  await expect.poll(() => sent.length).toBe(2);
+  await page.getByRole("button", { name: "保存済みのアドレスから選択" }).click();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("flint.loginEmails")!))).toEqual(emails.slice(0, 4));
+  expect(requests.every(url => !url.includes("@") && !url.includes("%40"))).toBeTruthy();
+  await page.reload();
+  await expect(field.locator("option")).toHaveCount(5);
+});
+
+test("unreadable or blocked storage still permits login without an email", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", { get() { throw new DOMException("blocked", "SecurityError"); } });
+  });
+  const sent: object[] = [];
+  await page.route("**/api/passkeys/begin", async route => {
+    sent.push(route.request().postDataJSON());
+    await route.fulfill({ status: 401, json: {} });
+  });
+  await page.goto("/login");
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
+  await page.getByRole("button", { name: "Sign in with a passkey" }).click();
+  await expect(page.getByRole("alert")).toContainText("Try another passkey");
+  expect(sent).toEqual([{ mode: "login" }]);
 });

@@ -65,7 +65,7 @@ func run() error {
 	}
 	privacy := sha256.Sum256(append([]byte("flint:mailbox:"), c.DataKey...))
 	s := &identity.Service{
-		Store: sealed, Issuer: c.Issuer, History: c.History, Now: time.Now, PrivacyKey: privacy[:], Auth: auth,
+		Store: sealed, Issuer: c.Issuer, History: c.History, DefaultDisplayName: c.RPName, Now: time.Now, PrivacyKey: privacy[:], Auth: auth,
 		Idle: c.SessionIdleTimeout, Lifetime: c.SessionMaxLifetime, CodeTTL: c.CodeTTL, FlowTTL: c.FlowTTL,
 		IDTokenTTL: c.IDTokenTTL, AccessTokenTTL: c.AccessTokenTTL, LinkTTL: c.LinkTTL, GrantTTL: c.GrantTTL,
 		ChallengeTTL: c.ChallengeTTL, ProofTTL: c.ProofTTL, AuditTTL: c.AuditTTL, ReceiptTTL: c.ReceiptTTL,

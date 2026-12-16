@@ -11,6 +11,8 @@ Use the [disposable Compose deployment](../deploy/compose/README.md) for develop
 
 ## Upgrading an existing issuer
 
+For v0.2.0, check [display name validation](configuration.md#display-name-validation) on every replica. Update all servers before serving the new sign-in page. A v0.1.0 server cannot enforce the optional email selection.
+
 Before first startup, stop old replicas and workers. Reconcile existing administrators, including suspended or deleted accounts, and verify current client files and ownership. Follow the [roster migration](admin-storage.md#upgrade-and-restore) and [client registry migration](integration.md#upgrade-from-a-file-only-registry). Use one isolated replica for the first startup. Allow time for a paginated scan of all account records before starting health checks. Each page has a 30-second budget. Preserve the resulting marker, client policy and revocation epochs in backups. Never mix old and new writers or downgrade in place.
 
 ## Account administration
@@ -38,7 +40,13 @@ Deliver a grant via an independently authenticated channel to the verified perso
 
 The dashboard combines [rolling counts](admin-storage.md#bounded-discovery) from Flashlight with process counters that reset on restart. Continue partial pages, including empty ones. The console reports readiness only after validating a live session against storage. SMTP status starts as unknown and reflects the last completed attempt on this replica. Login totals count completion attempts with a live login challenge. Rate limiting and SMTP counters are also exposed through the private metrics endpoint.
 
-[Language selection](localization.md) applies to the browser and outbound mail. Retrying a failed message uses its original language and deadline. The operator channel and OIDC protocol values use stable identifiers.
+### Change the service name and theme
+
+1. Open **Administration → Appearance** at `/admin/appearance`. Enter a [display name](configuration.md#display-name-validation) and choose a theme. Check the sign-in preview in either language. **Discard changes** restores the values you loaded.
+2. Choose **Verify and save** and verify your passkey. The issuer stores both settings together in Flashlight. All replicas use the saved settings without a restart. If another administrator saved first, reload the page, review the current settings and reapply any changes you still want.
+3. Open a fresh sign-in page to check the result. The new name also appears in new passkey registration prompts. Existing passkeys keep working. The issuer URL, RP ID, client names, accounts and pairwise subjects stay the same.
+
+Each outgoing message keeps the service name and [language](localization.md) selected when queued, including on retry. The name appears in the `From` header alongside the configured sender address. Older messages queued without a name use `FLINT_RP_NAME`. A retry keeps its original deadline.
 
 ## Delivery and cleanup
 

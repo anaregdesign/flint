@@ -34,10 +34,18 @@ React Router `clientLoader` and `clientAction` exports delegate to client use ca
 
 Confirmation and recovery links carry their secret in the fragment. The verification page removes it from the address bar and waits for an explicit action. Reopen the original link after refreshing the page. A tab can remember its pending application flow in session storage. The server checks its browser binding. When email opens elsewhere, complete enrollment there and return to the original tab to sign in.
 
+## Sign-in email
+
+On `/login` or when an OIDC client requests account selection, leave the email blank to sign in with any eligible passkey. To use a specific account, type its email or select one saved in this browser. The browser still prompts for a passkey. The server checks the verified passkey against the account's current email. A mismatch produces a generic error. Try the correct passkey or clear the email and try again.
+
+[Saved addresses](https://github.com/anaregdesign/flint/issues/34) come only from this browser. Flint saves an address in this origin's `localStorage` only after you opt in and successfully sign in. The list holds up to five addresses and contains no credentials. Avoid saving addresses on shared devices. Remove an individual entry on the sign-in page to forget it without changing the account or its passkeys. The issuer exposes no account directory to the sign-in page.
+
 ## Language and administration
 
 The language switch updates the current page in place. Its cookie is independent of the profile's optional `locale` claim. [Language selection](../docs/localization.md) defines the browser and mail policy. Human-readable messages use typed English keys and Japanese translations. Keep machine identifiers, client names and claim values unchanged.
 
 The first administrator opens the operator-provided `/setup#grant=…` link and registers a passkey, then signs in. Active administrators can open `/admin` from their account. The [administration contract](../docs/administration.md) defines the server checks on every read and write. Every change requires fresh passkey verification. Email filters and continuation cursors travel in same-origin JSON POST bodies.
+
+The [appearance editor](../docs/operations.md#change-the-service-name-and-theme) previews the sign-in page locally. Both languages use the same service name in the interface, accessible labels and page titles. If appearance settings are unavailable, the Web UI can temporarily show the host and Night theme. Reload the editor to retrieve the current settings before saving.
 
 [Client administration](../docs/client-administration.md) keeps sector ownership fixed. A newly generated client secret appears once after a confirmed change. Save it securely before closing the dialog. Rotate the credential if the value is lost. Operator credentials and issuer signing private keys remain outside the UI.

@@ -24,11 +24,11 @@ export function shouldRevalidate({ formData, defaultShouldRevalidate }: ShouldRe
 }
 
 export default function Mail({ loaderData, actionData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   const data = actionData?.page ?? loaderData;
   return (
     <>
-      <title>{t("Mail queue") + " · Flint"}</title>
+      <title>{pageTitle(t("Mail queue"))}</title>
       <h1>{t("Mail queue")}</h1>
       <Notice feedback={actionData?.feedback} />
       {!data.items.length && <p>{t("No matching records on this page.")}</p>}

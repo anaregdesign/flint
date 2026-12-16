@@ -4,6 +4,7 @@ import Flint.Apply
 import Flint.Exchange
 import Flint.Flow
 import Flint.Identity
+import Flint.Login
 import Flint.Session
 import Flint.Startup
 import Flint.UserData
@@ -12,3 +13,4 @@ import Flint.Administration
 import Flint.AdminStorage
 import Flint.ClientAdmin
 import Flint.Localization
+import Flint.Appearance

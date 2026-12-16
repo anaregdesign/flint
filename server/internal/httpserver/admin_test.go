@@ -1,6 +1,7 @@
 package httpserver_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -53,6 +54,22 @@ func TestLanguageResolution(t *testing.T) {
 	}
 }
 
+// An unresolved write cannot be replayed automatically or acknowledged.
+type uncertainAppearanceStore struct {
+	identity.Store
+	attempts int
+}
+
+func (s *uncertainAppearanceStore) Apply(ctx context.Context, batch []identity.Change) error {
+	for _, op := range batch {
+		if op.Key == "appearance" && op.Kind == "put" {
+			s.attempts++
+			return identity.ErrUnknown
+		}
+	}
+	return s.Store.Apply(ctx, batch)
+}
+
 func TestConsoleBoundary(t *testing.T) {
 	s := service(t)
 	app := adminApp(t, s)
@@ -63,6 +80,7 @@ func TestConsoleBoundary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	proof := identity.Random()
 	principal := func(admin bool) (id, raw string) {
 		id, raw = identity.Random(), identity.Random()
 		a := identity.Account{ID: id, Admin: admin, Email: fmt.Sprintf("member%t@example.org", admin), Status: "active", Revision: identity.Random(), Keys: []identity.Credential{{ID: "private-credential-handle", Data: json.RawMessage(`{}`)}}}
@@ -70,6 +88,12 @@ func TestConsoleBoundary(t *testing.T) {
 		sess := identity.Session{ID: identity.Key("session", raw), AccountID: id, History: s.History, AuthTime: now, LastActivity: now, Idle: s.Idle, Lifetime: s.Lifetime}
 		check(seed.Create(identity.Key("account", id), a, time.Time{}))
 		check(seed.Create(sess.ID, sess, now.Add(s.Idle)))
+		if admin {
+			expiry := now.Add(s.ProofTTL)
+			check(seed.Create(identity.Key("proof", proof), map[string]any{
+				"Account": id, "Purpose": "reauth", "History": s.History, "Session": sess.ID, "Revision": a.Revision, "Expires": expiry,
+			}, expiry))
+		}
 		return id, raw
 	}
 	adminID, admin := principal(true)
@@ -94,7 +118,7 @@ func TestConsoleBoundary(t *testing.T) {
 			t.Fatalf("%s: got %d, want %d", path, res.Code, status)
 		}
 		b := res.Body.String()
-		for _, value := range []string{adminID, userID, admin, user, "only-on-the-operator-channel", "browser-fixture", identity.Digest([]byte("browser-fixture")), "discard-this-input", "BEGIN PRIVATE KEY"} {
+		for _, value := range []string{adminID, userID, admin, user, proof, "only-on-the-operator-channel", "browser-fixture", identity.Digest([]byte("browser-fixture")), "discard-this-input", "BEGIN PRIVATE KEY"} {
 			if strings.Contains(b, value) {
 				t.Fatalf("%s leaked restricted data", path)
 			}
@@ -135,6 +159,48 @@ func TestConsoleBoundary(t *testing.T) {
 	expect(request(read, admin, `{"view":"system"}`, 200), `"smtp_status":"unknown"`, `"rp_id":"localhost"`)
 	s.OnDelivery(false)
 	expect(request(read, admin, `{"view":"system"}`, 200), `"smtp_status":"failed"`)
+	const public = "/api/appearance"
+	const settings = "/api/admin/appearance"
+	before := request(public, "", "", 200)
+	var initial identity.Appearance
+	check(json.Unmarshal([]byte(before), &initial))
+	if initial.DisplayName != "Anareg ID" || initial.Theme != "night" || initial.Version == "" {
+		t.Fatal("incorrect initial appearance")
+	}
+	request(settings, "", "{}", 401)
+	request(settings, user, "{}", 403)
+	request(settings, admin, "{}", 401)
+	for _, bad := range []string{`{"theme":"dawn","theme":"night"}`, `{"version":"x","VERSION":"y"}`, `{"extra":"unused"}`, `{}{}`} {
+		request(settings, admin, bad, 400)
+	}
+	form := func(name, version string) string {
+		data, err := json.Marshal(map[string]string{"display_name": name, "theme": "harbor", "version": version, "proof": proof})
+		check(err)
+		return string(data)
+	}
+	request(settings, admin, form("discard-this-input", "stale"), 409)
+	request(settings, admin, form("discard-this-input\n", initial.Version), 400)
+	uncertain := &uncertainAppearanceStore{Store: s.Store}
+	s.Store = uncertain
+	request(settings, admin, form("discard-this-input", initial.Version), 503)
+	s.Store = uncertain.Store
+	if uncertain.attempts != 1 || request(public, "", "", 200) != before {
+		t.Fatal("failed write was retried or changed appearance")
+	}
+	submit := form("  新しい名前  ", initial.Version)
+	after := request(settings, admin, submit, 200)
+	var fields map[string]string
+	check(json.Unmarshal([]byte(after), &fields))
+	if len(fields) != 3 || fields["version"] == "" || fields["version"] == initial.Version || fields["theme"] != "harbor" || fields["display_name"] != "新しい名前" || request(public, "", "", 200) != after {
+		t.Fatal("unconfirmed or over-broad public projection")
+	}
+	request(settings, admin, submit, 401)
+	audit := request(read, admin, `{"view":"audit","target":"appearance","action":"appearance"}`, 200)
+	expect(audit, `"target":"appearance"`, `"outcome":"success"`, `"outcome":"denied"`, `"outcome":"unknown"`)
+	if strings.Contains(audit, "新しい名前") || strings.Contains(audit, initial.Version) {
+		t.Fatal("settings in audit")
+	}
+
 	ref := identity.AccountRef(userID)
 	expect(request(read, admin, `{"view":"users","admin":false}`, 200), ref)
 	for _, view := range []string{"users", "user", "sessions", "consents"} {

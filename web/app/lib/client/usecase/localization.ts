@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import { api } from "../infrastructure/api/http";
+import type { Appearance } from "../infrastructure/api/appearance";
 import { browserLanguage, type Language } from "../infrastructure/browser/language";
 import { phrases } from "./phrases";
 import { adminText } from "./adminText";
@@ -15,12 +16,17 @@ export async function initialLanguage(signal: AbortSignal): Promise<Language> {
   return browserLanguage();
 }
 
-export const LanguageContext = createContext<{ language: Language; choose: (language: Language) => void }>({
-  language: "en", choose: () => {},
-});
+export const LanguageContext = createContext<{
+  language: Language;
+  choose: (language: Language) => void;
+  appearance?: Appearance;
+}>({ language: "en", choose: () => {} });
 
 export function useLanguage() {
-  const { language, choose } = useContext(LanguageContext);
-  const t = (message: Message) => language === "ja" ? ja[message] : message;
-  return { language, choose, t, japanese: language === "ja" };
+  const { language, choose, appearance } = useContext(LanguageContext);
+  const displayName = appearance?.displayName ?? (typeof window === "undefined" ? "" : window.location.host);
+  const t = (message: Message) => (language === "ja" ? ja[message] : message)
+    .replaceAll("{service}", () => displayName);
+  const pageTitle = (title: string) => displayName ? title + " · " + displayName : title;
+  return { language, choose, t, japanese: language === "ja", displayName, appearance, pageTitle };
 }
