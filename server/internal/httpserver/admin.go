@@ -34,6 +34,8 @@ func (h *server) registerAdmin(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/admin/clients", h.admin)
 	mux.HandleFunc("POST /api/admin/clients", h.admin)
 	mux.HandleFunc("POST /api/admin/appearance", h.admin)
+	mux.HandleFunc("GET /api/admin/terms", h.admin)
+	mux.HandleFunc("POST /api/admin/terms", h.admin)
 	mux.HandleFunc("GET /api/admin/smtp", h.admin)
 	mux.HandleFunc("POST /api/admin/smtp", h.admin)
 }
@@ -81,6 +83,13 @@ func (h *server) admin(w http.ResponseWriter, r *http.Request) {
 	var change identity.AdminCommand
 	var client oidc.ClientCommand
 	smtp := r.URL.Path == "/api/admin/smtp"
+	terms := r.URL.Path == "/api/admin/terms"
+	var publication struct {
+		DefaultLanguage *string           `json:"default_language"`
+		Texts           map[string]string `json:"texts"`
+		Version         string            `json:"version"`
+		Proof           string            `json:"proof"`
+	}
 	var mailSetting struct {
 		identity.SMTPChange
 		Proof string `json:"proof"`
@@ -92,6 +101,8 @@ func (h *server) admin(w http.ResponseWriter, r *http.Request) {
 	var action, proof string
 	var input any = &read
 	switch {
+	case terms:
+		input = &publication
 	case smtp:
 		input = &mailSetting
 	case appearance:
@@ -110,6 +121,8 @@ func (h *server) admin(w http.ResponseWriter, r *http.Request) {
 	}
 	var actor, target string
 	switch {
+	case terms:
+		proof, action, target = publication.Proof, "terms", "terms"
 	case smtp:
 		proof, action, target = mailSetting.Proof, "smtp", "smtp"
 	case appearance:
@@ -149,6 +162,17 @@ func (h *server) admin(w http.ResponseWriter, r *http.Request) {
 		}
 		var result any = struct{}{}
 		switch {
+		case terms && write:
+			if publication.DefaultLanguage == nil {
+				err = identity.ErrInvalid
+				break
+			}
+			result, err = admin.SetTerms(identity.TermsView{
+				Terms:   identity.Terms{DefaultLanguage: *publication.DefaultLanguage, Texts: publication.Texts},
+				Version: publication.Version,
+			})
+		case terms:
+			result, err = h.s.Terms(tx)
 		case smtp && write:
 			result, err = admin.SetSMTP(mailSetting.SMTPChange)
 		case smtp:

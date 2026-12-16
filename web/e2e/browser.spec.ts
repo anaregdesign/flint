@@ -1,10 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 import { basename } from "node:path";
+import { matchingChoices, profileChoices, searchKey } from "../app/lib/client/usecase/profileChoices";
 
 const origin = "https://localhost:48572";
 const client = { client_id: "journal", client_name: "Field notes", claims: ["email", "nickname"] };
 const account = {
-  id: "a1", email: "mika@example.net", admin: false, profile: {},
+  id: "a1", email: "mika@example.net", admin: false, avatar_seed: "80a17d12ef1bfd72", profile: {},
   passkeys: [{ id: "firstcredential" }, { id: "secondcredential" }],
 };
 
@@ -16,6 +17,7 @@ test.beforeEach(async ({ page }) => {
       const fixtures: Record<string, object> = {
         "/api/account": account,
         "/api/appearance": { display_name: "Anareg ID", theme: "night", version: "initial" },
+        "/api/terms": { default_language: "", texts: {} },
         "/api/consents": { clients: [client] },
         "/api/consent": { ...client, scopes: ["openid", "email", "profile"], email: account.email },
       };
@@ -78,6 +80,130 @@ test("signup keeps the initiating flow, shows pending and rate limit, then permi
   await expect(page.getByRole("alert")).toContainText("Too many attempts");
   await page.getByRole("button", { name: "Send confirmation link" }).click();
   await expect(page.getByRole("link", { name: "Continue to sign in" })).toHaveAttribute("href", "/login?flow=abc");
+});
+
+test("signup shows all four complete terms without sending mail or losing the OIDC flow", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 650 });
+  const posts: string[] = [];
+  page.on("request", request => { if (request.method() === "POST") posts.push(request.url()); });
+  await page.goto("/signup?flow=pending");
+  await page.locator("[name=email]").fill(account.email);
+  await expect(page.getByText(/These notices contain no advertising/)).toBeVisible();
+  await expect(page.getByText(/language and time zone can prefill/)).toBeVisible();
+  await page.locator("summary").press("Enter");
+  const body = page.getByRole("region");
+  for (const [lang, notice, ads, contact] of [
+    ["en", "Important notices", "advertising or promotional content", "Changes to these terms and contact"],
+    ["ja", "重要なお知らせ", "広告・宣伝は含めません", "規約の変更とお問い合わせ"],
+    ["es", "Avisos importantes", "publicidad ni contenido promocional", "Cambios en las condiciones y contacto"],
+    ["fr", "Informations importantes", "publicité ni contenu promotionnel", "Modifications des conditions et contact"],
+  ]) {
+    await page.locator("select[data-language]").selectOption(lang);
+    await expect(body).toHaveAttribute("lang", lang);
+    await expect(body).toContainText("Anareg ID");
+    await expect(body).toContainText("7. " + notice);
+    await expect(body).toContainText(ads);
+    await expect(body).toContainText("8. " + contact);
+    await expect(page.locator("[name=email]")).toHaveValue(account.email);
+    await fits(page);
+  }
+  await body.press("End");
+  await expect.poll(() => body.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await expect(page).toHaveURL("/signup?flow=pending");
+  expect(posts).toEqual([]);
+});
+
+test("terms retry keeps the email, renders only the published edition and preserves an enrollment grant", async ({ page }) => {
+  let reads = 0;
+  const custom = "<b>Service</b>\n" + "a".repeat(16000);
+  await page.route("**/api/terms", route => {
+    reads++;
+    if (reads === 1) return route.fulfill({ status: 503 });
+    if (reads === 2) return route.fulfill({ json: { default_language: "ja", texts: {} } });
+    return route.fulfill({ json: { default_language: "ja", texts: { ja: custom, es: "Mis condiciones" } } });
+  });
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.goto("/signup");
+  await page.getByLabel("Email address").fill(account.email);
+  const send = page.getByRole("button", { name: "Send confirmation link" });
+  const retry = page.getByRole("button", { name: "Retry" });
+  for (let i = 0; i < 2; i++) {
+    await expect(page.getByRole("alert")).toContainText("couldn’t load");
+    await expect(send).toBeDisabled();
+    await expect(page.locator("summary")).toHaveCount(0);
+    await retry.click();
+  }
+  await expect(send).toBeEnabled();
+  await expect(page.getByLabel("Email address")).toHaveValue(account.email);
+  await page.locator("summary").click();
+  await expect(page.getByText(/Translation unavailable/)).toContainText("日本語");
+  const body = page.getByRole("region");
+  await expect(body).toHaveAttribute("lang", "ja");
+  await expect(body).toHaveText(custom, { useInnerText: true });
+  await expect(body.locator("b")).toHaveCount(0);
+  await fits(page);
+
+  const posts: object[] = [];
+  await page.route("**/api/verify", route => {
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ json: { grant: "enrollment" } });
+  });
+  await page.goto("/verify-email?purpose=signup#token=confirmation");
+  await page.locator("summary").click();
+  await expect(body).toHaveAttribute("lang", "ja");
+  expect(posts).toEqual([]);
+  await page.getByRole("button", { name: "Confirm email" }).click();
+  await expect(page.getByRole("button", { name: "Create passkey" })).toBeEnabled();
+  await page.locator("select[data-language]").selectOption("es");
+  await expect(body).toHaveText("Mis condiciones");
+  await page.locator("select[data-language]").selectOption("en");
+  await expect(page.getByRole("button", { name: "Create passkey" })).toBeEnabled();
+  expect(posts).toEqual([{ purpose: "signup", token: "confirmation" }]);
+  expect(reads).toBe(4);
+  for (const path of ["/recovery", "/verify-email?purpose=email#token=change", "/verify-email?purpose=recovery#token=recover"]) {
+    await page.goto(path);
+    await expect(page.locator("h1")).toBeVisible();
+    await expect(page.locator("summary")).toHaveCount(0);
+  }
+  expect(reads).toBe(4);
+});
+
+test("terms editor preserves drafts, checks UTF-8 size and previews language fallback", async ({ page }) => {
+  await page.route("**/api/account", route => route.fulfill({ json: { ...account, admin: true } }));
+  await page.route("**/api/admin/terms", route => route.fulfill({ json: {
+    version: "v1", default_language: "", texts: {},
+  } }));
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.goto("/admin/terms");
+  const language = page.locator("select[name=language]");
+  const editor = page.locator("textarea");
+  const save = page.getByRole("button", { name: "Verify and save" });
+  await page.getByRole("button", { name: "Customize this version" }).click();
+  await expect(editor).toHaveValue(/Important notices/);
+  await editor.fill("Draft <b>terms</b>");
+  await language.selectOption("ja");
+  await expect(editor).toHaveValue("");
+  await expect(page.getByRole("region")).toHaveText("Draft <b>terms</b>");
+  await expect(page.getByRole("region")).toHaveAttribute("lang", "en");
+  await editor.fill("あ".repeat(5462));
+  await expect(save).toBeDisabled();
+  await expect(editor).toHaveAttribute("aria-invalid", "true");
+  await editor.fill("あ".repeat(5461) + "x");
+  await expect(save).toBeEnabled();
+  await editor.fill("日本語の規約");
+  await page.locator("select[name=fallback]").selectOption("ja");
+  await language.selectOption("en");
+  await expect(editor).toHaveValue("Draft <b>terms</b>");
+  for (const lang of ["fr", "es", "ja", "en"]) {
+    await page.locator("select[data-language]").selectOption(lang);
+    await expect(page.locator("html")).toHaveAttribute("lang", lang);
+    await fits(page);
+  }
+  await language.selectOption("fr");
+  await expect(page.getByRole("region")).toHaveText("日本語の規約");
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.getByRole("region")).toContainText("Informations importantes");
 });
 
 test("no token sent on GET or without a click, and no secrets persist in the URL", async ({ page }) => {
@@ -147,6 +273,70 @@ test("language fallback preserves form input, preference and profile locale", as
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
 });
 
+test("registration independently retries available language and zone hints", async ({ page }) => {
+  const profiles: unknown[] = [];
+  await page.route("**/api/passkeys/begin", route => route.fulfill({ json: { challenge: "abc", publicKey: {} } }));
+  await page.route("**/api/passkeys/finish", route => {
+    profiles.push(route.request().postDataJSON().initial_profile);
+    return route.fulfill({ status: profiles.length < 3 ? 400 : 200, json: {} });
+  });
+  await page.goto("/setup#grant=one-use");
+  const create = page.getByRole("button", { name: "Create passkey" });
+  await expect(create).toBeVisible();
+  await page.evaluate(() => {
+    class Passkey {
+      static parseCreationOptionsFromJSON() { return {}; }
+      static parseRequestOptionsFromJSON() { return {}; }
+      toJSON() { return { id: "test" }; }
+    }
+    Object.defineProperty(window, "PublicKeyCredential", { value: Passkey });
+    Object.defineProperties(navigator, {
+      credentials: { value: { create: async () => new Passkey() } },
+      languages: { value: ["not_valid"] },
+      language: { value: "fr-ca", configurable: true },
+    });
+    Object.defineProperty(Intl.DateTimeFormat.prototype, "resolvedOptions", {
+      configurable: true, value: () => { throw new Error("Unavailable"); },
+    });
+  });
+  const rejectedAttempt = async () => {
+    const finish = page.waitForResponse("**/api/passkeys/finish");
+    await create.click();
+    expect((await finish).status()).toBe(400);
+    await expect(create).toBeEnabled();
+  };
+  await rejectedAttempt();
+  expect(profiles).toStrictEqual([{ locale: "fr-CA" }]);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "language", { value: "" });
+  });
+  await rejectedAttempt();
+  expect(profiles).toStrictEqual([{ locale: "fr-CA" }, undefined]);
+  await page.evaluate(() => {
+    Object.defineProperty(Intl.DateTimeFormat.prototype, "resolvedOptions", { value: () => ({ timeZone: "Asia/Tokyo" }) });
+  });
+  await create.click();
+  await expect(page.getByRole("heading", { name: "Account ready" })).toBeVisible();
+  expect(profiles).toStrictEqual([{ locale: "fr-CA" }, undefined, { zoneinfo: "Asia/Tokyo" }]);
+});
+
+test("primary language results group variants and preserve original tags", () => {
+  for (const current of ["", "ja-JP", "ja-jp", "en-NZ-x-custom", "PT-br"]) {
+    const all = profileChoices("locale", "ja", current);
+    const results = (query: string, details = false) =>
+      matchingChoices(all, "locale", searchKey(query), details).map(choice => choice.value);
+    expect(results("")).toHaveLength(186);
+    expect(results("日本語")).toEqual(["ja"]);
+    expect(results("Japanese")).toEqual(["ja"]);
+    expect(results("ja-jp")).toEqual([current === "ja-jp" ? current : "ja-JP"]);
+    expect(results("zh-")).toEqual(expect.arrayContaining(["zh-Hans", "zh-Hant"]));
+    expect(results("português", true)).toEqual(expect.arrayContaining(["pt", current === "PT-br" ? current : "pt-BR", "pt-PT"]));
+    const detailed = results("", true);
+    expect(new Set(detailed.map(tag => tag.toLowerCase())).size).toBe(detailed.length);
+    if (current) expect(detailed).toContain(current);
+  }
+});
+
 test("profile offers searchable language names, cities and UTC offsets and can be cleared", async ({ page }) => {
   const saves: unknown[] = [];
   await page.route("**/api/profile", async route => {
@@ -160,6 +350,7 @@ test("profile offers searchable language names, cities and UTC offsets and can b
   await expect(page.locator('[name="preferred_username"]')).toHaveCount(0);
   await expect(locale).toHaveValue("");
   await expect(zone).toHaveValue("");
+  await page.getByRole("checkbox", { name: "Include regions and scripts" }).check();
   await locale.fill("português");
   await page.getByRole("option", { name: /pt-BR/ }).click();
   await expect(locale).toHaveValue("pt-BR");
@@ -181,6 +372,119 @@ test("profile offers searchable language names, cities and UTC offsets and can b
   await zone.fill("");
   await save.click();
   await expect.poll(() => saves).toEqual([{ profile: { locale: "pt-BR", zoneinfo: "Asia/Kathmandu" } }, { profile: {} }]);
+});
+
+test.describe("profile on a touch screen", () => {
+  test.use({ hasTouch: true });
+  test("select, cancel or remove a tag without silently changing the saved case", async ({ page }) => {
+    const saves: unknown[] = [];
+    const profile = { locale: "ja-jp" };
+    await page.route("**/api/account", route => route.fulfill({ json: { ...account, profile } }));
+    await page.route("**/api/profile", route => {
+      saves.push(route.request().postDataJSON());
+      return route.fulfill({ json: {} });
+    });
+    await page.goto("/account/profile");
+    const locale = page.getByRole("combobox", { name: "Language tag" });
+    await expect(locale).toHaveValue("ja-jp");
+    await page.locator("select[data-language]").selectOption("ja");
+    await page.locator("select[data-language]").selectOption("en");
+    await page.getByLabel("Nickname").fill("Yuki");
+    await page.getByRole("button", { name: "Save profile" }).tap();
+    await expect(page.getByText("Profile saved.")).toBeVisible();
+    expect(saves).toEqual([{ profile: { nickname: "Yuki", locale: "ja-jp" } }]);
+    const tags = page.getByRole("listbox", { name: "Search languages" }).getByRole("option");
+    await locale.fill("日本語");
+    await expect(tags).toHaveCount(1);
+    await expect(tags).toHaveText(/Japanese.*ja$/);
+    await locale.press("Escape");
+    await expect(locale).toHaveValue("ja-jp");
+    await locale.fill("ja-JP");
+    await expect(tags).toHaveCount(1);
+    await expect(tags).toHaveText(/ja-jp$/);
+    await page.getByRole("button", { name: "Cancel language search" }).tap();
+    await expect(locale).toHaveValue("ja-jp");
+    await locale.fill("zh-han");
+    await page.getByRole("option", { name: /zh-Hant/ }).tap();
+    await expect(locale).toHaveValue("zh-Hant");
+    await locale.fill("pt-br");
+    await locale.press("ArrowDown");
+    await locale.press("Enter");
+    await expect(locale).toHaveValue("pt-BR");
+    await page.getByRole("button", { name: "Clear language tag" }).tap();
+    await expect(locale).toHaveValue("");
+  });
+});
+
+test("profile previews use a stable local icon and load external images only on request", async ({ page }) => {
+  let seed = account.avatar_seed;
+  let profile: { picture?: string } = {};
+  let saves = 0;
+  const urls: string[] = [];
+  const good = "https://images.example.org/photo.svg";
+  const bad = "https://images.example.org/missing.svg";
+  await page.route("**/api/account", route => route.fulfill({ json: { ...account, profile, avatar_seed: seed } }));
+  await page.route("**/api/profile", route => {
+    profile = route.request().postDataJSON().profile;
+    saves++;
+    return route.fulfill({ json: {} });
+  });
+  await page.route("https://images.example.org/**", async route => {
+    urls.push(route.request().url());
+    expect(await route.request().headerValue("referer")).toBeNull();
+    if (route.request().url() !== good) return route.fulfill({ status: 404 });
+    return route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle r="4"/></svg>' });
+  });
+  await page.goto("/account/profile");
+  const picture = page.getByLabel("Picture URL");
+  const icon = page.getByRole("img", { name: "Default profile icon" });
+  const markup = () => icon.evaluate(node => node.outerHTML);
+  const initial = await markup();
+  expect(initial.length).toBeLessThan(1200);
+  expect(initial).not.toContain(seed);
+  expect(initial).not.toContain(account.email);
+  seed = "12e743f85d842a90";
+  await page.reload();
+  expect(await markup()).not.toBe(initial);
+  seed = account.avatar_seed;
+  await page.reload();
+  expect(await markup()).toBe(initial);
+  const preview = page.getByRole("button", { name: "Preview picture" });
+  for (const invalid of ["http://images.example.org", "https://user:secret@images.example.org", "data:image/png,abc"]) {
+    await picture.fill(invalid);
+    await expect(page.getByText(/Enter a valid HTTPS URL/)).toBeVisible();
+    await expect(preview).toHaveCount(0);
+    await expect(icon).toBeVisible();
+  }
+  await picture.fill(bad);
+  await expect(preview).toBeVisible();
+  expect(urls).toEqual([]);
+  await preview.click();
+  await expect(page.getByText(/could not load/)).toBeVisible();
+  expect(await markup()).toBe(initial);
+  await picture.fill(good);
+  await preview.click();
+  const image = page.getByRole("img", { name: "Profile picture preview" });
+  await expect(image).toBeVisible();
+  await expect(icon).toHaveCount(0);
+  expect(saves).toBe(0);
+  const save = page.getByRole("button", { name: "Save profile" });
+  await save.click();
+  await expect(page.getByText("Profile saved.")).toBeVisible();
+  expect(profile).toEqual({ picture: good });
+  await page.reload();
+  await expect(picture).toHaveValue(good);
+  await expect(icon).toBeVisible();
+  expect(urls).toEqual([bad, good]);
+  await preview.click();
+  await expect(image).toBeVisible();
+  await picture.fill("");
+  expect(await markup()).toBe(initial);
+  await save.click();
+  await expect(page.getByText("Profile saved.")).toBeVisible();
+  expect(profile).toEqual({});
+  await page.reload();
+  expect(await markup()).toBe(initial);
 });
 
 test("profile keeps existing values not in the picker when editing a nickname", async ({ page }) => {
@@ -255,6 +559,7 @@ test("appearance drafts, Japanese labels and the Gothic font across themes", asy
   await expect(save).toBeEnabled();
   await page.getByRole("radio", { name: "桜" }).check();
   await expect(page.locator("figure [data-theme]")).toHaveAttribute("data-theme", "sakura");
+  await expect(page.locator("figure")).not.toContainText("メールアドレス");
   await page.getByRole("button", { name: "変更を取り消す" }).click();
   await expect(field).toHaveValue(publicName);
   await expect(page.getByRole("radio", { name: "夜景" })).toBeChecked();
@@ -309,49 +614,34 @@ test("appearance failures cannot overwrite the issuer with a fallback", async ({
   await expect(page.locator(".brand")).toHaveText("localhost:48572");
 });
 
-test("choose and forget a local email without exposing it to other requests", async ({ page }, testInfo) => {
+test("account selection clears only legacy suggestions and sends just the login mode", async ({ page }, testInfo) => {
   await page.route("**/api/language", route => route.fulfill({ json: { language: "ja" } }));
-  const emails = ["mika@example.net", "sora@example.net", "yui@example.net", "aki@example.net",
-    "u".repeat(64) + "@example.net", "beyond-the-limit@example.net"];
-  await page.goto("/login");
-  await page.evaluate(list => localStorage.setItem("flint.loginEmails", JSON.stringify(list)), emails);
-  const requests: string[] = [];
-  page.on("request", req => requests.push(req.url()));
+  await page.addInitScript(email => {
+    localStorage.setItem("flint.loginEmails", JSON.stringify([email]));
+    localStorage.setItem("unrelated", "keep");
+  }, account.email);
   const sent: object[] = [];
   await page.route("**/api/passkeys/begin", async route => {
     sent.push(route.request().postDataJSON());
     await route.fulfill({ status: 401, json: {} });
   });
-  await page.goto("/login?flow=original&select=1");
-  const field = page.getByLabel("メールアドレス（任意）");
-  await expect(field).toHaveValue("");
-  await expect(field.locator("option")).toHaveCount(6);
-  await field.selectOption(emails[1]);
-  await expect(page.getByRole("checkbox")).toHaveCount(0);
-  await fits(page);
-  await page.screenshot({ path: testInfo.outputPath("choose-email.png") });
-  expect(sent).toHaveLength(0);
-  const submit = page.getByRole("button", { name: "パスキーでログイン" });
-  await submit.click();
-  await expect(page.getByRole("alert")).toContainText("メールアドレスを確認");
-  expect(sent).toEqual([{ mode: "login", email: emails[1] }]);
-  await expect(page).toHaveURL("/login?flow=original&select=1");
   await page.setViewportSize({ width: 320, height: 670 });
-  await field.selectOption(emails[4]);
+  await page.goto("/login?flow=original&select=1");
+  const submit = page.getByRole("button", { name: "パスキーでログイン" });
+  await expect(submit).toBeVisible();
+  await expect(page.locator("form input, form select")).toHaveCount(0);
+  await expect(page.locator("main")).not.toContainText(account.email);
+  await expect(page.getByRole("link", { name: "アカウントを作成" })).toHaveAttribute("href", "/signup?flow=original");
+  await expect(page.getByRole("link", { name: "アカウントを復旧" })).toHaveAttribute("href", "/recovery?flow=original");
+  expect(await page.evaluate(() => [localStorage.getItem("flint.loginEmails"), localStorage.getItem("unrelated")]))
+    .toEqual([null, "keep"]);
   await fits(page);
-  await page.getByRole("button", { name: "候補から削除" }).click();
-  await expect(field).toHaveValue("");
-  await page.getByRole("button", { name: "別のメールアドレスを入力" }).click();
-  await expect(page.getByRole("checkbox")).not.toBeChecked();
-  await field.fill("unverified@example.net");
-  await page.getByRole("checkbox").check();
+  await page.screenshot({ path: testInfo.outputPath("choose-passkey.png") });
+  expect(sent).toHaveLength(0);
   await submit.click();
-  await expect.poll(() => sent.length).toBe(2);
-  await page.getByRole("button", { name: "保存済みのアドレスから選択" }).click();
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("flint.loginEmails")!))).toEqual(emails.slice(0, 4));
-  expect(requests.every(url => !url.includes("@") && !url.includes("%40"))).toBeTruthy();
-  await page.reload();
-  await expect(field.locator("option")).toHaveCount(5);
+  await expect(page.getByRole("alert")).toContainText("別のパスキー");
+  expect(sent).toEqual([{ mode: "login" }]);
+  await expect(page).toHaveURL("/login?flow=original&select=1");
 });
 
 test("unreadable or blocked storage still permits login without an email", async ({ page }) => {
@@ -364,7 +654,8 @@ test("unreadable or blocked storage still permits login without an email", async
     await route.fulfill({ status: 401, json: {} });
   });
   await page.goto("/login");
-  await expect(page.getByRole("checkbox")).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
+  await expect(page.locator("form input, form select")).toHaveCount(0);
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(page.getByRole("alert")).toContainText("Try another passkey");
   expect(sent).toEqual([{ mode: "login" }]);
@@ -426,16 +717,16 @@ test("mail settings keep credentials private when editing a relay", async ({ pag
   const login = page.getByRole("combobox", { name: "Authentication", exact: true });
   const client = page.locator("select[name=client_cert_action]");
   const ca = page.locator("input[name=ca_pem]");
+  const workspace = page.getByRole("button", { name: "Use Google Workspace SMTP Relay" });
+  const username = page.getByLabel("Username", { exact: true });
+  const password = page.getByLabel("New SMTP password");
+  const submitted: string[] = [];
+  page.on("request", req => { if (req.method() === "POST") submitted.push(req.url()); });
   await expect(client).toHaveValue("keep");
   await expect(ca).toHaveValue("");
   await expect(save).toBeEnabled();
   await page.screenshot({ path: testInfo.outputPath("mail-settings.png"), fullPage: true });
   await page.setViewportSize({ width: 320, height: 680 });
-  for (const lang of ["ja", "fr", "es", "en"]) {
-    await page.locator("select[data-language]").selectOption(lang);
-    await expect(page.locator("html")).toHaveAttribute("lang", lang);
-    await fits(page);
-  }
   await page.getByLabel("Port", { exact: true }).fill("2525");
   await expect(save).toBeDisabled();
   await login.selectOption("replace");
@@ -451,12 +742,39 @@ test("mail settings keep credentials private when editing a relay", async ({ pag
   await expect(save).toBeDisabled();
   await client.selectOption("replace");
   await login.selectOption("replace");
-  await page.getByLabel("New SMTP password").fill("discard-on-preset");
-  await page.locator("input[name=client_key_pem]").setInputFiles({
-    name: "key.pem", mimeType: "text/plain", buffer: Buffer.from("discard-on-preset"),
-  });
+  await password.fill("discard-on-preset");
+  for (const name of ["client_cert_pem", "client_key_pem"]) {
+    await page.locator(`input[name=${name}]`).setInputFiles({
+      name: name + ".pem", mimeType: "text/plain", buffer: Buffer.from("discard-on-preset"),
+    });
+  }
   await fits(page);
 
+  await page.getByLabel("Sender name").fill("Updated name");
+  await workspace.click();
+  await expect(page.getByLabel("SMTP host")).toHaveValue("smtp-relay.gmail.com");
+  await expect(page.getByLabel("Port", { exact: true })).toHaveValue("587");
+  await expect(page.locator("select[name=tls_mode]")).toHaveValue("starttls");
+  await expect(page.locator("select[name=minimum_tls]")).toHaveValue("1.2");
+  await expect(page.locator("select[name=trust]")).toHaveValue("system");
+  await expect(page.locator("select[name=auth_method]")).toHaveValue("plain");
+  await expect(page.getByLabel("From address")).toHaveValue("notice@example.org");
+  await expect(page.getByLabel("Sender name")).toHaveValue("Updated name");
+  await expect(login).toHaveValue("replace");
+  await expect(username).toHaveValue("");
+  await expect(password).toHaveValue("");
+  await expect(client).toHaveValue("clear");
+  await expect(page.locator("input[type=file]")).toHaveCount(0);
+  await expect(page.getByText(/relay rules/)).toBeVisible();
+  await expect(page.getByText(/Check delivery separately/)).toBeVisible();
+  for (const lang of ["ja", "fr", "es", "en"]) {
+    await page.locator("select[data-language]").selectOption(lang);
+    await expect(page.locator("html")).toHaveAttribute("lang", lang);
+    await expect(page.getByRole("button", { name: /Google Workspace SMTP Relay/ })).toBeVisible();
+    await fits(page);
+  }
+  await username.fill("relay-user@example.net");
+  await password.fill("discard-on-gmail");
   await page.getByRole("button", { name: "Use Gmail settings" }).click();
   await expect(page.getByLabel("SMTP host")).toHaveValue("smtp.gmail.com");
   await expect(page.getByLabel("Port", { exact: true })).toHaveValue("587");
@@ -472,8 +790,17 @@ test("mail settings keep credentials private when editing a relay", async ({ pag
   await expect(page.getByText(/Google app password/)).toBeVisible();
   await page.getByLabel("From address").fill("mailbox@example.org");
   await expect(page.getByLabel("Username", { exact: true })).toHaveValue("mailbox@example.org");
-  await page.getByLabel("New SMTP password").fill("discard-on-host-change");
+  await password.fill("discard-on-workspace");
+  await workspace.click();
+  await expect(username).toHaveValue("");
+  await expect(password).toHaveValue("");
+  await expect(page.getByText(/Google app password/)).toHaveCount(0);
+  await username.fill("mailbox@example.org");
+  await page.getByLabel("From address").fill("alerts@example.org");
+  await expect(username).toHaveValue("mailbox@example.org");
+  await password.fill("discard-on-host-change");
   await page.getByLabel("SMTP host").fill("different.example.org");
-  await expect(page.getByLabel("New SMTP password")).toHaveValue("");
+  await expect(password).toHaveValue("");
+  expect(submitted).toEqual([]);
   await fits(page);
 });

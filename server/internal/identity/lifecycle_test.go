@@ -126,7 +126,7 @@ func (f *lifecycle) begin(mode, sid, grant, proof string) string {
 
 func (f *lifecycle) finish(sid, challenge, id, key string) (identity.Result, error) {
 	b, _ := json.Marshal(assertion{id, key})
-	return f.s.FinishPasskey(f.ctx, sid, challenge, b)
+	return f.s.FinishPasskey(f.ctx, sid, challenge, b, nil)
 }
 
 func (f *lifecycle) signup(email, key string) string {

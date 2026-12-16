@@ -241,7 +241,6 @@ func (s *Service) authorizeEdit(tx *Tx, raw, proof string) (*Session, *Account, 
 
 type ceremony struct {
 	Mode, History, Account, Revision, Session, GrantKey string
-	LoginBinding                                        string `json:",omitempty"`
 	Expires                                             time.Time
 	State                                               json.RawMessage
 }
@@ -251,29 +250,6 @@ type Options struct {
 }
 
 func (s *Service) BeginPasskey(ctx context.Context, mode, raw, authorization, proof string) (Options, error) {
-	return s.beginPasskey(ctx, mode, raw, authorization, proof, "")
-}
-
-// BeginLogin starts a discoverable assertion even when an address was given.
-// Neither an account nor a credential list is selected at this point.
-func (s *Service) BeginLogin(ctx context.Context, email string) (Options, error) {
-	if email != "" {
-		canonical, err := address(email)
-		if err != nil {
-			return Options{}, err
-		}
-		email = canonical
-	}
-	return s.beginPasskey(ctx, "login", "", "", "", email)
-}
-
-func (s *Service) loginBinding(challenge, email string) string {
-	// privateKey prefixes the output. Separate the MAC input as well so
-	// neither the address index nor another ceremony has the same digest.
-	return s.privateKey("login-email", "login-email\x00"+challenge+"\x00"+email)
-}
-
-func (s *Service) beginPasskey(ctx context.Context, mode, raw, authorization, proof, loginEmail string) (Options, error) {
 	tx := s.Begin(ctx)
 	c := ceremony{Mode: mode, History: s.History, Expires: s.Now().Add(s.ChallengeTTL)}
 	var sess *Session
@@ -325,12 +301,6 @@ func (s *Service) beginPasskey(ctx context.Context, mode, raw, authorization, pr
 	if err != nil {
 		return Options{}, err
 	}
-	if loginEmail != "" {
-		// Older readers must reject this ceremony, not silently run an
-		// unconstrained login when they do not understand the binding.
-		c.Mode = "login-email"
-		c.LoginBinding = s.loginBinding(handle, loginEmail)
-	}
 	tx.Before(c.Expires)
 	if err = tx.Create(Key("challenge", handle), c, c.Expires); err != nil {
 		return Options{}, err
@@ -371,9 +341,9 @@ func (s *Service) enrollment(tx *Tx, k, mode string) (*grant, *Account, error) {
 	return g, a, nil
 }
 
-type Result struct{ Session, Proof, Email string }
+type Result struct{ Session, Proof string }
 
-func (s *Service) FinishPasskey(ctx context.Context, raw, challenge string, response json.RawMessage) (out Result, resultErr error) {
+func (s *Service) FinishPasskey(ctx context.Context, raw, challenge string, response json.RawMessage, initial *InitialProfile) (out Result, resultErr error) {
 	tx := s.Begin(ctx)
 	k := Key("challenge", challenge)
 	var c ceremony
@@ -384,13 +354,8 @@ func (s *Service) FinishPasskey(ctx context.Context, raw, challenge string, resp
 	if !ok || c.History != s.History || !s.Now().Before(c.Expires) {
 		return Result{}, ErrUnauthorized
 	}
-	if c.Mode == "login-email" {
-		if c.LoginBinding == "" {
-			return Result{}, ErrUnauthorized
-		}
-		c.Mode = "login"
-	} else if c.LoginBinding != "" {
-		return Result{}, ErrUnauthorized
+	if initial != nil && c.Mode != "signup" {
+		return Result{}, ErrInvalid
 	}
 	if c.Mode == "login" && s.OnLogin != nil {
 		defer func() { s.OnLogin(resultErr == nil) }()
@@ -449,9 +414,6 @@ func (s *Service) FinishPasskey(ctx context.Context, raw, challenge string, resp
 		if !matched {
 			return Result{}, ErrUnauthorized
 		}
-		if c.LoginBinding != "" && !hmac.Equal([]byte(c.LoginBinding), []byte(s.loginBinding(challenge, a.Email))) {
-			return Result{}, ErrUnauthorized
-		}
 		if err = s.save(tx, a, ""); err != nil {
 			return Result{}, err
 		}
@@ -462,15 +424,15 @@ func (s *Service) FinishPasskey(ctx context.Context, raw, challenge string, resp
 		}
 	} else {
 		err = s.register(tx, a, c.Mode, cred)
+		if err == nil && initial != nil {
+			err = initial.create(tx, a.ID)
+		}
 	}
 	if err != nil {
 		return Result{}, err
 	}
 	if err = tx.Commit(); err != nil {
 		return Result{}, err
-	}
-	if c.Mode == "login" {
-		result.Email = a.Email
 	}
 	return result, nil
 }

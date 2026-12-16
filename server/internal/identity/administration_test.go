@@ -74,7 +74,7 @@ func TestConcurrentInitialEnrollment(t *testing.T) {
 	for i, b := range pending {
 		go func() {
 			assertion, _ := json.Marshal(assertion{b.ID, fmt.Sprintf("cred%d", i)})
-			_, err := f.s.FinishPasskey(f.ctx, "", starts[i], assertion)
+			_, err := f.s.FinishPasskey(f.ctx, "", starts[i], assertion, &identity.InitialProfile{Locale: "ja-JP"})
 			done <- attempt{i, err}
 		}()
 	}
@@ -92,6 +92,11 @@ func TestConcurrentInitialEnrollment(t *testing.T) {
 	}
 	if winner < 0 {
 		t.Fatal("bootstrap was never completed")
+	}
+	for i, b := range pending {
+		if f.exists(identity.Key("profile", b.ID)) != (i == winner) {
+			t.Fatal("only the activated administrator can have an initial profile")
+		}
 	}
 	_, err = f.s.BeginPasskey(f.ctx, "signup", "", pending[1-winner].Grant, "")
 	f.rejected(err)

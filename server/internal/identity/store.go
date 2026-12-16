@@ -2,6 +2,7 @@
 package identity
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -100,12 +101,16 @@ func (t *Tx) Put(k string, v any, expires time.Time) error {
 	if !ok {
 		return ErrConflict
 	}
-	data, err := json.Marshal(v)
-	if err != nil {
+	// These records never enter HTML. Avoid expanding each &, < or > into
+	// six bytes before encryption, especially in full-size translations.
+	var data bytes.Buffer
+	enc := json.NewEncoder(&data)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
 		return err
 	}
 	op.Kind = "put"
-	op.Data = data
+	op.Data = bytes.TrimSpace(data.Bytes())
 	op.Expires = expires
 	return nil
 }

@@ -67,6 +67,18 @@ func New(s *identity.Service, protocol Protocol, webDir, operator string) (http.
 		}
 		reply(w, http.StatusOK, settings)
 	})
+	mux.HandleFunc("GET /api/terms", func(w http.ResponseWriter, r *http.Request) {
+		tx := s.Begin(r.Context())
+		view, err := s.Terms(tx)
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, view.Terms)
+	})
 	mux.HandleFunc("GET /api/language", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]string{"language": identity.Language(r.Context())})
 	})
@@ -122,7 +134,9 @@ func spa(mux *http.ServeMux, dir string) error {
 	if err != nil {
 		return errors.New("web bundle unavailable")
 	}
-	rules := "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self'"
+	// Profile previews are explicit image loads. SPA navigation shares the
+	// document policy, including its same-origin limit on all API requests.
+	rules := "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; img-src 'self' https:; script-src 'self'"
 	for _, match := range inlineScript.FindAllSubmatch(data, -1) {
 		if len(match[1]) == 0 {
 			continue
@@ -135,7 +149,7 @@ func spa(mux *http.ServeMux, dir string) error {
 		w.Header().Set("Content-Security-Policy", rules)
 		_, _ = w.Write(data)
 	}
-	for _, route := range []string{"/{$}", "/login", "/signup", "/recovery", "/verify-email", "/consent", "/account", "/account/profile", "/account/passkeys", "/account/apps", "/logout", "/setup", "/admin", "/admin/users", "/admin/users/{id}", "/admin/clients", "/admin/sectors", "/admin/administrators", "/admin/audit", "/admin/system", "/admin/appearance", "/admin/mail", "/admin/smtp", "/admin/keys"} {
+	for _, route := range []string{"/{$}", "/login", "/signup", "/recovery", "/verify-email", "/consent", "/account", "/account/profile", "/account/passkeys", "/account/apps", "/logout", "/setup", "/admin", "/admin/users", "/admin/users/{id}", "/admin/clients", "/admin/sectors", "/admin/administrators", "/admin/audit", "/admin/system", "/admin/appearance", "/admin/mail", "/admin/smtp", "/admin/terms", "/admin/keys"} {
 		mux.HandleFunc("GET "+route, page)
 	}
 	file := func(w http.ResponseWriter, r *http.Request) {
@@ -322,35 +336,34 @@ func (h *server) passkey(w http.ResponseWriter, r *http.Request, path, raw strin
 	if path == "passkeys/begin" {
 		var p struct {
 			Mode, Grant, Proof string
-			Email              json.RawMessage
 		}
 		if !oidc.StrictJSON(body, &p) {
 			return nil, identity.ErrInvalid
-		}
-		// A duplicate or null email must not silently disable a binding.
-		if p.Email != nil {
-			var email *string
-			if p.Mode != "login" || json.Unmarshal(p.Email, &email) != nil || email == nil {
-				return nil, identity.ErrInvalid
-			}
-			return h.s.BeginLogin(r.Context(), *email)
 		}
 		return h.s.BeginPasskey(r.Context(), p.Mode, raw, p.Grant, p.Proof)
 	}
 	var p struct {
 		Challenge  string
 		Credential json.RawMessage
+		Initial    *struct {
+			Locale, Zoneinfo any
+		} `json:"initial_profile"`
 	}
 	if !oidc.StrictJSON(body, &p) {
 		return nil, identity.ErrInvalid
 	}
-	out, err := h.s.FinishPasskey(r.Context(), raw, p.Challenge, p.Credential)
+	var initial *identity.InitialProfile
+	if p.Initial != nil {
+		initial = &identity.InitialProfile{}
+		initial.Locale, _ = p.Initial.Locale.(string)
+		initial.Zoneinfo, _ = p.Initial.Zoneinfo.(string)
+	}
+	out, err := h.s.FinishPasskey(r.Context(), raw, p.Challenge, p.Credential, initial)
 	if err != nil {
 		return nil, err
 	}
 	if out.Session != "" {
 		session(w, out.Session)
-		return map[string]string{"email": out.Email}, nil
 	}
 	if out.Proof != "" {
 		return map[string]string{"proof": out.Proof}, nil

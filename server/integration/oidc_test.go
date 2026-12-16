@@ -179,4 +179,5 @@ func TestFlashlightOIDC(t *testing.T) {
 	info(a, token(redeem(b, authorize(a))), 200)
 
 	t.Run("Appearance", func(t *testing.T) { checkAppearance(t, service, peer) })
+	t.Run("Terms", func(t *testing.T) { checkTerms(t, service, peer) })
 }

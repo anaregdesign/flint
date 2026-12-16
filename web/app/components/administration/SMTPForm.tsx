@@ -1,4 +1,4 @@
-import { Fingerprint, Mail, RotateCcw } from "lucide-react";
+import { Building2, Fingerprint, Mail, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { Form } from "react-router";
 import type { SMTPSettings } from "~/lib/client/infrastructure/api/smtp";
@@ -7,6 +7,8 @@ import { mailText } from "~/lib/client/usecase/mailText";
 import { maxPEMBytes } from "~/lib/client/usecase/smtp";
 import { Submit } from "../shared/Submit";
 import styles from "./SMTPForm.module.css";
+
+const presetHosts = { gmail: "smtp.gmail.com", workspace: "smtp-relay.gmail.com" };
 
 function PEMInput({ name, label, required = true, onSelect }: {
   name: string; label: string; required?: boolean; onSelect?: (selected: boolean) => void;
@@ -41,7 +43,8 @@ export function SMTPForm({ saved }: { saved: SMTPSettings }) {
   const [client, setClient] = useState(saved.hasClientCert ? "keep" : "clear");
   const [revision, setRevision] = useState(0);
 
-  const gmail = host.trim().toLowerCase() === "smtp.gmail.com";
+  const relay = host.trim().toLowerCase();
+  const gmail = relay === presetHosts.gmail;
   const sameRelay = host.trim() === saved.host && Number(port) === saved.port;
   const canKeepCA = sameRelay && saved.trust === "custom";
   const changed = !sameRelay || tlsMode !== saved.tlsMode || trust !== saved.trust || newCA;
@@ -50,14 +53,14 @@ export function SMTPForm({ saved }: { saved: SMTPSettings }) {
   // Discard unsubmitted credentials when the destination or trust changes.
   const credentialKey = JSON.stringify([host, port, tlsMode, trust, revision]);
 
-  function applyGmail() {
-    setHost("smtp.gmail.com");
+  function applyPreset(preset: keyof typeof presetHosts) {
+    setHost(presetHosts[preset]);
     setPort("587");
     setTLSMode("starttls");
     setMinimum("1.2");
     setTrust("system");
     setNewCA(false);
-    setUser(from);
+    setUser(preset === "gmail" ? from : "");
     setMethod("plain");
     setMode("replace");
     setClient("clear");
@@ -84,12 +87,16 @@ export function SMTPForm({ saved }: { saved: SMTPSettings }) {
           <p>{labels.fallback}</p>
         </section>
         <section className="admin-record">
-          <div className="admin-heading">
-            <h2>{labels.connection}</h2>
-            <button type="button" className="secondary" onClick={applyGmail}>
+          <h2>{labels.connection}</h2>
+          <div className="admin-actions">
+            <button type="button" className="secondary" onClick={() => applyPreset("gmail")}>
               <Mail size={17} aria-hidden />{labels.gmail}
             </button>
+            <button type="button" className="secondary" onClick={() => applyPreset("workspace")}>
+              <Building2 size={17} aria-hidden />{labels.workspace}
+            </button>
           </div>
+          {relay === presetHosts.workspace && <p>{labels.workspaceHint}</p>}
           <div className={styles.endpoint}>
             <label>{labels.host}
               <input name="host" value={host} onChange={e => setHost(e.target.value)} maxLength={253}
@@ -183,6 +190,7 @@ export function SMTPForm({ saved }: { saved: SMTPSettings }) {
           {changedClient && <p className="danger" role="alert">{labels.changedClient}</p>}
           {saved.hasClientCert && client === "clear" && <p className="danger">{labels.clearClientHint}</p>}
         </section>
+        <p>{labels.deliveryHint}</p>
         <div className="admin-actions">
           <Submit name="intent" value="save" disabled={changedLogin || changedClient} pending="Verifying…">
             <Fingerprint size={19} aria-hidden />{t("Verify and save")}

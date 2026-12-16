@@ -58,16 +58,20 @@ An email address is the only personal detail the user must enter at signup. The 
 | Pending signup | Opaque account ID, proposed address and provisioning role until activation or expiry. Public signup always creates an ordinary account. |
 | Active or suspended account | Opaque account ID, current verified email, account status, Flint administrator flag, security epoch and current credential references. Derive email verification from activation and verified address changes. |
 | Passkeys | An opaque WebAuthn user handle and the credential records needed for verification, including credential IDs and public keys. Private keys, biometrics and device PINs stay outside Flint. [WebAuthn credential record](https://www.w3.org/TR/webauthn-3/#credential-record) |
-| Optional profile | Only values explicitly supplied by the account holder for the four fields below. Omit unset fields and remove the profile when its last value is cleared. |
+| Optional profile | Only the four fields below, supplied by the account holder or initialized as specified at activation. Omit unset fields and remove the profile when its last value is cleared. |
 | Related records | Pairwise bindings and non-reuse reservations, applicable client consent, time-limited authorization state, and the audit and recovery evidence required below. |
 
 ### Optional profile
 
-Support `nickname` for display, `picture` as a user-supplied HTTPS URL only, `locale` as a language tag and `zoneinfo` as a time zone name. Do not fetch or store image bytes. Validate values before saving. Clearing a field or submitting an empty string removes the field. Never derive defaults from the mailbox, browser or device. Never use a profile value for login, account linking or ownership.
+Support `nickname` for display, `picture` as a user-supplied HTTPS URL only, `locale` as a language tag and `zoneinfo` as a time zone name. The server never fetches or stores image bytes. Validate values before saving. Clearing a field or submitting an empty string removes the field. Never derive defaults from the mailbox. Never use a profile value for login, account linking or ownership.
 
 [Issue #41](https://github.com/anaregdesign/flint/issues/41) retires `preferred_username`. Reject edits to this field. Exclude it from self-service and administrator views, discovery, consent and UserInfo, including under previously issued tokens. Remove the stored value on the next successful self read or profile write. Delete the record when no values remain. See [legacy registrations](client-administration.md#retiring-preferred_username).
 
-The editor offers searchable language tags and IANA time zones. Match a language by tag, native or localized name and a zone by city or current UTC offset. Store the selected identifier. An offset changes with daylight saving and cannot identify a zone. Preserve valid existing values that are outside the offered choices. Selection is optional and independent of the four interface languages.
+[Issue #47](https://github.com/anaregdesign/flint/issues/47) allows the browser completing the first passkey to send optional `initial_profile` fields `locale` and `zoneinfo` in `POST /api/passkeys/finish` for signup and administrator setup. Explain the automatic settings and how to edit or clear them. Select the first valid canonical BCP 47 tag from `navigator.languages`, then try `navigator.language`. Use the IANA time zone reported by `Intl.DateTimeFormat`. Validate each independently on the server, ignoring missing or unusable hints. Store only the resulting fields at activation, skipping an empty profile. Never reinitialize an existing account, including on recovery, added passkeys, language changes or login. Do not retain a preference list or other device data.
+
+The editor offers searchable language tags and IANA time zones. Group regional variants under their primary language for browsing, with search and access to specific variants. Match a language by tag, native or localized name and a zone by city or current UTC offset. Store the selected identifier. An offset changes with daylight saving and cannot identify a zone. Preserve valid existing values that are outside the offered choices. Selection is optional and independent of the four interface languages.
+
+Show a stable geometric SVG in the profile editor. Derive the private self-service `avatar_seed` from the random account ID allocated at registration using a domain-separated keyed digest. The same rule covers existing accounts without a migration. Render fixed shapes and colors locally. Never use a personal claim or expose the seed or generated image as `picture` or another OIDC claim. Preview a supplied HTTPS address only on explicit request from the browser without a referrer. Keep the local icon available on failure or removal.
 
 Do not collect legal names, birth dates, gender, phone numbers, postal addresses or biographies. Applications own their public handles, bylines, permissions and content. They may use approved profile values as initial suggestions. Changes in Flint do not overwrite an application's own profile.
 
@@ -80,15 +84,21 @@ Do not collect legal names, birth dates, gender, phone numbers, postal addresses
 
 ## Authentication and disclosure
 
-### Optional email at passkey sign-in
+### Registration terms
 
-[Issue #34](https://github.com/anaregdesign/flint/issues/34) lets a user choose a saved address, type an address or leave it blank. In every case the user selects a passkey through the authenticator. Browser suggestions confer no authority.
+[Issue #48](https://github.com/anaregdesign/flint/issues/48) makes the issuer's [multilingual terms](administration.md#registration-terms) available before requesting a signup email and before enrolling the first passkey, including setup. Show a summary of service use, security and operational email, with the full text available on the same page. Follow the [display language](localization.md#registration-terms). Reading, retrying or changing language must preserve form state, grants and pending OIDC transactions without triggering any action. On lookup failure show an error and retry, without substituting another edition. Wait for the terms before ordinary signup proceeds. Keep first-administrator setup possible during a lookup failure.
 
-1. Only `mode=login` accepts an optional `email` in the JSON body of `POST /api/passkeys/begin`. Omission and the empty string preserve discoverable sign-in without an address check. Validate a nonempty address using the [registration rules](#registration-and-credentials). Reject invalid addresses, duplicate fields and non-string email values with HTTP 400. For a valid address bind a keyed digest of the challenge handle and canonical address to the short-lived login challenge. Keep the raw address out of the challenge. Do not look up an account or return `allowCredentials` at login start. The options must be independent of the address and its registration status.
-2. At `POST /api/passkeys/finish` identify the account through the assertion. Require an active account and verify its registered passkey. Then compare any stored binding against the same challenge handle and the account's current verified email. A mismatch returns the generic HTTP 401 authentication failure and leaves the prior session unchanged. Never substitute another account or trust a replacement address from the browser.
-3. Only after a confirmed login commit, set the new session cookie and return the account's canonical address as the `email` field of the same-origin JSON response, even if the user left the field blank. This grants no new OIDC scopes, claims or consent.
+Displaying terms neither records acceptance nor authorizes disclosure. Keep recovery, email changes and consent separate. This feature sends no new messages.
 
-Offer an initially unchecked choice to save the address in this browser. Only with explicit opt-in and a successful response may the UI add the returned address to local storage for this origin. Keep up to five distinct addresses, most recently saved first. Store only addresses. Users can remove individual entries without changing the account or session. Treat stored values as untrusted and keep sign-in available when storage fails. Populate the list locally without a server query. Keep suggestions and submitted addresses out of URLs.
+### Passkey sign-in
+
+[Issue #45](https://github.com/anaregdesign/flint/issues/45) retires email selection for direct and OIDC login.
+
+1. Send only `{"mode":"login"}` to `POST /api/passkeys/begin` for ordinary sign-in. Reject the retired `email` field with HTTP 400 even when empty or null. Request a discoverable passkey with user verification and no credential list or account lookup.
+2. At `POST /api/passkeys/finish`, the verified assertion selects the active account. Reject a retired `login-email` challenge with the generic authentication failure. Do not ignore the old restriction. Restart login from the updated page.
+3. Only after a confirmed commit replace the session cookie and return an empty JSON object. Cancellation or rejection leaves the prior session in place. This does not change email verification, scopes, claims or consent.
+
+The login page removes only the obsolete `flint.loginEmails` storage key on a best-effort basis. Never read or save address suggestions. Login must work when storage is unavailable. Upgrade the Web app and server together, as described in [operations](operations.md).
 
 ### Browser flow
 
@@ -140,8 +150,8 @@ The reference is [Flashlight v0.10.0](https://github.com/anaregdesign/flashlight
 
 | Decision | Changes and guards in one batch |
 | --- | --- |
-| Activate or edit an account | Consume applicable one-use evidence, guard the account version, change ownership keys and credential reservations as needed, and write the account and audit event. |
-| Complete passkey login | Consume the current challenge, guard the active account version used to verify the assertion and any email binding, update the credential, replace any prior session and create the new session together. |
+| Activate or edit an account | Consume applicable one-use evidence, guard the account version, change ownership keys and credential reservations as needed, and write the account and audit event. On activation alone create any nonempty initial profile in this same batch. |
+| Complete passkey login | Consume the current challenge, guard the active account version used to verify the assertion, update the credential, replace any prior session and create the new session together. |
 | Allocate a subject | Guard the active account and client registration. Create both the (account, sector) binding and the reverse subject reservation if absent. Reread the winning binding after a conflict. Keep both logical reservations permanently, including retired identifiers. |
 | Consume an email link | Check the presented digest, stored purpose and original account or pending signup version. Delete the exact live link and create a fresh, purpose-bound enrollment or change authorization. Verify the original address, account or pending signup and version again on completion. |
 | Recover | Delete the recovery authorization, guard and replace the account at the version bound to that authorization, reserve the new credential, advance the epoch and record notification intent and audit event. |
@@ -149,6 +159,7 @@ The reference is [Flashlight v0.10.0](https://github.com/anaregdesign/flashlight
 | Revoke on confirmed code replay | Read the spent record by key, validate the request bindings and guard that record while deleting the exact live token version. Reconcile any uncertain outcome. |
 | Read UserInfo | Guard the token, account, client and subject binding and all consent and profile records used, including absence where relevant. A read-only check batch needs no mutation receipt. Discard the result on conflict or uncertain validation. |
 | Edit a profile | Guard the active account and profile version or create the profile if absent. Remove cleared fields. Guard deletion of an empty profile against concurrent edits. |
+| Publish or reset registration terms | Guard the deployment, live administrator, session, fresh proof and current record or observed absence. Consume the proof, replace the whole edition under a fresh revision and record the audit event. |
 | Change issuer appearance | Guard the deployment, live administrator, session, fresh proof and existing settings or observed absence. Consume the proof, replace both settings, advance the revision and record the audit event. |
 | Suspend or reinstate | Guard the account, change its status and applicable epoch and record the audit event. |
 | Change mail settings | Guard deployment, administrator, session, proof and settings version or absence. Commit the proof consumption, sealed settings (including SMTP trust and client credentials) or reset marker, audit and receipt together. Keep passwords, certificate material and keys out of the administrative projection. |
@@ -166,7 +177,7 @@ Never reissue a consumed grant key, a retired credential ID or an expired token 
 
 [Issue #23](https://github.com/anaregdesign/flint/issues/23) adds four normative sections. These are part of this contract.
 
-- [Administration](administration.md) defines first administrator activation, protected role transitions, account controls, issuer appearance, mail settings and monitoring. User-facing account events preserve role. Administrator actions require independent current authorization and every administrative write from the browser requires fresh passkey evidence.
+- [Administration](administration.md) defines first administrator activation, protected role transitions, account controls, issuer appearance, registration terms, mail settings and monitoring. User-facing account events preserve role. Administrator actions require independent current authorization and every administrative write from the browser requires fresh passkey evidence.
 - [Client administration](client-administration.md) specifies live registration, sector ownership, key visibility and durable revocation. Disablement and explicit revocation invalidate prior access tokens even after re-enablement.
 - [Administrative storage](admin-storage.md) specifies paginated discovery, guarded results, delivery retries and the initial offline roster census. Live authority always uses primary reads and version guards.
 - [Language selection](localization.md) specifies Japanese, English, Spanish and French Web and mail experiences. Protocol values, subjects and the optional profile remain independent of presentation.

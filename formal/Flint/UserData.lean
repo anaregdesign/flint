@@ -3,7 +3,8 @@ import Flint.Flow
 /-!
 The logical personal data retained for one account. The lifecycle machine
 records history for proofs. Only the projection below describes storage.
-Existing values and nonempty edits are validated values supplied by the user.
+The adapter validates the two optional browser hints independently at activation.
+Later edits supply the user's own validated values.
 -/
 namespace Flint.UserData
 
@@ -29,7 +30,7 @@ def sparse (p : Profile) : Option Profile :=
   if [Field.nickname, .picture, .locale, .zoneinfo].any
       (fun f => (p f).isSome) then some p else none
 
-theorem no_defaults (p : Profile) : sparse p = none ↔ ∀ f, p f = none := by
+theorem sparse_iff_empty (p : Profile) : sparse p = none ↔ ∀ f, p f = none := by
   constructor
   · intro h f
     cases f <;> simp [sparse] at h <;> simp_all
@@ -47,7 +48,7 @@ theorem legacy_ignored (fields : String → Option String) (v : Option String) :
 
 theorem legacy_only_removed (v : Option String) :
     sparse (project (fun key => if key = "preferred_username" then v else none)) = none := by
-  rw [legacy_ignored (fun _ => none), no_defaults]
+  rw [legacy_ignored (fun _ => none), sparse_iff_empty]
   exact fun _ => rfl
 
 theorem edit_exact (p : Profile) (field : Field) (input : Option String) :
@@ -59,7 +60,7 @@ theorem empty_clears (p : Profile) (field : Field) :
     edit p field (some "") = edit p field none ∧
     (sparse (edit p field (some "")) = none ↔ ∀ other, other ≠ field → p other = none) := by
   refine ⟨rfl, ?_⟩
-  rw [no_defaults]
+  rw [sparse_iff_empty]
   constructor
   · intro h other ne
     simpa [edit, ne] using h other
@@ -71,7 +72,7 @@ theorem empty_clears (p : Profile) (field : Field) :
 
 theorem clear_last (field : Field) (value : String) :
     sparse (edit (edit empty field (some value)) field none) = none := by
-  rw [no_defaults]
+  rw [sparse_iff_empty]
   intro f
   by_cases eq : f = field <;> simp [edit, empty, eq]
 
@@ -96,6 +97,38 @@ theorem activation_minimum {a b : Account.State} {mail key : Option Nat}
   obtain ⟨_, _, _, _, signed⟩ := Account.activation_requires_both ok
   simp [Account.canSignIn] at signed
   simp [store, signed.1, sparse, empty]
+
+/-- The generated drawing is a local presentation of the account. It
+does not initialize a picture claim. Only activation imports browser hints. -/
+def initial (locale zone : Option String) : Profile
+  | .locale => locale
+  | .zoneinfo => zone
+  | _ => none
+
+def lifecycle (a : Account.State) (p : Profile) (event : Account.Event)
+    (locale zone : Option String) : Option (Account.State × Profile) := do
+  let b ← Account.step a event
+  match event with
+  | .activate .. => pure (b, initial locale zone)
+  | .delete => pure (b, empty)
+  | _ => pure (b, p)
+
+theorem browser_fields (locale zone : Option String) :
+    initial locale zone .picture = none ∧ initial locale zone .nickname = none ∧
+    initial locale zone .locale = locale ∧ initial locale zone .zoneinfo = zone :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+theorem guarded_initialization (a b : Account.State) (p q : Profile)
+    (mail key : Option Nat) (locale zone : Option String) :
+    lifecycle a p (.activate mail key) locale zone = some (b, q) ↔
+      Account.step a (.activate mail key) = some b ∧ initial locale zone = q := by
+  cases h : Account.step a (.activate mail key) <;> simp [lifecycle, h]
+
+theorem recovery_preserves (a b : Account.State) (p : Profile)
+    (proof : Account.RecoveryProof) (key : Option Nat) (locale zone : Option String)
+    (ok : Account.step a (.recover proof key) = some b) :
+    lifecycle a p (.recover proof key) locale zone = some (b, p) := by
+  simp [lifecycle, ok]
 
 theorem deletion_minimum {a b : Account.State} (p : Profile)
     (ok : Account.step a .delete = some b) : store b p = .retired a.id := by

@@ -13,6 +13,7 @@ export async function getAccount(signal: AbortSignal) {
   }
   return {
     id: text(data.id),
+    avatarSeed: text(data.avatar_seed),
     email: text(data.email),
     admin: data.admin === true,
     profile,

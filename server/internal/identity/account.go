@@ -2,6 +2,9 @@ package identity
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/url"
 	"slices"
@@ -26,11 +29,20 @@ func WithoutRetiredClaim(names []string) []string {
 
 // Self is the browser projection. Never serialize credential material or grants.
 type Self struct {
-	ID       string              `json:"id"`
-	Email    string              `json:"email"`
-	Admin    bool                `json:"admin"`
-	Profile  map[string]string   `json:"profile"`
-	Passkeys []map[string]string `json:"passkeys"`
+	ID         string              `json:"id"`
+	Email      string              `json:"email"`
+	Admin      bool                `json:"admin"`
+	AvatarSeed string              `json:"avatar_seed"`
+	Profile    map[string]string   `json:"profile"`
+	Passkeys   []map[string]string `json:"passkeys"`
+}
+
+// The random ID becomes permanent at activation. Derive the same private
+// drawing seed for old and new accounts without adding a profile claim.
+func (s *Service) avatarSeed(id string) string {
+	mac := hmac.New(sha256.New, s.PrivacyKey)
+	mac.Write([]byte("avatar\x00" + id))
+	return hex.EncodeToString(mac.Sum(nil)[:8])
 }
 
 func (s *Service) Self(ctx context.Context, raw string) (Self, error) {
@@ -51,7 +63,7 @@ func (s *Service) readSelf(ctx context.Context, raw string) (Self, error) {
 	if err != nil {
 		return Self{}, err
 	}
-	self := Self{ID: a.ID, Email: a.Email, Admin: a.Admin, Profile: map[string]string{}}
+	self := Self{ID: a.ID, Email: a.Email, Admin: a.Admin, AvatarSeed: s.avatarSeed(a.ID), Profile: map[string]string{}}
 	for _, k := range a.Keys {
 		self.Passkeys = append(self.Passkeys, map[string]string{"id": k.ID})
 	}
@@ -71,6 +83,28 @@ func (s *Service) readSelf(ctx context.Context, raw string) (Self, error) {
 		return Self{}, err
 	}
 	return self, nil
+}
+
+// InitialProfile contains only hints from the browser that completed signup.
+// A missing or unsupported preference must not block the other one or signup.
+type InitialProfile struct {
+	Locale, Zoneinfo string
+}
+
+func (p InitialProfile) create(tx *Tx, id string) error {
+	fields := make(map[string]string, 2)
+	if p.Locale != "" && len(p.Locale) <= 64 {
+		if tag, err := language.Parse(p.Locale); err == nil && len(tag.String()) <= 64 {
+			fields["locale"] = tag.String()
+		}
+	}
+	if p.Zoneinfo != "" && validateField("zoneinfo", p.Zoneinfo) {
+		fields["zoneinfo"] = p.Zoneinfo
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	return tx.Create(Key("profile", id), fields, time.Time{})
 }
 
 func validateField(k, v string) bool {

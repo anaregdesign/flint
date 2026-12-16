@@ -1,6 +1,28 @@
+.profile-picture {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  gap: .5rem 1.25rem;
+  width: 100%;
+  justify-items: start;
+  align-items: center;
+}
+.profile-avatar {
+  width: 5rem;
+  height: 5rem;
+  overflow: hidden;
+  border-radius: 1.2rem;
+  outline: 1px solid var(--border);
+}
+.profile-avatar :is(img, svg) { width: 100%; height: 100%; object-fit: cover; }
+.profile-picture :is(small, button) { grid-column: 2; }
+.profile-picture button { font-size: .92rem; min-height: 2.6rem; }
+@media (max-width: 32rem) {
+  .profile-picture { gap: .65rem .9rem; }
+  .profile-picture :is(small, button) { grid-column: 1 / -1; }
+}
 .profile-choice { min-width: 0; }
 .choice-input { position: relative; margin-block: .45rem .2rem; }
-.choice-input svg {
+.choice-input > svg {
   position: absolute;
   top: 50%;
   right: .8rem;
@@ -9,6 +31,17 @@
   color: var(--secondary);
 }
 .choice-input input[role="combobox"] { padding-right: 2.35rem; }
+.choice-input input[name="locale"] { padding-right: 4.7rem; }
+.choice-input .choice-reset { position: absolute; top: 0; right: 2rem; height: 100%; }
+.settings .choice-input button.choice-reset { width: 2.6rem; }
+.profile-choice .choice-details {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  margin-top: .4rem;
+  font-size: .86rem;
+  font-weight: 500;
+}
 .choice-input input[aria-invalid="true"] { border-color: var(--danger); }
 .choice-input ul {
   list-style: none;

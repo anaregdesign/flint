@@ -29,7 +29,7 @@ func (a loginAssertion) Finish(_ string, account *identity.Account, _, response 
 	return account.Keys[0], nil
 }
 
-func TestOptionalLoginEmailHTTP(t *testing.T) {
+func TestDiscoverableLoginHTTP(t *testing.T) {
 	s := service(t)
 	const address = "User@example.org"
 	id := identity.Random()
@@ -67,7 +67,9 @@ func TestOptionalLoginEmailHTTP(t *testing.T) {
 		return w
 	}
 	for _, bad := range []string{
-		`{"mode":"login","email":"not-an-address"}`,
+		`{"mode":"login","email":"User@example.org"}`,
+		`{"mode":"login","email":""}`,
+		`{"mode":"login-email"}`,
 		`{"mode":"login","email":null}`,
 		`{"mode":"login","email":"User@example.org","Email":""}`,
 		`{"mode":"reauth","email":"User@example.org"}`,
@@ -84,27 +86,21 @@ func TestOptionalLoginEmailHTTP(t *testing.T) {
 			t.Fatal("missing challenge")
 		}
 		if strings.Contains(body, `"login"`) && strings.Contains(string(options.PublicKey), "allowCredentials") {
-			t.Fatal("address restricted the discoverable assertion")
+			t.Fatal("login restricted the discoverable assertion")
 		}
 		return fmt.Sprintf(`{"challenge":%q,"credential":{"valid":true}}`, options.Challenge)
 	}
-	for _, body := range []string{`{"mode":"login"}`, `{"mode":"login","email":""}`, `{"mode":"login","email":"User@EXAMPLE.ORG"}`} {
-		request := begin(body)
-		w := post("finish", request, 200)
-		response := w.Result()
-		cookies := response.Cookies()
-		response.Body.Close()
-		if strings.TrimSpace(w.Body.String()) != `{"email":"User@example.org"}` || len(cookies) != 1 || cookies[0].Name != identity.SessionCookie || !cookies[0].Secure || !cookies[0].HttpOnly {
-			t.Fatal("unexpected login projection or session cookie")
-		}
-		sid = cookies[0].Value
-		post("finish", request, 401)
+	request := begin(`{"mode":"login"}`)
+	w := post("finish", request, 200)
+	response := w.Result()
+	cookies := response.Cookies()
+	response.Body.Close()
+	if strings.TrimSpace(w.Body.String()) != `{}` || len(cookies) != 1 || cookies[0].Name != identity.SessionCookie || !cookies[0].Secure || !cookies[0].HttpOnly {
+		t.Fatal("unexpected login projection or session cookie")
 	}
-	mismatch := post("finish", begin(`{"mode":"login","email":"other@example.org"}`), 401)
-	invalid := post("finish", strings.Replace(begin(`{"mode":"login","email":"User@example.org"}`), `"valid":true`, `"valid":false`, 1), 401)
-	if mismatch.Body.String() != invalid.Body.String() {
-		t.Fatal("distinguishable login rejection")
-	}
+	sid = cookies[0].Value
+	post("finish", request, 401)
+	post("finish", strings.Replace(begin(`{"mode":"login"}`), `"valid":true`, `"valid":false`, 1), 401)
 	proof := post("finish", begin(`{"mode":"reauth"}`), 200)
 	var fields map[string]string
 	if json.Unmarshal(proof.Body.Bytes(), &fields) != nil || len(fields) != 1 || fields["proof"] == "" || proof.Header().Get("Set-Cookie") != "" {

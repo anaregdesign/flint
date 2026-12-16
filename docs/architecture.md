@@ -31,7 +31,7 @@ flint/
 │   │   ├── root.tsx
 │   │   ├── routes.ts
 │   │   ├── routes/
-│   │   ├── components/{authentication,account,shared}/
+│   │   ├── components/{authentication,account,administration,shared}/
 │   │   ├── lib/client/
 │   │   │   ├── usecase/
 │   │   │   └── infrastructure/{api,browser}/
@@ -66,7 +66,7 @@ The service follows [Flashlight](https://github.com/anaregdesign/flashlight)'s d
 | Package in `server/internal` | Responsibility |
 | --- | --- |
 | `config` | Read the environment, validate values and reject arguments without logging input. |
-| `identity` | Own account and credential rules, profiles, subject reservations, sessions, withdrawal, recovery, enrollment grants and the interfaces required by these use cases. Keep HTTP and SDK types outside this package. |
+| `identity` | Own account and credential rules, profiles, subject reservations, sessions, withdrawal, recovery, enrollment grants and issuer settings such as registration terms. Keep HTTP and SDK types outside this package. |
 | `oidc` | Manage approved clients, sectors and consent. Validate protocol requests, implement Discovery, authorization, token exchange, UserInfo, JWT signing and JWKS publication. Delegate identity decisions to `identity`. |
 | `webauthn` | Validate registration and assertion evidence for passkeys. |
 | `flashlightstore` | Implement identity persistence through the Flashlight Go SDK. Own document encodings, guarded operations and storage error mapping. |
@@ -89,6 +89,11 @@ Resolve the database name in `config` and bind one `sdk.Database` in `flashlight
 Use Bun and React Router Framework Mode in SPA mode (`ssr: false`) with the [React Router architecture](https://github.com/anaregdesign/react-router-clean-architecture). Keep route modules for login, signup, email verification, recovery, consent, account, profile and passkeys thin. Delegate browser interactions from `clientLoader` and `clientAction` to client use cases. Isolate API calls and browser APIs such as WebAuthn under `lib/client/infrastructure`. Go makes all authorization decisions.
 
 The root multi-stage Dockerfile builds the browser assets with Bun and the binary with Go. Ship both in one image with the Flint executable as its sole entry point. Go serves them from the same origin. Reserve OIDC endpoints, `/.well-known/`, API routes and probes before matching UI navigation. Only recognized UI routes may fall back to the SPA document. An unknown API path or missing asset must retain its HTTP error.
+
+- **Sign-in.** Direct sign-in and OIDC account selection share a discoverable passkey prompt. The issuer verifies the selected credential before replacing the session. Sign-in never queries accounts by email.
+- **Registration.** Only completion of the first passkey for signup or administrator setup can supply `initial_profile`. The server independently validates `locale` and `zoneinfo` and commits any valid preferences with activation. Recovery and subsequent passkeys leave them alone.
+- **Profile pictures.** The authenticated account response includes a stable drawing seed derived from the random account ID with a keyed digest. The browser renders a geometric SVG locally. For an explicit picture preview the browser requests the HTTPS URL directly with `no-referrer`. The SPA Content Security Policy permits `img-src 'self' https:`. The image host sees the browser request. Flint stores only the optional URL and never fetches the image on the server.
+- **Registration terms.** Public `GET /api/terms` supplies the published translations and fallback language. An empty publication selects the [bundled templates](../web/app/lib/client/usecase/standardTerms.ts). The Web UI offers a retry on read failure. `GET /api/admin/terms` additionally returns a version. `POST /api/admin/terms` checks that version and a fresh administrator proof, then commits the full publication and audit event together. [Publishing and reset](operations.md#publish-registration-terms) are independent of OIDC consent.
 
 Use Compose for local integration and Kubernetes for replicated deployments. Replicas share pending flows, sessions, grants, consent and permanent allocations. A browser can continue on any healthy replica without sticky sessions. Deployments must pass [the same environment settings](configuration.md) to each replica.
 
@@ -120,6 +125,7 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 | --- | --- |
 | `Startup` | Test database selection, environment parsing and diagnostics in `config`, then check process startup in `cmd/flint`. |
 | `Account`, `Identity`, `UserData` | Exercise lifecycle, pairwise subjects, minimal storage and claim disclosure in `identity`. |
+| `Login` | Check discoverable assertions, account selection and session preservation after failure in `identity`, `httpserver` and Playwright. |
 | `UserInfo` | Check token lookup, current registration, per-client consent and replay revocation across `identity`, `oidc` and `flashlightstore`. |
 | `Session` | Check prompts, consent and both deadlines in `identity` and `oidc`. |
 | `Allocation`, `Apply` | Exercise database isolation, guards, contention and reservations in `identity` and `flashlightstore`. |
@@ -128,5 +134,6 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 | `Administration`, `AdminStorage` | Exercise first activation, concurrent administrator changes, session invalidation, encrypted pagination, audit and retry in `identity` and `httpserver`. |
 | `ClientAdmin` | Check live registration, sector continuity, one-time secrets and revocation in `oidc` and across replicas. |
 | `Localization` | Check negotiation in `httpserver`, queue retention in `identity`, MIME messages in `mail` and browser switching in Playwright. |
+| `Terms` | Check concurrent publication and reset in `identity`, public and administrator responses in `httpserver`, and translation fallback in Playwright. |
 
 The [verification record](verification.md) explains which properties Lean proves. Run Go checks independently of the Lean audit. CI runs Go, browser, container and Lean checks separately. [Release tests](external-specification.md#operations-and-release-acceptance) also require deployment-specific evidence.
