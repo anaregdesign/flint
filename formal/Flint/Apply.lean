@@ -17,6 +17,8 @@ inductive Key where
   | spent (id : Nat)
   | token (id : Nat)
   | receipt (id : Nat)
+  | audit (operation : Nat)
+  | notification (operation : Nat)
   | reservation (id : Nat)
   | subject (account : Nat) (sector : String)
   | owner (sub : String)
@@ -38,9 +40,11 @@ structure Budget where
   rpcBytes : Nat
   hitchBytes : Nat
   expandedOps : Nat
+  maxDocumentBytes : Nat  -- largest resulting Protobuf MapValue body
 
 def fits (b : Budget) : Bool :=
-  decide (b.rpcBytes ≤ 4194304 ∧ b.hitchBytes ≤ 4194304 ∧ b.expandedOps ≤ 128)
+  decide (b.rpcBytes ≤ 4194304 ∧ b.hitchBytes ≤ 4194304 ∧ b.expandedOps ≤ 128 ∧
+    b.maxDocumentBytes ≤ 262144)
 
 def guardOK (db : DB) (stamp : Nat) (op : Op) : Bool :=
   decide (db op.key = op.expected) &&
@@ -90,6 +94,11 @@ theorem stale_rejects (mem : op ∈ ops) (stale : db op.key ≠ op.expected) :
 
 theorem over_budget (h : fits b = false) : commit db stamp b ops = none := by
   simp [commit, h]
+
+/-- A small batch and valid transaction size cannot excuse an oversized document. -/
+theorem document_limit (h : 262144 < b.maxDocumentBytes) :
+    commit db stamp b ops = none :=
+  over_budget (by simp [fits, Nat.not_le_of_gt h])
 
 theorem invalid_shape (h : ops = [] ∨ 32 < ops.length ∨ ¬(ops.map Op.key).Nodup) :
     commit db stamp b ops = none := by

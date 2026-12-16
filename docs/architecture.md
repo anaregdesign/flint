@@ -117,6 +117,7 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 | --- | --- |
 | `Startup` | Test environment parsing and diagnostics in `config`, then check process startup in `cmd/flint`. |
 | `Account`, `Identity`, `UserData` | Exercise lifecycle, pairwise subjects, minimal storage and claim disclosure in `identity`. |
+| `UserInfo` | Check token lookup, current registration, per-client consent and replay revocation across `identity`, `oidc` and `flashlightstore`. |
 | `Session` | Check prompts, consent and both deadlines in `identity` and `oidc`. |
 | `Allocation`, `Apply` | Exercise guards, contention and reservations in `identity` and `flashlightstore`. |
 | `Exchange` | Test grant binding, single use, replay and uncertain outcomes across `identity`, `oidc` and `flashlightstore`. |

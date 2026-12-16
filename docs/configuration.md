@@ -15,6 +15,8 @@ Neither setting has a default. Use a positive duration with integer components i
 
 The earlier deadline wins, including at equality. With the example values, a user who authenticates at 09:00 and is last active at 16:55 must authenticate again at 17:00. Either limit can be shorter. An OIDC request can require earlier reauthentication under the [browser flow](external-specification.md#browser-flow).
 
+Each session keeps the limits in effect at authentication. A restart with longer limits cannot revive an expired session. Shorter limits apply to new sessions. If the change must take effect immediately, invalidate existing Flint sessions before the rollout.
+
 ## Startup and deployment
 
 1. Launch the binary without flags, subcommands or positional arguments. Even `--help`, `--` and an empty argument fail before environment lookup.

@@ -7,3 +7,4 @@ import Flint.Identity
 import Flint.Session
 import Flint.Startup
 import Flint.UserData
+import Flint.UserInfo

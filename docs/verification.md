@@ -6,9 +6,12 @@ Run these commands from the checkout with Elan and Git installed. The project pi
 cd formal
 lake build
 lake env lean -DwarningAsError=true Verify.lean
+lake env leanchecker -v Flint
 ```
 
-The [CI workflow](../.github/workflows/verify.yml) runs both steps for pull requests and pushes to main. The second step audits the imported modules and theorem dependencies and resolves the theorem references below. It also checks the reviewed Git blob ID of the [external specification](external-specification.md). When changing the contract, review the model and witnesses first, then update the ID in [Verify.lean](../formal/Verify.lean) with `git hash-object ../docs/external-specification.md` from `formal/`. A matching hash records the reviewed text. It cannot establish that a natural-language requirement was translated correctly.
+The [CI workflow](../.github/workflows/verify.yml) runs these checks for pull requests and pushes to main. The second command audits the imported modules and theorem dependencies, resolves the theorem references below and checks the reviewed Git blob ID of the [external specification](external-specification.md). The third command replays each Flint module's compiled declarations in the Lean kernel using its imports.
+
+When changing the contract, first try to reproduce the ambiguous or conflicting case in the model. Check both successful and rejected paths. Review the model, examples and table together, then update the ID in [Verify.lean](../formal/Verify.lean) with `git hash-object ../docs/external-specification.md` from `formal/`. Run `lake clean` and repeat the checks above. A matching hash records the reviewed text. Neither the hash nor kernel replay can establish that a natural-language requirement was translated correctly.
 
 ## What the proofs cover
 
@@ -19,6 +22,9 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 | Obligation | Lean theorems |
 | --- | --- |
 | Only approved pairwise registrations, one default host or all redirects covered by an HTTPS sector manifest, no remapping | `Identity.registration_policy`, `Identity.public_rejected`, `Identity.default_host`, `Identity.manifest_coverage`, `Identity.sector_pinned` |
+| A failed manifest has no fallback. Edits preserve the stored sector and disabled state. Authorization requires an exact redirect on an enabled registration | `Identity.failed_manifest`, `Identity.edit_pinned`, `Identity.disabled_binding`, `Identity.exact_redirect` |
+| Changes to a registration leave other clients and issuers unchanged. Allocations preserve both indexes of other issuers | `Identity.registry_isolation`, `Identity.allocation_isolation` |
+| Examples of disabled edits, exact redirects and independent registrations and allocations | `Identity.Scenarios.registration_edits`, `Identity.Scenarios.independent_issuers` |
 | The binding ledger starts consistent. Successful allocation writes both directions, preserves existing entries and maintains the invariant over arbitrary histories | `Identity.empty_invariant`, `Identity.allocate_writes`, `Identity.allocate_invariant`, `Identity.allocate_stable`, `Identity.history_invariant`, `Identity.history_stable` |
 | Nonempty ASCII under the length bound, unique owner, no rebinding or reuse even for a newly registered account | `Identity.subject_format`, `Identity.unique_binding`, `Identity.binding_pinned`, `Identity.reuse_rejected`, `Identity.fresh_account` |
 | Same sector lookup, distinct sectors, independent issuers and exact response comparison | `Identity.shared_sector`, `Identity.different_sectors`, `Identity.issuer_separation`, `Identity.userInfo_exact` |
@@ -30,6 +36,8 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 | --- | --- |
 | Activation requires the verified email and first credential. Ordinary edits need reauthentication | `Account.pending_gate`, `Account.activation_requires_both`, `Account.edits_require_reauth` |
 | Successful steps preserve the ID. Finite runs preserve role, nondecreasing epoch and the live-account key invariant | `Account.step_id`, `Account.run_invariants` |
+| Recovery requires an active account and role-specific proof. Retired keys remain unusable throughout any successful trace respecting reservations | `Account.recovery_policy`, `Account.retired_key_unusable`, `Account.recovery_keys_stay_retired` |
+| Examples of attempted credential reuse following removal or replacement | `Account.retired_examples` |
 | No administrator mailbox recovery, suspended recovery or transition out of deletion | `Account.admin_rejects_mail`, `Account.suspended_cannot_recover`, `Account.deleted_terminal` |
 | Replacement changes the authorized key set. Old authority stays invalid after epoch advancement | `Account.recovery_revokes`, `Account.revoked_stays_revoked`, `Account.suspension_revokes`, `Account.deletion_revokes` |
 | Examples of regular and administrator lifecycles and rejected edits | `Account.signup_recovery`, `Account.admin_lifecycle`, `Account.rejected_examples` |
@@ -38,7 +46,7 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 
 | Obligation | Lean theorems |
 | --- | --- |
-| Signup without a profile, sparse updates and removal of the final value | `UserData.activation_minimum`, `UserData.no_defaults`, `UserData.edit_exact`, `UserData.clear_last` |
+| Signup without a profile, sparse updates, empty string as removal and removal of the final value | `UserData.activation_minimum`, `UserData.no_defaults`, `UserData.edit_exact`, `UserData.empty_clears`, `UserData.clear_last` |
 | The retired account projection retains only its ID. An initial profile write and a concurrent deletion prepared against the same empty profile cannot both commit | `UserData.deletion_minimum`, `UserData.deletion_race` |
 | Extra claims require current authority, granted scopes, client approval and applicable consent. Omit missing fields and all extra claims for openid alone | `UserData.current_authority`, `UserData.disclosure_requires_grant`, `UserData.absent_omitted`, `UserData.openid_only` |
 | Examples of both independent writes being possible, consent withdrawal, and separate email and profile permissions | `UserData.retirement_example`, `UserData.profile_example`, `UserData.email_example` |
@@ -47,34 +55,52 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 
 | Obligation | Lean theorems |
 | --- | --- |
-| Any argument prevents startup. With no arguments the model accepts exactly two present, positive session limits and preserves both values | `Startup.arguments_rejected`, `Startup.load_iff` |
-| A reused session respects both deadlines set by the environment | `Startup.reuse_within_environment` |
+| Any argument prevents startup. Both limits must be present, positive and representable in whole seconds. Successful loading preserves both values | `Startup.arguments_rejected`, `Startup.load_iff` |
+| Examples at the last whole second and the first overflowing second | `Startup.duration_boundaries` |
+| Reuse respects both deadlines from the session's issuing environment | `Startup.reuse_within_environment` |
 
 ### [Authentication](external-specification.md#authentication-and-disclosure) · [Session.lean](../formal/Flint/Session.lean) and [Flow.lean](../formal/Flint/Flow.lean)
 
 | Obligation | Lean theorems |
 | --- | --- |
 | Silent requests never interact. Reuse implies approved scopes and claims, required consent, freshness and prompt compliance | `Session.silent_no_ui`, `Session.reuse_policy`, `Session.reuse_deadlines`, `Session.reauthentication_blocks_reuse` |
+| Successful activity preserves the authentication time and original limits. At and after either deadline a stored session cannot be extended or reused | `Session.activity_preserves`, `Session.expired_stays_expired` |
+| Reuse requires supported scopes and a matching scope for each personal claim. Examples include a client approved for an unsupported scope | `Session.reuse_scoped`, `Session.scope_examples` |
 | With a sufficient retention deadline, routine rotation preserves a live token's verification key | `Session.rotation_keeps_live_key` |
 | Stable ID token and UserInfo subjects. Wrong history or revoked accounts block session and UserInfo reuse, including after reinstatement | `Flow.userInfo_consistent`, `Flow.blocked`, `Flow.revoked_sso` |
+
+### [UserInfo authorization](external-specification.md#userinfo-disclosure) · [UserInfo.lean](../formal/Flint/UserInfo.lean)
+
+| Obligation | Lean theorems |
+| --- | --- |
+| Subject delivery requires the live token, exact issuer, registration sector, current account authority and matching ledger entry. Successful replay revocation blocks the subject and all claims | `UserInfo.subject_authority`, `UserInfo.replay_blocks_userInfo` |
+| Session and UserInfo agree on claim scopes. A consent requirement at grant time or access time requires current consent for the exact issuer, account and client. Other records have no effect | `UserInfo.claim_mapping`, `UserInfo.exact_consent`, `UserInfo.other_consents_irrelevant` |
+| Examples of policy changes in both directions and successful disclosure followed by replay revocation | `UserInfo.Scenarios.changed_policy`, `UserInfo.Scenarios.exchange_then_replay` |
+| Examples with two clients in one sector, withdrawal, disabled registration, wrong issuer or sector, case mismatch, expiry and stale history | `UserInfo.Scenarios.shared_sector_permissions`, `UserInfo.Scenarios.invalid_contexts` |
 
 ### [Flashlight and single-use grants](external-specification.md#flashlight-persistence-contract) · [Apply.lean](../formal/Flint/Apply.lean) and [Exchange.lean](../formal/Flint/Exchange.lean)
 
 | Obligation | Lean theorems |
 | --- | --- |
 | A successful guarded batch satisfies all preconditions and has the specified per-key effects. Stale, malformed or oversized batches reject | `Apply.committed`, `Apply.effect`, `Apply.stale_rejects`, `Apply.invalid_shape`, `Apply.over_budget` |
+| A single document body over 256 KiB rejects the whole batch | `Apply.document_limit` |
 | Competing creation fails while a reservation is held. At most one successful delete in any finite schedule without reissuing that grant key | `Apply.single_reservation`, `Apply.at_most_once` |
 | [Subject allocation](../formal/Flint/Allocation.lean) keeps both reservation indexes consistent with the ledger. Competing writes cannot take the same account-sector pair or subject | `Allocation.reserved`, `Allocation.preserves_ledger`, `Allocation.competing_write_rejected` |
 | Only a matching action, purpose, live deadline and history permit consumption. Grant deletion and receipt creation agree. No second use | `Exchange.authorized`, `Exchange.invalid_grant`, `Exchange.grant_and_receipt`, `Exchange.no_replay` |
+| The presented grant identifier must match. A different code or internal lookup cannot revoke this token | `Exchange.exact_grant`, `Exchange.unrelated_replay_rejected` |
 | Live authority, binding and observation checks for exchange, one winner at most, spent record and token created together, successful guarded revocation removes the token | `Exchange.valid_exchange`, `Exchange.stale_exchange`, `Exchange.second_exchange_fails`, `Exchange.exchange_records_origin`, `Exchange.replay_revoked` |
 | Recovery joins the guarded update, epoch invalidation and permanent subject history. Receipt confirmation requires a matching request digest | `Exchange.recovery_identity`, `Exchange.confirmation_requires_match` |
+| Mailbox recovery preserves the original version across both stages. An account update blocks redemption. Replacement commits the audit, notification intent and receipt | `Exchange.recovery_link_binding`, `Exchange.stale_recovery`, `Exchange.recovery_commit` |
+| Examples of both recovery stages, a non-consuming GET, wrong purpose, stale account and exact expiry | `Exchange.recovery_stages` |
 | Examples of registration through recovery, replay revocation, invalid exchanges, stale credential replacement and a single-use confirmation | `Flow.Scenarios.registration_to_recovery`, `Flow.Scenarios.replay_response`, `Flow.Scenarios.invalid_exchanges`, `Flow.Scenarios.concurrent_recovery`, `Flow.Scenarios.confirmation_once` |
 
 ## Assumptions and remaining tests
 
-- **Startup.** Lean receives the argument list after the executable and optional whole seconds from the environment. It assumes correct extraction and parsing. The [Go tests](../server/internal/config/config_test.go) cover the input syntax, representation bounds and diagnostics. Once the executable exists, test that invalid configuration exits before any network activity and that the server passes both limits to session evaluation.
-- **User data.** `Account.State` tracks abstract lifecycle facts, including the former email label after deletion. `UserData.store` defines the logical account and profile fields allowed in storage. Separate non-reuse reservations survive. Edits assume validated inputs with clear actions normalized to absence. Disclosure assumes an authorized token and current records for the same issuer, account and client. The race proof isolates the account and profile operations. Test real encodings, guarded reads, erasure, log contents, cleanup deadlines and backup restore separately.
+- **Startup.** Lean receives the argument list after the executable and optional whole seconds from the environment. It assumes correct extraction and parsing. The [Go tests](../server/internal/config/config_test.go) cover the input syntax, representation bounds and diagnostics. Once the executable exists, test that invalid configuration exits before any network activity and that a restart preserves existing sessions' original limits.
+- **Accounts.** `Account.step` describes one change. `runWithReservations` checks a single account's history against a supplied set of already reserved credential IDs. `run` starts without earlier reservations. The implementation must atomically prevent competing enrollments across accounts. Mailbox recovery models both stored grant stages. Administrator verification enters the lifecycle as independent evidence. Test its separate grant issuance and redemption in the implementation.
+- **User data.** `Account.State` tracks abstract lifecycle facts, including the former email label after deletion. `UserData.store` defines the logical account and profile fields allowed in storage. Separate non-reuse reservations survive. Empty input clears a field. Nonempty values are assumed validated. The race proof isolates account and profile operations. Test real encodings, erasure, log contents, cleanup deadlines and backup restore separately.
 - **Identity.** Operators verify control and ownership continuity. A trusted parser and HTTPS client supply canonical hosts, exact redirects and validated manifest data. Cryptography supplies opaque candidates. The ledger is partial and can reject allocation. Fresh account IDs, credential reservations and retention of retired subjects are required, including across restore. Finite identifier space gives no guarantee of perpetual allocation.
-- **Authentication.** Verified WebAuthn assertions, mailbox proofs, administrator authority, TLS, code secrets, S256 computation and clock readings enter the model as evidence. Scope resolution, consent records, browser and issuer bindings, enabled-client checks, nonce handling, token signatures and secure transport require implementation tests. UserInfo assumes a verified live token and its original sector. Abstract IDs and times use natural numbers. Check real representation bounds before conversion.
-- **Storage.** The model projects guarded batches onto key presence and update times. It assumes Flashlight atomically serializes competing operations, preserves per-key time freshness through recreation and binds each observed value to its true key and time. The abstract server supplies the stamp and measured budgets. Index expansion, encoded bytes, durable operation digests, spent-code contents, enrollment evidence, audit and notification writes need integration tests. The model checks neither payload encoding nor the Go SDK, Flashlight or Hitch implementation.
+- **Authentication.** Verified WebAuthn assertions, mailbox proofs, administrator authority, TLS, secret digests, S256 computation and clock readings enter the model as evidence. The session decision checks resolved claims and selects the next interaction. Test parsing, completion of combined prompts, browser binding, origin checks, nonce handling, token signatures and secure transport. Abstract IDs and times use natural numbers. Check bounds before conversion and deadline arithmetic.
+- **UserInfo.** `UserInfo.View` represents current records validated together. The model checks the token's key and version and uses its client and account to select consent. It assumes correct decoding of the issued token, registration, profile and approvals. Test their actual guarded reads and payloads, including intervening withdrawals. The decision does not prove that a byte sequence came from a particular exchange.
+- **Storage.** The model projects guarded batches onto key presence and update times. It assumes Flashlight atomically serializes competing operations, preserves per-key time freshness through recreation and binds each observed value to its true key and time. The adapter supplies measured budgets. Test index expansion, encoded sizes, operation digests, spent-code contents and the payloads of enrollment, audit and notification records. The Go SDK, Flashlight and Hitch implementations remain outside the proofs.
 - **Availability.** Replica attempts observe one shared history. The proofs bound successful state transitions. They do not guarantee a response, a scheduled retry, eventual revocation, delivery of email, or data availability. A safe restore requires fencing, independent reconciliation evidence and a fresh history. Verify the [release scenarios](external-specification.md#operations-and-release-acceptance) against the running system before launch.

@@ -11,11 +11,17 @@ All times are samples immediately before submission, in one clock domain.
 namespace Flint.Exchange
 open Apply
 
+/-- The first argument identifies the presented secret by its verified digest.
+Other bindings alone can be identical for two separate authorizations. -/
 inductive Purpose where
-  | code (client : Nat) (redirect : String) (challenge : Nat)
-  | confirm (email : Nat)
-  | recover (email : Nat)
+  | code (id client : Nat) (redirect : String) (challenge : Nat)
+  | confirm (id email : Nat)
+  | recoveryLink (id email : Nat)
+  | recover (id email : Nat)
   deriving DecidableEq
+
+def Purpose.id : Purpose → Nat
+  | .code k .. | .confirm k _ | .recoveryLink k _ | .recover k _ => k
 
 structure Grant where
   id : Nat
@@ -37,7 +43,8 @@ def batch (g : Grant) (r : AttemptContext) (effects : List Op) : List Op :=
   ⟨.receipt r.operation, none, .put⟩ :: effects
 
 def consume (db : DB) (g : Grant) (r : AttemptContext) (effects : List Op) : Option DB :=
-  if r.history = g.history ∧ r.now < g.expires ∧ r.action = some g.binding then
+  if r.history = g.history ∧ r.now < g.expires ∧ r.action = some g.binding ∧
+      g.binding.id = g.id then
     commit db r.stamp r.budget (batch g r effects)
   else none
 
@@ -46,6 +53,11 @@ variable {db next : DB} {g : Grant} {r : AttemptContext} {ops : List Op}
 theorem authorized (ok : consume db g r ops = some next) :
     r.history = g.history ∧ r.now < g.expires ∧ r.action = some g.binding ∧
     commit db r.stamp r.budget (batch g r ops) = some next := by
+  unfold consume at ok
+  split at ok <;> simp_all
+
+theorem exact_grant (ok : consume db g r ops = some next) :
+    r.action.map Purpose.id = some g.id := by
   unfold consume at ok
   split at ok <;> simp_all
 
@@ -85,7 +97,7 @@ structure Code where
   epoch : Nat
 
 def Code.grant (c : Code) : Grant :=
-  ⟨c.id, c.version, c.history, c.expires, .code c.client c.redirect c.challenge⟩
+  ⟨c.id, c.version, c.history, c.expires, .code c.id c.client c.redirect c.challenge⟩
 
 structure Evidence where
   account : Account.State
@@ -107,7 +119,7 @@ variable {c : Code} {e : Evidence}
 
 theorem valid_exchange (ok : exchange db c r e = some next) :
     e.clientEnabled = true ∧ Account.accepts e.account c.account c.epoch = true ∧
-    r.action = some (.code c.client c.redirect c.challenge) ∧
+    r.action = some (.code c.id c.client c.redirect c.challenge) ∧
     db (.account c.account) = some e.accountVersion ∧
     db (.client c.client) = some c.clientVersion ∧
     next (.token e.token) = some r.stamp ∧
@@ -173,10 +185,23 @@ theorem replay_revoked {s : Spent} {v : Nat} (ok : revoke db s v r = some next) 
       effect (op := ⟨.token s.token, some v, .delete⟩) ok (by simp)⟩
   · contradiction
 
-/-- One operation consumes a recovery enrollment grant and replaces the account.
-The grant fixes the account version at issuance. The actual account read and the
-verified new key are inputs. Only a committed batch exposes a changed account. -/
-structure Recovery where
+/-- A different code cannot revoke this token, even when the same client
+supplies the same redirect and verifier. A receipt lookup has no action. -/
+theorem unrelated_replay_rejected (s : Spent) (v : Nat)
+    (other : r.action.map Purpose.id ≠ some s.code.id) :
+    revoke db s v r = none := by
+  unfold revoke
+  split
+  · rename_i h
+    exact False.elim (other (by simp [h.2, Code.grant, Purpose.id]))
+  · rfl
+
+inductive Stage where
+  | link | enrollment
+
+/-- Decode the stage from the stored record, not the requested endpoint.
+Only an enrollment record can be passed to the credential replacement step. -/
+structure RecoveryRecord (stage : Stage) where
   id : Nat
   version : Nat
   history : Nat
@@ -185,16 +210,104 @@ structure Recovery where
   accountVersion : Nat
   email : Nat
 
-def Recovery.grant (m : Recovery) : Grant :=
-  ⟨m.id, m.version, m.history, m.expires, .recover m.email⟩
+abbrev RecoveryLink := RecoveryRecord .link
+abbrev Recovery := RecoveryRecord .enrollment
+
+def RecoveryRecord.grant {stage : Stage} (m : RecoveryRecord stage) : Grant :=
+  let binding := match stage with
+    | .link => Purpose.recoveryLink m.id m.email
+    | .enrollment => Purpose.recover m.id m.email
+  ⟨m.id, m.version, m.history, m.expires, binding⟩
+
+/-- The link and enrollment grant share the original account binding. Only
+their purpose, secret, document version and deadline change. The caller reads
+the active ordinary account at the link's version before promoting the link. -/
+def authorizeRecovery (db : DB) (link : RecoveryLink) (r : AttemptContext) (a : Account.State)
+    (newID deadline : Nat) : Option (DB × Recovery) := do
+  guard (a.id = link.account ∧ a.status = .active ∧
+    Account.canRecover a (.mail link.email) ∧ r.now < deadline)
+  let next ← consume db link.grant r
+    [⟨.account link.account, some link.accountVersion, .check⟩, ⟨.grant newID, none, .put⟩]
+  return (next, ⟨newID, r.stamp, link.history, deadline, link.account, link.accountVersion, link.email⟩)
+
+theorem recovery_link_binding {link : RecoveryLink} {issued : Recovery} {a : Account.State}
+    {newID deadline : Nat}
+    (ok : authorizeRecovery db link r a newID deadline = some (next, issued)) :
+    r.action = some (.recoveryLink link.id link.email) ∧
+    db (.account link.account) = some link.accountVersion ∧
+    next (.grant link.id) = none ∧ next (.grant issued.id) = some r.stamp ∧
+    issued.account = link.account ∧ issued.email = link.email ∧
+    issued.accountVersion = link.accountVersion ∧ issued.history = link.history := by
+  simp only [authorizeRecovery, bind, Option.bind_eq_some_iff, pure, Option.some.injEq,
+    Prod.mk.injEq] at ok
+  obtain ⟨_, _, _, applied, rfl, rfl⟩ := ok
+  obtain ⟨_, _, action, h⟩ := authorized applied
+  exact ⟨action, (committed h).2.2.2.2.1
+    ⟨.account link.account, some link.accountVersion, .check⟩ (by simp [batch]),
+    (grant_and_receipt applied).1,
+    effect (op := ⟨.grant newID, none, .put⟩) h (by simp [batch]), rfl, rfl, rfl, rfl⟩
 
 def recover (db : DB) (m : Recovery) (r : AttemptContext) (a : Account.State)
     (observedVersion key : Nat) : Option (DB × Account.State) := do
   guard (a.id = m.account ∧ observedVersion = m.accountVersion)
   let newAccount ← Account.step a (.recover (.mail m.email) (some key))
   let next ← consume db m.grant r
-    [⟨.account m.account, some m.accountVersion, .put⟩, ⟨.reservation key, none, .put⟩]
+    [⟨.account m.account, some m.accountVersion, .put⟩, ⟨.reservation key, none, .put⟩,
+     ⟨.audit r.operation, none, .put⟩, ⟨.notification r.operation, none, .put⟩]
   return (next, newAccount)
+
+theorem recovery_commit {m : Recovery} {a a' : Account.State} {version key : Nat}
+    (ok : recover db m r a version key = some (next, a')) :
+    r.action = some (.recover m.id m.email) ∧
+    db (.account m.account) = some m.accountVersion ∧
+    next (.receipt r.operation) = some r.stamp ∧ next (.audit r.operation) = some r.stamp ∧
+    next (.notification r.operation) = some r.stamp := by
+  simp only [recover, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at ok
+  obtain ⟨_, _, _, _, _, applied, rfl, rfl⟩ := ok
+  obtain ⟨_, _, action, h⟩ := authorized applied
+  exact ⟨action, (committed h).2.2.2.2.1
+    ⟨.account m.account, some m.accountVersion, .put⟩ (by simp [batch]),
+    (grant_and_receipt applied).2,
+    effect (op := ⟨.audit r.operation, none, .put⟩) h (by simp [batch]),
+    effect (op := ⟨.notification r.operation, none, .put⟩) h (by simp [batch])⟩
+
+/-- Even if the mailbox returns to the original address, an intervening
+account update invalidates the enrollment authorized by the earlier link. -/
+theorem stale_recovery {link : RecoveryLink} {issued : Recovery} {a : Account.State}
+    {newID deadline : Nat}
+    (ok : authorizeRecovery db link r a newID deadline = some (next, issued))
+    (later : DB) (attempt : AttemptContext) (account : Account.State) (version key : Nat)
+    (changed : later (.account link.account) ≠ some link.accountVersion) :
+    recover later issued attempt account version key = none := by
+  obtain ⟨_, _, _, _, same, _, bound, _⟩ := recovery_link_binding ok
+  cases h : recover later issued attempt account version key with
+  | none => rfl
+  | some result =>
+    obtain ⟨store, state⟩ := result
+    exact False.elim (changed (by simpa [same, bound] using (recovery_commit h).2.1))
+
+theorem recovery_stages :
+    let start : DB := fun
+      | .account 7 => some 10
+      | .grant 41 => some 15
+      | _ => none
+    let active : Account.State := ⟨7, 3, false, .active, [77], 0⟩
+    let link : RecoveryLink := ⟨41, 15, 1, 200, 7, 10, 3⟩
+    let click : AttemptContext :=
+      ⟨1, 100, some (.recoveryLink 41 3), 23, 20, ⟨2048, 8192, 24, 512⟩⟩
+    (do
+      let (db, grant) ← authorizeRecovery start link click active 42 130
+      let attempt := { click with operation := 24, stamp := 21, now := 110 }
+      let replace := { attempt with action := some (.recover 42 3) }
+      let stale : DB := fun k => if k = .account 7 then some 11 else db k
+      let (after, account) ← recover db grant replace active 10 78
+      return ((authorizeRecovery start link { click with action := none } active 42 130).isNone,
+        (recover db grant attempt active 10 78).isNone,
+        (recover stale grant replace active 10 78).isNone,
+        (recover db grant { replace with now := 130 } active 10 78).isNone,
+        account.keys, after (.grant 41), after (.grant 42),
+        after (.audit 24), after (.notification 24))) =
+      some (true, true, true, true, [78], none, none, some 21, some 21) := by rfl
 
 theorem recovery_identity {m : Recovery} {a a' : Account.State} {version key : Nat}
     {t u : Identity.Ledger} {i s v : String}

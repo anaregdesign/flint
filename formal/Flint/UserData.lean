@@ -3,7 +3,7 @@ import Flint.Flow
 /-!
 The logical personal data retained for one account. The lifecycle machine
 records history for proofs. Only the projection below describes storage.
-Inputs to profile edits are validated values explicitly supplied by the user.
+Existing values and nonempty edits are validated values supplied by the user.
 -/
 namespace Flint.UserData
 
@@ -23,7 +23,7 @@ abbrev Profile := Field → Option String
 def empty : Profile := fun _ => none
 
 def edit (p : Profile) (field : Field) (input : Option String) : Profile :=
-  fun f => if f = field then input else p f
+  fun f => if f = field then input.filter (· != "") else p f
 
 /-- Empty fields are absent. An empty profile needs no document. -/
 def sparse (p : Profile) : Option Profile :=
@@ -38,15 +38,29 @@ theorem no_defaults (p : Profile) : sparse p = none ↔ ∀ f, p f = none := by
     simp [sparse, h]
 
 theorem edit_exact (p : Profile) (field : Field) (input : Option String) :
-    edit p field input field = input ∧
+    edit p field input field = input.filter (· != "") ∧
     ∀ other, other ≠ field → edit p field input other = p other := by
   exact ⟨by simp [edit], fun other h => by simp [edit, h]⟩
+
+theorem empty_clears (p : Profile) (field : Field) :
+    edit p field (some "") = edit p field none ∧
+    (sparse (edit p field (some "")) = none ↔ ∀ other, other ≠ field → p other = none) := by
+  refine ⟨rfl, ?_⟩
+  rw [no_defaults]
+  constructor
+  · intro h other ne
+    simpa [edit, ne] using h other
+  · intro h other
+    by_cases eq : other = field
+    · subst other
+      simp [edit]
+    · simp [edit, eq, h other eq]
 
 theorem clear_last (field : Field) (value : String) :
     sparse (edit (edit empty field (some value)) field none) = none := by
   rw [no_defaults]
   intro f
-  simp [edit, empty]
+  by_cases eq : f = field <;> simp [edit, empty, eq]
 
 /-- Credential IDs stand for the current WebAuthn records. Retirement keeps
 the opaque account ID. The separate permanent reservations never grant access. -/
@@ -110,7 +124,7 @@ theorem deletion_race (db next : DB) (id version stamp later : Nat) (b cost : Bu
 
 theorem retirement_example :
     let db : DB := fun k => if k = .account 7 then some 1 else none
-    let b : Budget := ⟨1024, 2048, 6⟩
+    let b : Budget := ⟨1024, 2048, 6, 128⟩
     (commit db 2 b (firstEdit 7 1)).isSome ∧
     (commit db 2 b (retireWithoutProfile 7 1)).isSome := by decide
 
