@@ -44,6 +44,31 @@ For example, the operators of `blog.example` and `social.example` register both 
 - Suspension blocks authentication and recovery and advances the security epoch. Reinstatement does not roll it back. An operator handles deletion requests. Deletion is terminal, revokes access and releases the email reservation if held. Registering again with the same address creates a new account with new subjects.
 - Check the active account, account ID and current security epoch for sessions, codes and UserInfo tokens. An epoch change invalidates arbitrarily many old records without enumerating them. Never wrap or reset an epoch within an account's lifetime. Already delivered ID tokens and application sessions have independent lifetimes.
 
+## Minimum user data
+
+An email address is the only personal detail the user must enter at signup. The first passkey is also required for activation. Users can sign in and recover without ever creating a profile. [Issue #4](https://github.com/anaregdesign/flint/issues/4)
+
+| Record | What Flint retains |
+| --- | --- |
+| Pending signup | Opaque account ID, proposed address and provisioning role until activation or expiry. Public signup always creates an ordinary account. |
+| Active or suspended account | Opaque account ID, current verified email, account status, Flint administrator flag, security epoch and current credential references. Derive email verification from activation and verified address changes. |
+| Passkeys | An opaque WebAuthn user handle and the credential records needed for verification, including credential IDs and public keys. Private keys, biometrics and device PINs stay outside Flint. [WebAuthn credential record](https://www.w3.org/TR/webauthn-3/#credential-record) |
+| Optional profile | Only values explicitly supplied by the account holder for the five fields below. Omit unset fields and remove the profile when its last value is cleared. |
+| Related records | Pairwise bindings and non-reuse reservations, applicable client consent, time-limited authorization state, and the audit and recovery evidence required below. |
+
+### Optional profile
+
+Support `nickname` for display, `preferred_username` as a non-unique suggestion, `picture` as a user-supplied HTTPS URL only, `locale` as a language tag and `zoneinfo` as a time zone name. Do not fetch or store image bytes. Validate values before saving. Clearing a field or submitting an empty string removes the field. Never derive defaults from the mailbox, browser or device. Never use a profile value for login, account linking or ownership.
+
+Do not collect legal names, birth dates, gender, phone numbers, postal addresses or biographies. Applications own their public handles, bylines, permissions and content. They may use approved profile values as initial suggestions. Changes in Flint do not overwrite an application's own profile.
+
+### Retention and deletion
+
+- Keep temporary records only for their purpose. Expire abandoned signups and pending email changes. Keep old addresses only as long as required to deliver the change notification. Bind consent to the issuer, account, client and claim, without copying the claim values. Never transfer it to a new account or another client.
+- Keep account audit events to the necessary actor and target references, action, time and outcome. Exclude raw emails, profile values, credentials, access secrets, IP addresses and User-Agent strings. Do not build a login history in the account record. Bound rate-limit state separately.
+- Deletion immediately replaces the account with an opaque ID tombstone, removes its profile and current credential material, releases email ownership and blocks all use of linked authority. Retain the permanent pseudonymous reservations required for non-reassignment. Do not retain the email in a tombstone or document key. Purge remaining per-account consent and temporary records in bounded batches. Their continued physical presence must never grant access.
+- Set and enforce retention limits for cleanup, notifications, audit, reconciliation records and backup copies before launch. Reapply deletions and field removals before a restored system serves traffic. Preserve the independent evidence needed for safe restore.
+
 ## Authentication and disclosure
 
 ### Browser flow
@@ -51,8 +76,14 @@ For example, the operators of `blog.example` and `social.example` register both 
 - Direct signup ends at a completion page. For application-initiated signup or recovery, preserve the requesting browser's original OIDC transaction. Resume only after authentication and revalidation of the pending transaction, client and redirect. A different browser may complete the email step. It must not acquire the original browser's transaction. The user can resume in the original browser or initiate a new login. Restart if the transaction expired.
 - Permit same-browser SSO across approved clients, independently of sector. Require a valid browser binding and current account authority. Reject impossible time orderings. Expire sessions at the earlier of last activity plus idle timeout and authentication time plus maximum lifetime. Activity may extend only the idle deadline.
 - `prompt=login` and `max_age=0` require fresh authentication. For positive `max_age`, reuse is possible while elapsed seconds are at most that age. When `max_age` is requested, include `auth_time` for the last successful authentication. Reuse preserves that time and fresh authentication replaces it. Honor `consent` and `select_account`. Mixing `none` with other prompts is invalid. Silent requests never open UI. If interaction is needed, return the applicable error such as `login_required` or `consent_required`. [OIDC Core §3.1.2](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest)
-- Require `openid` and reject unapproved scopes. Resolve the requested claims before disclosure. Release email or display name only for an approved client purpose. Personal claims for a third-party application also require user consent for those claims and that client. A shared email address can enable correlation across sectors.
+- Require `openid` and reject unapproved scopes. Resolve the requested claims before disclosure. Personal claims for a third-party application require user consent for those claims and that client. Shared email or profile values can enable correlation across sectors.
 - Application logout ends the local session. Flint logout ends the Flint session. Adopt [Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html) if coordinated termination becomes necessary.
+
+### UserInfo disclosure
+
+Return the pairwise `sub` on every successful UserInfo request. With `openid` alone, return only `sub`. The `email` scope can add `email` and `email_verified`. The `profile` scope can add only the five optional fields above. Keep these personal claims out of ID tokens. Omit missing claims entirely. [OIDC Core §§5.3.2 and 5.4](https://openid.net/specs/openid-connect-core-1_0.html#ScopeClaims)
+
+For each extra claim require the corresponding scope and claim in the token's grant, current client approval for both, and any required consent. Sharing a sector never shares these permissions. Recheck current values and authority on access. A cleared field or withdrawn permission must stop disclosure even under an existing token.
 
 ### OIDC web profile
 
@@ -89,7 +120,9 @@ The reference is [Flashlight v0.9.0](https://github.com/anaregdesign/flashlight/
 | Recover | Delete the recovery authorization, guard and replace the account at the version bound to that authorization, reserve the new credential, advance the epoch and record notification intent and audit event. |
 | Exchange a code | Check the account version read during validation and the enabled client version bound to the code. Delete the exact code and create a fresh token record plus a spent-code record keyed by the code digest. Store the authenticated bindings and token reference through token expiry. A suspension or client change that commits first invalidates a stale exchange. |
 | Revoke on confirmed code replay | Read the spent record by key, validate the request bindings and guard that record while deleting the exact live token version. Reconcile any uncertain outcome. |
-| Suspend, reinstate or delete | Guard the account, change its status and applicable epoch, update any released email ownership and record the audit event. |
+| Edit a profile | Guard the active account and profile version or create the profile if absent. Remove cleared fields. Guard deletion of an empty profile against concurrent edits. |
+| Suspend or reinstate | Guard the account, change its status and applicable epoch and record the audit event. |
+| Delete an account | Guard the account, replace it with its tombstone, release any email reservation, remove the bounded live credentials and record the audit event. Delete the observed profile version or check its absence with `sdk.CheckOperation(key, sdk.Exists(false))` in this batch. Recompute on conflict. Reserve enough transaction capacity even at the credential limit. |
 
 Never reissue a consumed grant key, a retired credential ID or an expired token handle. Retain a durable non-reuse reservation or use an equivalent non-repeating allocator. An absence check alone cannot establish that a key never existed. Use independent, unguessable secrets. Store one-use grants, pending transactions and sessions in shared state. No replica relies on a sticky browser connection.
 
@@ -111,6 +144,7 @@ The following are release tests for a future implementation.
 2. Check shared blog and social subjects, a separate partner sector, distinct issuers, ID token and UserInfo agreement, denied registration and failed exchanges. Exercise silent SSO, consent, timeouts and routine key rotation.
 3. Stop one of two Flint servers mid-flow. With the shared backend and dependencies healthy, another server can finish pending work and accept new sign-ins. For two otherwise valid concurrent exchanges, require one successful commit and one denial under normal delivery. With lost replies, at most one exchange commits and both callers might miss the success response. Verify replay revocation independently of the exchange outcome. Exercise the single-consumption race for confirmation and recovery too. Database node failover is a separate qualification.
 4. During mail outages retain passkey sign-in and give signup and recovery retry instructions. Test stale guards, expiry independent of cleanup, uncertain commits and a fenced restore including post-cut deletion and revoked credentials.
+5. Sign up without a profile. Check independent claim permissions for two clients in one sector, clear the last field and withdraw consent under an existing token. Race a profile write against deletion and verify that restore cannot resurrect the data.
 
 ## Implementation constraints
 

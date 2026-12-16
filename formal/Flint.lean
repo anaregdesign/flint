@@ -5,3 +5,4 @@ import Flint.Exchange
 import Flint.Flow
 import Flint.Identity
 import Flint.Session
+import Flint.UserData

@@ -34,6 +34,15 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 | Replacement changes the authorized key set. Old authority stays invalid after epoch advancement | `Account.recovery_revokes`, `Account.revoked_stays_revoked`, `Account.suspension_revokes`, `Account.deletion_revokes` |
 | Examples of regular and administrator lifecycles and rejected edits | `Account.signup_recovery`, `Account.admin_lifecycle`, `Account.rejected_examples` |
 
+### [Minimum user data](external-specification.md#minimum-user-data) · [UserData.lean](../formal/Flint/UserData.lean)
+
+| Obligation | Lean theorems |
+| --- | --- |
+| Signup without a profile, sparse updates and removal of the final value | `UserData.activation_minimum`, `UserData.no_defaults`, `UserData.edit_exact`, `UserData.clear_last` |
+| The retired account projection retains only its ID. An initial profile write and a concurrent deletion prepared against the same empty profile cannot both commit | `UserData.deletion_minimum`, `UserData.deletion_race` |
+| Extra claims require current authority, granted scopes, client approval and applicable consent. Omit missing fields and all extra claims for openid alone | `UserData.current_authority`, `UserData.disclosure_requires_grant`, `UserData.absent_omitted`, `UserData.openid_only` |
+| Examples of both independent writes being possible, consent withdrawal, and separate email and profile permissions | `UserData.retirement_example`, `UserData.profile_example`, `UserData.email_example` |
+
 ### [Authentication](external-specification.md#authentication-and-disclosure) · [Session.lean](../formal/Flint/Session.lean) and [Flow.lean](../formal/Flint/Flow.lean)
 
 | Obligation | Lean theorems |
@@ -56,6 +65,7 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 
 ## Assumptions and remaining tests
 
+- **User data.** `Account.State` tracks abstract lifecycle facts, including the former email label after deletion. `UserData.store` defines the logical account and profile fields allowed in storage. Separate non-reuse reservations survive. Edits assume validated inputs with clear actions normalized to absence. Disclosure assumes an authorized token and current records for the same issuer, account and client. The race proof isolates the account and profile operations. Test real encodings, guarded reads, erasure, log contents, cleanup deadlines and backup restore separately.
 - **Identity.** Operators verify control and ownership continuity. A trusted parser and HTTPS client supply canonical hosts, exact redirects and validated manifest data. Cryptography supplies opaque candidates. The ledger is partial and can reject allocation. Fresh account IDs, credential reservations and retention of retired subjects are required, including across restore. Finite identifier space gives no guarantee of perpetual allocation.
 - **Authentication.** Verified WebAuthn assertions, mailbox proofs, administrator authority, TLS, code secrets, S256 computation and clock readings enter the model as evidence. Scope resolution, consent records, browser and issuer bindings, enabled-client checks, nonce handling, token signatures and secure transport require implementation tests. UserInfo assumes a verified live token and its original sector. Abstract IDs and times use natural numbers. Check real representation bounds before conversion.
 - **Storage.** The model projects guarded batches onto key presence and update times. It assumes Flashlight atomically serializes competing operations, preserves per-key time freshness through recreation and binds each observed value to its true key and time. The abstract server supplies the stamp and measured budgets. Index expansion, encoded bytes, durable operation digests, spent-code contents, enrollment evidence, audit and notification writes need integration tests. The model checks neither payload encoding nor the Go SDK, Flashlight or Hitch implementation.
