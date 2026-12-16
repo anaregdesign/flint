@@ -262,6 +262,8 @@ func TestInteractivePromptsAndConsent(t *testing.T) {
 	}
 	q.Set("prompt", "login select_account consent")
 	q.Set("max_age", "0")
+	f.session("also-before")
+	f.now = f.now.Add(100 * time.Millisecond)
 	w := f.do("GET", "/authorize?"+q.Encode(), "first", nil)
 	login := location(t, w)
 	if login.Path != "/login" || login.Query().Get("select") != "1" {
@@ -271,6 +273,8 @@ func TestInteractivePromptsAndConsent(t *testing.T) {
 	cookie := w.Result().Cookies()[0]
 	body := map[string]any{"flow": handle}
 	data(t, f.do("POST", "/api/resume", "first", body, cookie), 400)
+	// A different session created earlier in this second is not fresh.
+	data(t, f.do("POST", "/api/resume", "also-before", body, cookie), 400)
 	f.session("next")
 	data(t, f.do("POST", "/api/resume", "next", body), 400)
 	d := data(t, f.do("POST", "/api/resume", "next", body, cookie), 200)

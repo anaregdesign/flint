@@ -102,7 +102,7 @@ func (srv *Server) parseAuth(q url.Values, c *client) (flow, string) {
 	now := srv.s.Now().UTC()
 	f := flow{Issuer: srv.s.Issuer, History: srv.s.History, Client: c.ID, Version: c.version, State: q.Get("state"),
 		Redirect: q.Get("redirect_uri"), Challenge: q.Get("code_challenge"), Nonce: q.Get("nonce"),
-		Start: now.Truncate(time.Second), Expires: now.Add(srv.s.FlowTTL), Claims: []string{}}
+		Start: now, Expires: now.Add(srv.s.FlowTTL), Claims: []string{}}
 	if q.Has("request") {
 		return f, "request_not_supported"
 	}
