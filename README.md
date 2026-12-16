@@ -2,22 +2,36 @@
 
 Flint is a self-hosted OpenID Connect Provider for server-side Web applications. A blog and a social network can share sign-in and a pairwise subject within one approved sector. Clients in other sectors see independent identifiers. Each issuer controls its own accounts, passkeys and keys.
 
-**Project status** · The external contract, Lean model and Go session configuration loader are available. The OIDC server, Web UI and container image are planned.
+The Go server and React Router UI run together on one HTTPS origin. Flint uses Flashlight for shared state. The initial implementation is for local development. [Production enrollment](docs/operations.md#before-launch) has separate acceptance checks. `id.anareg.design` is a provisional choice for Anareg.
 
-Development stays local for now. [Local development and production](docs/architecture.md#local-development-and-production) shows how the Web UI and server share one origin. `id.anareg.design` is the preferred production candidate for Anareg, pending confirmation.
+## Try it locally
 
-## Start here
+Follow the [Compose prerequisites and certificate instructions](deploy/compose/README.md). From the repository root, run the following commands with a local Docker daemon.
 
-- [External specification](docs/external-specification.md) covers registration, recovery, minimum user data, OIDC and Flashlight.
-- [Architecture](docs/architecture.md) explains where code belongs and how replicas share state.
-- [Configuration](docs/configuration.md) describes environment variables and startup errors. Flint takes no arguments.
-- [Verification](docs/verification.md) maps requirements to Lean proofs and identifies remaining integration tests.
+```sh
+docker build -t ghcr.io/anaregdesign/flint:local .
+scripts/flashlight-test.sh scripts/local.sh docker compose -f deploy/compose/compose.yaml up
+```
+
+Open [Flint](https://localhost:8443/login) and use [Mailpit](http://localhost:8025) for test addresses. Stop the foreground command to discard the test database and credentials. The [local client example](docs/integration.md) requires a separate relying party.
+
+## Guides
+
+- [Connect a client](docs/integration.md) explains sectors, client authentication, PKCE, UserInfo and key rotation.
+- [Configure Flint](docs/configuration.md) lists the environment variables. Flint takes no arguments.
+- [Provision Flashlight](docs/flashlight.md) and [operate Flint](docs/operations.md) cover storage, account administration and recovery.
+- [Architecture](docs/architecture.md) and [Web development](web/README.md) describe the code and build.
+- [External specification](docs/external-specification.md) and [verification](docs/verification.md) distinguish the Lean model from implementation checks.
 
 ## Local checks
 
-Run from the repository root with the Go version in [go.mod](server/go.mod) and Elan for the [pinned Lean version](formal/lean-toolchain).
+Use the Go version in [go.mod](server/go.mod), Elan for [Lean](formal/lean-toolchain), Node.js 24 and Bun 1.3.14. See [browser prerequisites](web/README.md#browser-checks) for Chromium. Build the local image above before the final command.
 
 ```sh
-(cd server && go mod tidy -diff && go vet ./... && go test -race ./... && go build ./...)
+(cd server && go mod tidy -diff && go mod verify && go vet ./... && go test -race ./... && go build ./...)
 (cd formal && lake build && lake env lean -DwarningAsError=true Verify.lean && lake env leanchecker -v Flint)
+(cd web && bun install --frozen-lockfile && bun run typecheck && bun run build && bunx playwright install chromium && bun run e2e && bun run e2e:integrated)
+bun test deploy/kubernetes/manifest.test.ts
+scripts/flashlight-test.sh
+scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
 ```

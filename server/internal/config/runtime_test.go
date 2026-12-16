@@ -1,0 +1,180 @@
+package config
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"math/big"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func runtimeFile(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "private-file")
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func runtimeTLS(t *testing.T, now time.Time) (string, string) {
+	t.Helper()
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1), DNSNames: []string{"id.example.test"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+	}
+	cert, err := x509.CreateCertificate(rand.Reader, template, template, pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runtimeFile(t, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}))),
+		runtimeFile(t, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})))
+}
+
+func runtimeEnv(t *testing.T) map[string]string {
+	t.Helper()
+	cert, key := runtimeTLS(t, time.Now())
+	secret := func(b byte) string {
+		return runtimeFile(t, base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32))+"\n")
+	}
+	return map[string]string{
+		"FLINT_ISSUER": "https://id.example.test:8443", "FLINT_HISTORY": "generation-a",
+		"FLINT_RP_NAME": "Example", "FLINT_LISTEN": ":8443", "FLINT_WEB_DIR": "/web",
+		"FLINT_TLS_CERT_FILE": cert, "FLINT_TLS_KEY_FILE": key,
+		"FLINT_FLASHLIGHT_URL":     "https://flashlight.example.test:8080",
+		"FLINT_FLASHLIGHT_CA_FILE": "/client/ca", "FLINT_FLASHLIGHT_CERT_FILE": "/client/cert",
+		"FLINT_FLASHLIGHT_KEY_FILE": "/client/key", "FLINT_CLIENTS_FILE": "/clients.json",
+		"FLINT_SIGNING_KEYS_FILE": "/keys.json", "FLINT_DATA_KEY_FILE": secret(1),
+		"FLINT_OPERATOR_TOKEN_FILE": secret(2),
+		"FLINT_SMTP_ADDR":           "smtp.example.test:587", "FLINT_SMTP_FROM": "noreply@example.test",
+		"FLINT_SESSION_IDLE_TIMEOUT": "15m", "FLINT_SESSION_MAX_LIFETIME": "8h",
+		"FLINT_CODE_TTL": "60s", "FLINT_FLOW_TTL": "10m", "FLINT_ID_TOKEN_TTL": "5m",
+		"FLINT_ACCESS_TOKEN_TTL": "12m", "FLINT_LINK_TTL": "15m", "FLINT_GRANT_TTL": "6m",
+		"FLINT_CHALLENGE_TTL": "3m", "FLINT_PROOF_TTL": "2m", "FLINT_AUDIT_TTL": "168h",
+		"FLINT_RECEIPT_TTL": "1m", "FLINT_NOTIFICATION_TTL": "24h",
+		"FLINT_RETRY_INTERVAL": "30s", "FLINT_RATE_WINDOW": "1m", "FLINT_RATE_LIMIT": "30", "FLINT_MAX_KEYS": "8",
+	}
+}
+
+func TestLoadRuntime(t *testing.T) {
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+	os.Args = []string{"flint"}
+	for key, value := range runtimeEnv(t) {
+		t.Setenv(key, value)
+	}
+	t.Setenv("FLINT_PREVIOUS_HISTORY", "generation-z")
+	t.Setenv("FLINT_SMTP_USER", "mailer")
+	t.Setenv("FLINT_SMTP_PASSWORD_FILE", runtimeFile(t, "private-password\r\n"))
+	t.Setenv("FLINT_SMTP_CA_FILE", "/smtp/ca")
+	got, err := LoadRuntime()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PreviousHistory != "generation-z" || got.History != "generation-a" ||
+		got.TLS.Leaf == nil || got.User != "mailer" || got.Password != "private-password" || got.SMTPCA != "/smtp/ca" ||
+		!bytes.Equal(got.DataKey, bytes.Repeat([]byte{1}, 32)) ||
+		got.OperatorToken != base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)) {
+		t.Fatal("unexpected issuer history, TLS or secret material")
+	}
+	if got.CodeTTL != time.Minute || got.FlowTTL != 10*time.Minute || got.IDTokenTTL != 5*time.Minute ||
+		got.AccessTokenTTL != 12*time.Minute || got.LinkTTL != 15*time.Minute || got.GrantTTL != 6*time.Minute ||
+		got.ChallengeTTL != 3*time.Minute || got.ProofTTL != 2*time.Minute || got.AuditTTL != 168*time.Hour ||
+		got.ReceiptTTL != time.Minute || got.NotificationTTL != 24*time.Hour || got.RetryInterval != 30*time.Second ||
+		got.RateWindow != time.Minute || got.RateLimit != 30 || got.MaxKeys != 8 {
+		t.Fatal("unexpected runtime limits")
+	}
+	os.Args = append(os.Args, "--private-argument")
+	if _, err := LoadRuntime(); err == nil || strings.Contains(err.Error(), "private") {
+		t.Fatal("application arguments must be rejected without echoing their values")
+	}
+}
+
+func TestRuntimeRequiredSettings(t *testing.T) {
+	env := runtimeEnv(t)
+	for name := range env {
+		got, err := runtimeSettings(nil, func(k string) (string, bool) {
+			if k == name {
+				return "", false
+			}
+			v, ok := env[k]
+			return v, ok
+		})
+		if err == nil || !strings.Contains(err.Error(), name) || !reflect.ValueOf(got).IsZero() {
+			t.Errorf("expected a named error and no partial configuration for missing %s", name)
+		}
+	}
+	for _, pair := range [][2]string{{"1", "2"}, {"1000000", "12"}} {
+		env["FLINT_RATE_LIMIT"], env["FLINT_MAX_KEYS"] = pair[0], pair[1]
+		c, err := runtimeSettings(nil, func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+		if err != nil || c.PreviousHistory != "" || c.User != "" || c.Password != "" || c.SMTPCA != "" {
+			t.Fatalf("valid limits and no optional settings returned %v", err)
+		}
+	}
+}
+
+func TestRuntimeInvalidSettings(t *testing.T) {
+	env := runtimeEnv(t)
+	for name, invalid := range map[string][]string{
+		"ISSUER": {"http://id.example.test", "https://id.example.test/", "https://private@id.example.test",
+			"https://id.example.test:443", "https://id.example.test:0", "https://id.example.test:65536",
+			"https://id.example.test:01", "https://id.example.test:", "https://ID.example.test", "https://id.example.test?private"},
+		"HISTORY": {" ", "private\nvalue", " private"}, "LISTEN": {":0", ":123456", "private"},
+		"PREVIOUS_HISTORY": {"generation-a", "private\rvalue", "private "},
+		"SMTP_ADDR":        {":587", "private:abc"}, "SMTP_FROM": {"private <user@example.test>"},
+		"SMTP_USER": {"private"}, "SMTP_PASSWORD_FILE": {runtimeFile(t, "private-password")},
+		"RATE_LIMIT": {"0", "1000001", "1.5"}, "MAX_KEYS": {"1", "13"},
+		"CODE_TTL": {"0s", "1.5m"}, "RECEIPT_TTL": {"59s"},
+		"TLS_CERT_FILE": {"private-missing-file"}, "TLS_KEY_FILE": {"private-missing-file"},
+		"DATA_KEY_FILE":       {"private-missing-file", runtimeFile(t, strings.Repeat("A", 42)), runtimeFile(t, strings.Repeat("A", 43)+"=")},
+		"OPERATOR_TOKEN_FILE": {env["FLINT_DATA_KEY_FILE"], runtimeFile(t, "private!")},
+	} {
+		name = "FLINT_" + name
+		for _, bad := range invalid {
+			c, err := runtimeSettings(nil, func(k string) (string, bool) {
+				if k == name {
+					return bad, true
+				}
+				v, ok := env[k]
+				return v, ok
+			})
+			if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "private") || !reflect.ValueOf(c).IsZero() {
+				t.Errorf("expected a redacted error for invalid %s", name)
+			}
+		}
+	}
+}
+
+func TestRuntimeRejectsWrongIssuerCertificate(t *testing.T) {
+	env := runtimeEnv(t)
+	load := func() {
+		t.Helper()
+		_, err := runtimeSettings(nil, func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+		if err == nil || !strings.Contains(err.Error(), "FLINT_TLS_CERT_FILE") {
+			t.Errorf("expected an issuer TLS error, got %v", err)
+		}
+	}
+	env["FLINT_ISSUER"] = "https://other.example.test"
+	load()
+	env["FLINT_ISSUER"] = "https://id.example.test"
+	for _, delta := range []time.Duration{-2 * time.Hour, 2 * time.Hour} {
+		env["FLINT_TLS_CERT_FILE"], env["FLINT_TLS_KEY_FILE"] = runtimeTLS(t, time.Now().Add(delta))
+		load()
+	}
+}

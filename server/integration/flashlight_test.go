@@ -1,0 +1,248 @@
+package integration_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/anaregdesign/flint/server/internal/flashlightstore"
+	"github.com/anaregdesign/flint/server/internal/identity"
+)
+
+// The fixture publishes only loopback endpoints, each with the same private
+// test CA. Never implicitly run these write tests on a configured issuer.
+func openFlashlightPair(t *testing.T) (*flashlightstore.Store, *flashlightstore.Store) {
+	t.Helper()
+	peer := os.Getenv("FLINT_TEST_FLASHLIGHT_PEER_URL")
+	if peer == "" {
+		t.Skip("run scripts/flashlight-test.sh to start a disposable Flashlight cluster")
+	}
+	primary := os.Getenv("FLINT_FLASHLIGHT_URL")
+	if primary == peer || !strings.HasPrefix(primary, "https://127.0.0.1:") ||
+		!strings.HasPrefix(peer, "https://127.0.0.1:") {
+		t.Fatal("expected two different loopback Flashlight endpoints")
+	}
+	open := func(endpoint string) *flashlightstore.Store {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		s, err := flashlightstore.Open(ctx, endpoint, os.Getenv("FLINT_FLASHLIGHT_CA_FILE"),
+			os.Getenv("FLINT_FLASHLIGHT_CERT_FILE"), os.Getenv("FLINT_FLASHLIGHT_KEY_FILE"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+	return open(primary), open(peer)
+}
+
+// Other tests share the same indexes and may expect every candidate to be
+// encrypted. Remove the adapter's own raw rows before returning the cluster.
+func cleanIndexedRows(t *testing.T, s *flashlightstore.Store, keys []string) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		for chunk := range slices.Chunk(keys, 20) {
+			var deletes []identity.Change
+			for _, key := range chunk {
+				r, err := s.Get(ctx, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !r.Version.IsZero() {
+					deletes = append(deletes, identity.Change{Kind: "delete", Key: key, Version: r.Version})
+				}
+			}
+			if len(deletes) != 0 {
+				if err := s.Apply(ctx, deletes); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	})
+}
+
+func TestFlashlightSingleUseAcrossReplicas(t *testing.T) {
+	first, second := openFlashlightPair(t)
+	ctx := t.Context()
+	grant := identity.Key("grant", identity.Random())
+	account := identity.Key("account", identity.Random())
+	if err := first.Apply(ctx, []identity.Change{
+		{Kind: "put", Key: grant, Data: []byte{0, 255}},
+		{Kind: "put", Key: account, Data: []byte("active")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	record, err := second.Get(ctx, grant)
+	if err != nil || record.Version.IsZero() || !bytes.Equal(record.Data, []byte{0, 255}) {
+		t.Fatalf("peer read failed: %+v, %v", record, err)
+	}
+	owner, err := second.Get(ctx, account)
+	if err != nil || !owner.Version.Equal(record.Version) {
+		t.Fatalf("expected one commit timestamp for both documents: %v", err)
+	}
+	submitted := make(chan struct{})
+	var outcomes [2]chan error
+	var tokens, receipts [2]string
+	for i, replica := range []*flashlightstore.Store{first, second} {
+		tokens[i], receipts[i] = identity.Key("token", identity.Random()), identity.Key("receipt", identity.Random())
+		outcomes[i] = make(chan error, 1)
+		go func() {
+			<-submitted
+			outcomes[i] <- replica.Apply(ctx, []identity.Change{
+				{Kind: "check", Key: account, Version: owner.Version},
+				{Kind: "delete", Key: grant, Version: record.Version},
+				{Kind: "put", Key: tokens[i], Data: []byte("issued")},
+				{Kind: "put", Key: receipts[i], Data: []byte("confirmed")},
+			})
+		}()
+	}
+	close(submitted)
+	results := [2]error{<-outcomes[0], <-outcomes[1]}
+	wins := 0
+	for i, err := range results {
+		if err == nil {
+			wins++
+		} else if !errors.Is(err, identity.ErrConflict) {
+			t.Fatalf("exchange %d: %v", i, err)
+		}
+		for _, key := range []string{tokens[i], receipts[i]} {
+			r, readErr := second.Get(ctx, key)
+			if readErr != nil || r.Version.IsZero() != (err != nil) {
+				t.Fatalf("partial commit on exchange %d: %v", i, readErr)
+			}
+		}
+	}
+	if r, err := first.Get(ctx, grant); wins != 1 || err != nil || !r.Version.IsZero() {
+		t.Fatalf("wins=%d grant still live=%v read error=%v", wins, !r.Version.IsZero(), err)
+	}
+}
+
+func TestFlashlightStaleAndAbsentGuards(t *testing.T) {
+	first, second := openFlashlightPair(t)
+	ctx := t.Context()
+	key := identity.Key("profile", identity.Random())
+	claim := []identity.Change{{Kind: "put", Key: key, Data: []byte("initial")}}
+	absent := []identity.Change{{Kind: "check", Key: key}}
+	if err := first.Apply(ctx, absent); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Apply(ctx, claim); err != nil {
+		t.Fatal(err)
+	}
+	for _, batch := range [][]identity.Change{absent, claim} {
+		if err := first.Apply(ctx, batch); !errors.Is(err, identity.ErrConflict) {
+			t.Fatalf("missing conflict for now occupied key: %v", err)
+		}
+	}
+	old, err := first.Get(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove := []identity.Change{{Kind: "delete", Key: key, Version: old.Version}}
+	if err := second.Apply(ctx, remove); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Apply(ctx, claim); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Apply(ctx, remove); !errors.Is(err, identity.ErrConflict) {
+		t.Fatalf("stale delete after recreation: %v", err)
+	}
+	if current, err := first.Get(ctx, key); err != nil || !current.Version.After(old.Version) {
+		t.Fatalf("version did not advance after recreation: %v", err)
+	}
+}
+
+func TestFlashlightExpiryIndex(t *testing.T) {
+	first, second := openFlashlightPair(t)
+	ctx := t.Context()
+	// Place these test records before any contemporary application records.
+	cutoff := time.Unix(1_000_000, 0)
+	deadline := cutoff.Add(-time.Nanosecond)
+	prefix := identity.Random()
+	keys := make([]string, 105)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("cleanup-%s-%03d", prefix, i)
+	}
+	cleanIndexedRows(t, first, append(keys, "boundary-"+prefix))
+	for chunk := range slices.Chunk(keys, 20) {
+		var batch []identity.Change
+		for _, key := range chunk {
+			batch = append(batch, identity.Change{Kind: "put", Key: key, Data: []byte("due"), Expires: deadline})
+		}
+		if err := first.Apply(ctx, batch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := first.Apply(ctx, []identity.Change{
+		{Kind: "put", Key: "permanent-" + prefix, Data: []byte("keep")},
+		{Kind: "put", Key: "boundary-" + prefix, Data: []byte("equal"), Expires: cutoff},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := second.Expired(ctx, cutoff, 120)
+	if err != nil || !slices.Equal(got, keys) {
+		t.Fatalf("exclusive cutoff with multiple pages returned %d results: %v", len(got), err)
+	}
+	old, err := second.Get(ctx, keys[0])
+	if err != nil || !old.Expires.Equal(deadline) {
+		t.Fatalf("loss of timestamp precision: %v %v", old.Expires, err)
+	}
+	if err := first.Apply(ctx, []identity.Change{{Kind: "put", Key: keys[0], Version: old.Version,
+		Data: []byte("extended"), Expires: cutoff.Add(time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Apply(ctx, []identity.Change{{Kind: "delete", Key: keys[0], Version: old.Version}}); !errors.Is(err, identity.ErrConflict) {
+		t.Fatalf("stale sweep candidate: %v", err)
+	}
+}
+
+func TestFlashlightAuditOrder(t *testing.T) {
+	first, second := openFlashlightPair(t)
+	ctx := t.Context()
+	cutoff := time.Date(9000, 1, 1, 0, 0, 0, 0, time.UTC)
+	prefix := identity.Random()
+	older, newer := "audit-old-"+prefix, "audit-new-"+prefix
+	cleanIndexedRows(t, first, []string{older, newer, "audit-expired-" + prefix, "other-" + prefix})
+	if err := first.Apply(ctx, []identity.Change{
+		{Kind: "put", Key: older, Data: []byte("old"), Expires: cutoff.Add(time.Nanosecond)},
+		{Kind: "put", Key: newer, Data: []byte("new"), Expires: cutoff.Add(time.Hour)},
+		{Kind: "put", Key: "audit-expired-" + prefix, Expires: cutoff},
+		{Kind: "put", Key: "other-" + prefix, Expires: cutoff.Add(2 * time.Hour)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := second.AuditKeys(ctx, cutoff, 3)
+	if err != nil || !slices.Equal(got, []string{newer, older}) {
+		t.Fatalf("unexpected audit keys %v: %v", got, err)
+	}
+}
+
+func TestFlashlightExpandedBatchRejectedAtomically(t *testing.T) {
+	first, second := openFlashlightPair(t)
+	// The RPC fits under 4 MiB. Synchronous covering rows push the expanded
+	// Hitch request over 4 MiB, so no part may be committed.
+	data := make([]byte, 128<<10)
+	changes := make([]identity.Change, 16)
+	for i := range changes {
+		changes[i] = identity.Change{Kind: "put", Key: identity.Key("large", identity.Random()),
+			Data: data, Expires: time.Now().Add(time.Hour)}
+	}
+	if err := first.Apply(t.Context(), changes); !errors.Is(err, identity.ErrUnavailable) {
+		t.Fatalf("expanded batch returned %v", err)
+	}
+	for _, c := range changes {
+		if r, err := second.Get(t.Context(), c.Key); err != nil || !r.Version.IsZero() {
+			t.Fatalf("partial publication of oversized batch: %v", err)
+		}
+	}
+}

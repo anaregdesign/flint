@@ -32,6 +32,66 @@ jobs:
           gofmt -l . | tee "$RUNNER_TEMP/gofmt.txt"
           test ! -s "$RUNNER_TEMP/gofmt.txt"
           go mod tidy -diff
+          go mod verify
           go vet ./...
           go test -race ./...
           go build ./...
+
+  web:
+    name: Check Web, WebAuthn and OIDC
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    env:
+      GOWORK: "off"
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.3.14
+      - name: Build SPA and check deployment manifest
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun run build
+          (cd .. && bun test deploy/kubernetes/manifest.test.ts)
+      - name: Test Chromium and Go over HTTPS
+        run: |
+          bunx playwright install --with-deps chromium
+          bun run e2e
+          bun run e2e:integrated
+
+  integration:
+    name: Check Flashlight and local image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GOWORK: "off"
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: Test two Flashlight servers and three Hitch Stores
+        run: scripts/flashlight-test.sh
+      - name: Exercise the packaged issuer and test mailbox
+        run: |
+          docker build -t ghcr.io/anaregdesign/flint:local .
+          scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh

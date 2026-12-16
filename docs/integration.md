@@ -1,0 +1,88 @@
+# Connect a server-side Web application to Flint
+
+Use an OIDC library with Authorization Code Flow and PKCE `S256`. For [local development](architecture.md#local-development-and-production), configure the issuer as `https://localhost:8443`. Trust the local certificate in both the browser and the Web application's server. Keep the client secret or client signing key on that server.
+
+## Register a client
+
+Only operators can register clients. Use `FLINT_CLIENTS_FILE` and `FLINT_SIGNING_KEYS_FILE` to point at protected JSON files. Flint checks both files before opening network connections. It revalidates them against the issuer's stored policy at startup. No command-line arguments are needed.
+
+A client file for a local blog can look like this. Replace the placeholder with the digest of a new, high-entropy secret. The [local fixture](../scripts/local.sh) generates a disposable secret and equivalent registration for testing consent.
+
+```json
+{
+  "revision": 1,
+  "clients": [
+    {
+      "client_id": "blog",
+      "client_name": "Local blog",
+      "redirect_uris": ["https://blog.localhost:8444/callback"],
+      "sector_owner": "local",
+      "scope": "openid email profile",
+      "claims": ["email", "email_verified", "nickname"],
+      "first_party": false,
+      "enabled": true,
+      "token_endpoint_auth_method": "client_secret_basic",
+      "client_secret_sha256": "<base64url of SHA-256 of the secret>"
+    }
+  ]
+}
+```
+
+- Use 1–128 ASCII letters, digits or `._~-` for identifiers and ownership labels. Choose the display name with care. It appears on the consent screen.
+- Register exact HTTPS callback URLs with ASCII hosts. Use A-labels for internationalized domains. Do not include a fragment, user information, or preexisting `code`, `state`, `error` or `iss` parameters. Only `pairwise` subjects are supported. Omitting `subject_type` selects `pairwise`.
+- The space-separated `scope` must include `openid`. Only `email` and `profile` may be added. List permitted [personal claims](external-specification.md#userinfo-disclosure) explicitly. Omitting `first_party` requires consent for personal claims. Omitting `enabled` disables access.
+- Set `sector_owner` to a stable operator-assigned label after verifying common administrative control. All clients in one sector must have the same owner. Without `sector_identifier_uri`, one client must use one callback host. Ports and paths do not create separate sectors.
+- To share subjects across callback hosts, register the same approved HTTPS `sector_identifier_uri` on each client. Serve a JSON array containing every callback URL exactly, for example `["https://blog.localhost:8444/callback","https://social.localhost:8445/callback"]`. Flint checks the document on creation, edits and re-enablement. Requests have a five-second timeout, a 64 KiB size limit and no redirect following. A manifest's extra entries grant no redirect permissions. Only approve endpoints the operator trusts Flint to contact.
+
+### Client authentication
+
+Prefer `private_key_jwt`. Replace the two authentication fields in the blog example with these fields, using the client's actual public RSA modulus in unpadded base64url.
+
+```json
+{
+  "token_endpoint_auth_method": "private_key_jwt",
+  "jwks": {
+    "keys": [
+      {"kty":"RSA","kid":"blog-key","use":"sig","alg":"RS256","n":"<modulus>","e":"AQAB"}
+    ]
+  }
+}
+```
+
+Send [a signed client assertion](https://openid.net/specs/openid-connect-core-1_0.html#ClientAuthentication) in `client_assertion` and `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` in `client_assertion_type`. Sign with RS256 and name the registered `kid`. Set both `iss` and `sub` to the client ID. Use the exact token endpoint URL as the sole `aud`. Generate a fresh `jti` for each request and set `exp` within the next five minutes. If supplied, `iat` and `nbf` must not be in the future. An accepted assertion is consumed even if grant validation fails.
+
+For `client_secret_basic`, generate at least 32 random bytes and encode them as an unpadded base64url string. Give that string to the client. Set `client_secret_sha256` to the unpadded base64url SHA-256 digest of the **string**, without any trailing newline. Form-encode the client ID and secret separately before forming [HTTP Basic credentials](https://www.rfc-editor.org/rfc/rfc6749.html#section-2.3.1). Use one authentication method per request.
+
+## Sign in and retrieve claims
+
+1. Discover the endpoints at `/.well-known/openid-configuration` on the trusted issuer. Check that the returned `issuer` matches the configured URL exactly.
+2. Start a browser navigation to `/authorize` with `response_type=code`, `client_id`, `redirect_uri`, `scope`, a fresh `state`, a fresh `nonce`, `code_challenge_method=S256` and `code_challenge`. Generate a fresh [PKCE verifier](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.1) on the client server. Send the unpadded base64url SHA-256 digest of its ASCII bytes as the challenge. Keep the verifier, state and nonce in the application's pending transaction.
+3. Check `state` on the callback before processing success or error. POST `application/x-www-form-urlencoded` to `/token` with client authentication, `grant_type=authorization_code`, `code`, the original `redirect_uri` and `code_verifier`. After a lost response, start a fresh flow. An authenticated replay of the same code with matching bindings revokes its live UserInfo token.
+4. Verify the ID token's RS256 signature against the published `/jwks`, plus the exact issuer, audience, expiry, nonce and any required authentication time. Use `(iss, sub)` as the application identity. The ID token has no profile or email claims.
+5. Call `/userinfo` with the access token in the `Authorization: Bearer` header. Use GET or POST with no body. Require the exact `sub` from the ID token before accepting any claims. A missing profile, a reduced client approval or withdrawn consent can omit individual fields. With `openid` alone the response contains only `sub`.
+
+Use `prompt=none` for silent access. Handle `login_required` or `consent_required` by starting an interactive request. Other supported prompts are `login`, `select_account` and `consent`. Fresh passkey selection satisfies account selection. `max_age=0` requires new authentication. A different browser may finish email verification, but only the original browser can resume the authorization.
+
+## Change registrations and signing keys
+
+Use independent increasing positive integer revisions for the two files. Keep every registration in the client file. Disable a client by setting `enabled` to `false` in its own revision. Keep the enabled flag unchanged when editing other registration fields. Re-enabling is a separate decision. The stored owner and sector are permanent, including on disabled clients. To move a client to another sector, register a new client ID and plan an explicit application migration.
+
+For `FLINT_SIGNING_KEYS_FILE`, use a separate issuer key. Store one active PKCS #8 RSA private key as PEM and any other published keys as SubjectPublicKeyInfo public PEM. Encode newlines as `\n` inside JSON strings. Both issuer and client keys use RSA with exponent 65537 and a modulus of 2048–8192 bits.
+
+```json
+{
+  "revision": 1,
+  "active_kid": "issuer-1",
+  "keys": [
+    {"kid":"issuer-1","pem":"-----BEGIN PRIVATE KEY-----\n<PKCS #8 data>\n-----END PRIVATE KEY-----\n"}
+  ]
+}
+```
+
+For routine rotation, publish the next public key under a fresh `kid`. After clients can discover it, switch `active_kid` to that key, install its private PEM and replace the old private PEM with the matching public PEM. Keep the old public key through the last possible ID token expiry. Increment the signing revision at each step. Flint rejects early removal of the previous key, key ID reassignment and activation of retired keys.
+
+Coordinate restarts across replicas. A stale revision or different content at the same revision fails startup. A new revision fences old instances from OIDC decisions until they load the approved files. Use a new revision for a rollback. Each file is limited to 1 MiB and the signing set to 16 keys. Keep changes within the [atomic operation budget](external-specification.md#atomic-changes). A startup changing both files can write up to 28 client audit events in that batch.
+
+## Verification
+
+Run `go test -race ./internal/oidc` from `server/` for the protocol tests. Run `scripts/flashlight-test.sh` from the repository root with local Docker for [the cross-replica test](../server/integration/oidc_test.go). It starts with a seeded authenticated session, then checks authorization, exchange, UserInfo, concurrent redemption and replay revocation through separate Flashlight servers.

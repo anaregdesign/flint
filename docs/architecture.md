@@ -2,20 +2,20 @@
 
 Flint uses one repository, one Go module, one browser application and one runtime image. A deployment can run multiple replicas behind one issuer URL. Each replica serves the same UI and protocol endpoints and shares durable and short-lived state through Flashlight.
 
-This is the target layout adopted in [Issue #6](https://github.com/anaregdesign/flint/issues/6). The [configuration loader](../server/internal/config/config.go), Lean model, documentation and their checks exist today. Add each remaining directory with its first implementation.
+The [implementation plan](https://github.com/anaregdesign/flint/issues/12) follows the layout adopted in [Issue #6](https://github.com/anaregdesign/flint/issues/6).
 
 ## Layout
 
 ```text
 flint/
 ├── .github/
-│   ├── workflows/{ci,verify,release}.yml
-│   └── dependabot.yml
+│   └── workflows/{ci,verify}.yml
 ├── server/
 │   ├── go.mod
 │   ├── cmd/flint/main.go
 │   ├── internal/
 │   │   ├── config/
+│   │   ├── teststore/
 │   │   ├── identity/
 │   │   ├── oidc/
 │   │   ├── webauthn/
@@ -45,35 +45,34 @@ flint/
 │   ├── Verify.lean
 │   ├── lakefile.toml
 │   └── lean-toolchain
-├── docs/{external-specification,verification,architecture,configuration,operations,integration}.md
+├── docs/{external-specification,verification,architecture,configuration,operations,flashlight,integration}.md
 ├── deploy/{compose,kubernetes}/
 ├── scripts/
 ├── Dockerfile
 ├── .dockerignore
 ├── .gitignore
 ├── AGENTS.md
-├── LICENSE
 └── README.md
 ```
 
-The service follows [Flashlight](https://github.com/anaregdesign/flashlight)'s division between the command, internal packages and deployment assets. [Hitch](https://github.com/anaregdesign/hitch) separates its gateway, Store and public SDK. Flint is one consumer of an existing SDK, so it needs no `go.work`, public Go packages, Protobuf module or SDK of its own. As in [Tarp](https://github.com/anaregdesign/tarp), keep verification and documentation next to the code and unit tests beside the files they cover. Commit `server/go.sum` when dependencies require it.
+The service follows [Flashlight](https://github.com/anaregdesign/flashlight)'s division between the command, internal packages and deployment assets. [Hitch](https://github.com/anaregdesign/hitch) separates its gateway, Store and public SDK. Flint is one consumer of an existing SDK, so it needs no `go.work`, public Go packages, Protobuf module or SDK of its own. As in [Tarp](https://github.com/anaregdesign/tarp), keep verification and documentation next to the code and unit tests beside the files they cover.
 
 ## Go server
 
-`cmd/flint` calls `config.Load()` first, constructs services explicitly, owns resources and handles signals and exits. The binary always starts in server mode and accepts no arguments. Read [runtime tuning](configuration.md) once at startup. Pass typed settings into constructors.
+`cmd/flint` calls `config.LoadRuntime()` first, constructs services explicitly, owns resources and handles signals and exits. The binary always starts in server mode and accepts no arguments. Read [runtime tuning](configuration.md) once at startup. Pass typed settings into constructors.
 
 | Package in `server/internal` | Responsibility |
 | --- | --- |
 | `config` | Read the environment, validate values and reject arguments without logging input. |
-| `identity` | Own account and credential rules, profiles, subjects, sectors, sessions, consent, recovery, grants and the interfaces required by these use cases. Keep HTTP and SDK types outside this package. |
-| `oidc` | Validate protocol requests, implement Discovery, authorization, token exchange, UserInfo, JWT signing and JWKS publication. Delegate identity decisions to `identity`. |
+| `identity` | Own account and credential rules, profiles, subject reservations, sessions, withdrawal, recovery, enrollment grants and the interfaces required by these use cases. Keep HTTP and SDK types outside this package. |
+| `oidc` | Manage approved clients, sectors and consent. Validate protocol requests, implement Discovery, authorization, token exchange, UserInfo, JWT signing and JWKS publication. Delegate identity decisions to `identity`. |
 | `webauthn` | Validate registration and assertion evidence for passkeys. |
-| `flashlightstore` | Implement identity persistence through the Flashlight Go SDK. Own document encodings, guarded operations, receipts and storage error mapping. |
+| `flashlightstore` | Implement identity persistence through the Flashlight Go SDK. Own document encodings, guarded operations and storage error mapping. |
 | `mail` | Deliver confirmation and recovery messages. |
-| `httpserver` | Route protocol endpoints and UI requests, apply middleware, serve static files and handle readiness and shutdown. |
+| `httpserver` | Route protocol endpoints and UI requests, apply middleware, serve static files and handle readiness. |
 | `metrics` | Expose Prometheus metrics without personal data or unbounded identifiers in labels. |
 
-Start with files such as `account.go`, `credential.go`, `profile.go`, `subject.go`, `sector.go`, `session.go`, `consent.go`, `recovery.go` and `grant.go` in `identity`. Keep orchestration in `service.go` and define the consumer's `Store` interface in `store.go`. No separate service or package per entity is needed.
+The [identity transaction](../server/internal/identity/store.go) assembles guards, writes and receipts against the consumer's Store interface. The [encrypted adapter](../server/internal/identity/encrypted.go) protects each record before the Flashlight SDK sees it. The in-memory teststore is excluded from the image.
 
 ### Persistence boundary
 
@@ -106,7 +105,7 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 
 ### Environment isolation
 
-- Once the server exists, bind it to loopback and use a certificate for `localhost` trusted by the development browser and OIDC clients. Port `8443` is illustrative. Keep the chosen port consistent across the issuer, origin and Discovery URL. Local work requires no public DNS or production credentials.
+- Publish the local service on loopback and use a certificate for `localhost` trusted by the development browser and OIDC clients. Port `8443` is illustrative. Keep the chosen port consistent across the issuer, origin and Discovery URL. Local work requires no public DNS or production credentials.
 - Use development-only signing keys, client registrations, test accounts, passkeys and a separate Flashlight Keyspace. Keep the Flint session cookie host-only. Run only trusted services on the same host because [cookies are shared across ports](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5).
 - Register each client's exact redirect URI. To test [different pairwise sectors](external-specification.md#sector-registration), use distinct callback hosts under your control. Changing only the port on `localhost` leaves the default sector unchanged.
 - Before [production enrollment](external-specification.md#operations-and-release-acceptance), confirm the final hostname, DNS and TLS, then fix the issuer URL and RP ID. Keep production enrollment independent of local accounts and credentials. Clients identify users by `(iss, sub)` and passkeys are scoped to their RP ID.
@@ -123,4 +122,4 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 | `Exchange` | Test grant binding, single use, replay and uncertain outcomes across `identity`, `oidc` and `flashlightstore`. |
 | `Flow` | Run cross-replica scenarios against a real Flashlight backend under `server/integration`. Drive browser flows with Playwright in `web/e2e`. |
 
-The [verification record](verification.md) explains which properties Lean proves. Run Go checks independently of the Lean audit. Add browser checks with the Web application and release automation when the image can pass the [release tests](external-specification.md#operations-and-release-acceptance).
+The [verification record](verification.md) explains which properties Lean proves. Run Go checks independently of the Lean audit. CI runs Go, browser, container and Lean checks separately. [Release tests](external-specification.md#operations-and-release-acceptance) also require deployment-specific evidence.
