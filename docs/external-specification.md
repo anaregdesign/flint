@@ -148,4 +148,10 @@ The following are release tests for a future implementation.
 
 ## Implementation constraints
 
-Implement the server in Go with minimal external dependencies. Use the designated Web application skill, Bun and [react-router-clean-architecture](https://github.com/anaregdesign/react-router-clean-architecture) for the Web UI.
+Follow the [repository architecture](architecture.md). Use one Go module with minimal external dependencies and one Web application. Use the designated Web application skill, Bun and [react-router-clean-architecture](https://github.com/anaregdesign/react-router-clean-architecture) for the Web UI. Package the Go server and static UI together in one runtime image.
+
+### Runtime configuration
+
+- Supply runtime tuning parameters exclusively through the process environment. Invoke Flint with **no arguments**. Reject any argument after the executable, including an empty string, before reading configuration. Abort startup before opening listeners or contacting dependencies on any configuration error. Diagnostics must omit argument and environment values.
+- Require both `FLINT_SESSION_IDLE_TIMEOUT` and `FLINT_SESSION_MAX_LIFETIME` at startup. Each is a positive Go duration with an optional leading `+` and one or more unsigned integer components in `h`, `m` or `s`. Reject missing, empty, malformed, zero or overflowing values. Supply the resulting whole seconds to the [browser session policy](#browser-flow) without defaults, clamping or reordering.
+- Keep protocol and authentication requirements fixed. Runtime tuning cannot enable public subjects, disable PKCE or bypass passkey checks. All replicas of one issuer must enforce the same limits. See [configuration](configuration.md) for examples.
