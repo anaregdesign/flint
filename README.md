@@ -17,6 +17,17 @@ Open [Flint](https://localhost:8443/login) and use [Mailpit](http://localhost:80
 
 For the first administrator, keep the fixture running and follow [local administrator enrollment](deploy/compose/README.md#enroll-the-local-administrator). Use the private setup link, register a passkey and sign in to [Administration](https://localhost:8443/admin). A public signup always creates an ordinary account. The language switch changes the interface and future email requests between Japanese and English.
 
+## Container releases
+
+The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. Pull an exact version with Docker.
+
+```sh
+docker pull ghcr.io/anaregdesign/flint:v0.1.0
+docker buildx imagetools inspect ghcr.io/anaregdesign/flint:v0.1.0
+```
+
+Use the index digest from the inspection output for a [Kubernetes deployment](deploy/kubernetes/README.md). The disposable Compose fixture uses a separate `:local` image. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.
+
 ## Guides
 
 - [Connect a client](docs/integration.md) explains sectors, client authentication, PKCE, UserInfo and key rotation.

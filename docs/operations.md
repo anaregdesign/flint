@@ -53,6 +53,28 @@ Retention settings govern eligibility for removal. They do not guarantee physica
 3. Keep the issuer and data key unchanged. Set `FLINT_PREVIOUS_HISTORY` to the history in the reconciled database and `FLINT_HISTORY` to a fresh, never-used ID. Start one isolated replica to change the marker. Successful binding invalidates previous ephemeral authority and fences writers using the previous marker in this database. External fencing is still required for any separate database copy.
 4. Remove `FLINT_PREVIOUS_HISTORY`, keep the new ID on all replicas and restart. Verify readiness and rejection of old links, codes, sessions and tokens. Verify retained subjects, revocations and deleted data against independent evidence before admitting traffic. For uncertain requests, reconcile the receipt internally. Never replay an ambiguous grant or restore a prior history ID.
 
+## Publish a container image
+
+1. Choose a commit on `main` with successful CI and Specification runs. Choose an unused stable version such as `v0.1.0`. Use three decimal components without leading zeroes. Keep released tags fixed.
+2. Push the new tag to GitHub. Substitute the chosen version and reviewed commit below.
+
+   ```sh
+   git fetch origin main --tags
+   version=v0.1.0
+   commit=$(git rev-parse origin/main)
+   git tag -a "$version" "$commit" -m "Flint $version"
+   git push origin "refs/tags/$version"
+   ```
+
+3. Check the [Publish Flint image workflow](../.github/workflows/publish-image.yml). Only a new matching tag triggers publication. The job verifies ancestry on `main`, authenticates with its scoped GitHub token and publishes `ghcr.io/anaregdesign/flint` with the exact Git tag. There is no floating `latest` tag. An ordinary branch push, pull request or tag deletion cannot publish an image.
+4. The workflow checks the tag's index digest and pulls both Linux images by digest to verify their architecture, source, revision and version. Record the index digest from the job summary. For the first publication, check the package visibility in GitHub and verify a public pull with an unauthenticated client.
+
+   ```sh
+   docker --config "$(mktemp -d)" pull "ghcr.io/anaregdesign/flint:$version"
+   ```
+
+Publishing an image leaves running issuers unchanged. Each installation needs its own [configuration](configuration.md) and secrets.
+
 ## Before launch
 
 Confirm the final issuer, RP ID, trusted DNS, TLS, approved sectors, SMTP, service name, administrator verification procedure and client key custody. Set lifetimes, send limits, clock tolerances, retention and recovery objectives. Exercise the [release scenarios](external-specification.md#operations-and-release-acceptance) with the actual gateway, backup mechanism, supported browsers and physical authenticators. Qualify database failover separately. See [implementation coverage](verification.md#implementation-checks) for the local evidence and its limits.

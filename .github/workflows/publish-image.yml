@@ -1,0 +1,78 @@
+name: Publish Flint image
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish and verify the GHCR image
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the release tag and resolve its commit
+        id: release
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          commit=$(git rev-parse HEAD)
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf 'commit=%s\nimage=%s\n' "$commit" "$image" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push the versioned image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.release.outputs.image }}:${{ github.ref_name }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.release.outputs.commit }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+      - name: Verify the tag, digest, platforms and image metadata
+        env:
+          IMAGE: ${{ steps.release.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          COMMIT: ${{ steps.release.outputs.commit }}
+        run: |
+          set -euo pipefail
+          ref="$IMAGE:$GITHUB_REF_NAME"
+          index=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}')
+          jq -e --arg digest "$DIGEST" '
+            .digest == $digest and
+            ([.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"])
+          ' <<< "$index"
+          for arch in amd64 arm64; do
+            child=$(jq -er --arg arch "$arch" '
+              .manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest
+            ' <<< "$index")
+            docker pull --platform "linux/$arch" "$IMAGE@$child"
+            docker image inspect "$IMAGE@$child" | jq -e --arg arch "$arch" --arg commit "$COMMIT" '
+              .[0] | .Os == "linux" and .Architecture == $arch and
+              .Config.Labels["org.opencontainers.image.revision"] == $commit and
+              .Config.Labels["org.opencontainers.image.version"] == env.GITHUB_REF_NAME and
+              .Config.Labels["org.opencontainers.image.source"] == (env.GITHUB_SERVER_URL + "/" + env.GITHUB_REPOSITORY)
+            '
+          done
+          printf '### %s\n\n- `%s@%s`\n- Commit `%s`\n- `linux/amd64` and `linux/arm64`\n' \
+            "$ref" "$IMAGE" "$DIGEST" "$COMMIT" >> "$GITHUB_STEP_SUMMARY"

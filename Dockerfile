@@ -1,5 +1,5 @@
-FROM oven/bun:1.3.14 AS bun
-FROM node:24-bookworm-slim AS ui
+FROM --platform=$BUILDPLATFORM oven/bun:1.3.14 AS bun
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS ui
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /src
 COPY web/package.json web/bun.lock ./
@@ -7,13 +7,14 @@ RUN --mount=type=secret,id=npmrc,target=/src/.npmrc bun install --frozen-lockfil
 COPY web/ ./
 RUN bun run build
 
-FROM golang:1.26.11-bookworm AS server
+FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS server
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off
 WORKDIR /src
 COPY server/go.mod server/go.sum ./
 RUN go mod download && go mod verify
 COPY server/ ./
-RUN go build -trimpath -ldflags="-s -w" -o /out/flint ./cmd/flint
+ARG TARGETOS TARGETARCH
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/flint ./cmd/flint
 
 FROM scratch
 COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

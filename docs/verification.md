@@ -124,7 +124,7 @@ The roster proof assumes correct classification of each guarded account transiti
 - **Storage** · [Integration tests](../server/integration/) run through two Flashlight servers backed by three Hitch Stores, including concurrent code redemption and replay revocation. The OIDC test starts at an authenticated session. Store node failover and point-in-time recovery require separate qualification.
 - **Image** · [Compose smoke](../scripts/compose-smoke.sh) checks TLS, Discovery, STARTTLS, email verification, private setup handoff, replay rejection, shutdown and continuing an enrollment on another replica. Temporary credentials, loopback routing and Mailpit. [Kubernetes checks](../deploy/kubernetes/manifest.test.ts) validate manifest wiring only.
 
-Repeat the [pre-launch checks](operations.md#before-launch) with the chosen operational infrastructure and physical devices. These workflows neither publish an image nor deploy an issuer.
+Repeat the [pre-launch checks](operations.md#before-launch) with the chosen operational infrastructure and physical devices. Pull requests and pushes to `main` run validation only. A separate [release workflow](operations.md#publish-a-container-image) publishes and verifies the multi-platform image for new version tags. Deployment is an independent step.
 
 ## Assumptions and remaining tests
 
