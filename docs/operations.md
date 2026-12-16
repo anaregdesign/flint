@@ -4,12 +4,14 @@ Use the [disposable Compose deployment](../deploy/compose/README.md) for develop
 
 ## Start and monitor
 
-1. Provision a [dedicated Flashlight Keyspace](flashlight.md#provision-an-issuer). Mount protected credentials read-only. Distribute identical [runtime settings](configuration.md), client approvals, keys and immutable Web assets to all replicas. Keep replica clocks synchronized.
+1. Provision a [dedicated Flashlight database](flashlight.md#provision-an-issuer). Mount protected credentials read-only. Distribute identical [runtime settings](configuration.md), client approvals, keys and immutable Web assets to all replicas. Keep replica clocks synchronized.
 2. Start `/flint` with no arguments. Check `GET /healthz` for process liveness and `GET /readyz` for access to the current database history and OIDC policy. Success is HTTP 204. An old replica can remain live after losing readiness. Drain it. A readiness probe does not test SMTP delivery.
 3. Restrict `/operator` and `/metrics` to a private management network. Keep the original HTTPS host. Both require `Authorization: Bearer <operator-token>` and reject browser Origin headers. `GET /metrics` reports `flint_http_requests_total` including probes. The token also authorizes account administration. If using a monitoring gateway, keep the token there and expose only the metric to collectors.
 4. Disable logging of query strings, fragments, authorization headers, cookies, payloads and credentials at all intermediaries. Protect backups and give operators individual identities and access logs outside Flint. Coordinate policy changes and [signing key rotations](integration.md) with a readiness check on each replica. Drain before SIGTERM. Allow at least 30 seconds for shutdown.
 
 ## Upgrading an existing issuer
+
+When upgrading from Flashlight v0.9.0, [register the existing database](flashlight.md#upgrade-from-flashlight-v090) and deploy compatible Flashlight servers first. Verify `FLINT_FLASHLIGHT_DATABASE` on all Flint replicas before enabling writes.
 
 For v0.2.0, check [display name validation](configuration.md#display-name-validation) on every replica. Update all servers before serving the new sign-in page. A v0.1.0 server cannot enforce the optional email selection.
 

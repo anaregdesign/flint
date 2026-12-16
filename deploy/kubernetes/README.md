@@ -4,7 +4,7 @@
 
 ## Prepare the issuer
 
-1. Choose the stable HTTPS issuer, RP name and a fresh high-entropy `FLINT_HISTORY` for this database. Keep that history across restarts. Replace all example origins and SMTP settings. Review the [runtime policy](../../docs/configuration.md), resource budgets, network policy and retention intervals before rollout.
+1. Choose the stable HTTPS issuer, RP name and a fresh high-entropy `FLINT_HISTORY` for this database. Keep that history across restarts. Leave `FLINT_FLASHLIGHT_DATABASE` unset for the default `flint` database. To select a different registered database, set that variable in the shared ConfigMap before deployment. Replace all example origins and SMTP settings. Review the [runtime policy](../../docs/configuration.md), resource budgets, network policy and retention intervals before rollout.
 2. Create a versioned [Secret](https://kubernetes.io/docs/concepts/configuration/secret/#immutable-secrets) named `flint-secrets-v1` in the same namespace using your secret manager. Keep all credentials outside the manifest. Use exactly the file keys below. Restrict access to the Secret and to pod creation.
 3. Run the checks below. After the server-side dry run passes, apply your reviewed manifest in the intended namespace and wait for both replicas to become ready. Confirm HTTPS Discovery through the public origin before enrolling users.
 

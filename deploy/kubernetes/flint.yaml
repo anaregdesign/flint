@@ -16,6 +16,8 @@ data:
   FLINT_DATA_KEY_FILE: "/keys/data-key"
   FLINT_OPERATOR_TOKEN_FILE: "/keys/operator-token"
   FLINT_FLASHLIGHT_URL: "https://flashlight.storage.svc:8080"
+  # Optional override for the Database registered on every Flashlight Server.
+  # FLINT_FLASHLIGHT_DATABASE: "identity-prod"
   FLINT_FLASHLIGHT_CA_FILE: "/keys/flashlight-ca.pem"
   FLINT_FLASHLIGHT_CERT_FILE: "/keys/flashlight-cert.pem"
   FLINT_FLASHLIGHT_KEY_FILE: "/keys/flashlight-key.pem"

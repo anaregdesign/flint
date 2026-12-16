@@ -11,9 +11,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anaregdesign/flint/server/internal/config"
 	"github.com/anaregdesign/flint/server/internal/flashlightstore"
 	"github.com/anaregdesign/flint/server/internal/identity"
 )
+
+func openFlashlight(t *testing.T, endpoint, database string) (*flashlightstore.Store, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	s, err := flashlightstore.Open(ctx, endpoint, database, os.Getenv("FLINT_FLASHLIGHT_CA_FILE"),
+		os.Getenv("FLINT_FLASHLIGHT_CERT_FILE"), os.Getenv("FLINT_FLASHLIGHT_KEY_FILE"))
+	if err == nil {
+		t.Cleanup(func() { s.Close() })
+	}
+	return s, err
+}
 
 // The fixture publishes only loopback endpoints, each with the same private
 // test CA. Never implicitly run these write tests on a configured issuer.
@@ -28,16 +41,16 @@ func openFlashlightPair(t *testing.T) (*flashlightstore.Store, *flashlightstore.
 		!strings.HasPrefix(peer, "https://127.0.0.1:") {
 		t.Fatal("expected two different loopback Flashlight endpoints")
 	}
+	database, err := config.LoadFlashlightDatabase()
+	if err != nil {
+		t.Fatal(err)
+	}
 	open := func(endpoint string) *flashlightstore.Store {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
-		s, err := flashlightstore.Open(ctx, endpoint, os.Getenv("FLINT_FLASHLIGHT_CA_FILE"),
-			os.Getenv("FLINT_FLASHLIGHT_CERT_FILE"), os.Getenv("FLINT_FLASHLIGHT_KEY_FILE"))
+		s, err := openFlashlight(t, endpoint, database)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { s.Close() })
 		return s
 	}
 	return open(primary), open(peer)
@@ -68,6 +81,85 @@ func cleanIndexedRows(t *testing.T, s *flashlightstore.Store, keys []string) {
 			}
 		}
 	})
+}
+
+func TestFlashlightDatabaseIsolation(t *testing.T) {
+	otherName := os.Getenv("FLINT_TEST_FLASHLIGHT_OTHER_DATABASE")
+	if otherName == "" {
+		t.Skip("set FLINT_TEST_FLASHLIGHT_OTHER_DATABASE for the isolation test")
+	}
+	first, peer := openFlashlightPair(t)
+	ctx := t.Context()
+	endpoint := os.Getenv("FLINT_FLASHLIGHT_URL")
+	other, err := openFlashlight(t, endpoint, otherName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openFlashlight(t, endpoint, "missing-"+identity.Random()); err == nil {
+		t.Fatal("opened an unregistered database")
+	}
+
+	// The same collection and document ID must be independently reservable.
+	key := identity.Key("scope", identity.Random())
+	marker := identity.Key("marker", identity.Random())
+	cleanIndexedRows(t, first, []string{key})
+	cleanIndexedRows(t, other, []string{key, marker})
+	cutoff := time.Unix(1000, 0)
+	if err := first.Apply(ctx, []identity.Change{
+		{Kind: "put", Key: key, Data: []byte("selected"), Expires: cutoff.Add(-time.Second)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := other.Get(ctx, key); err != nil || !r.Version.IsZero() {
+		t.Fatalf("read crossed databases: %v", err)
+	}
+	absent := []identity.Change{{Kind: "check", Key: key}}
+	if err := peer.Apply(ctx, absent); !errors.Is(err, identity.ErrConflict) {
+		t.Fatalf("peer did not observe the selected database's write: %v", err)
+	}
+	if err := other.Apply(ctx, absent); err != nil {
+		t.Fatalf("absence guard crossed databases: %v", err)
+	}
+	if err := other.Apply(ctx, []identity.Change{
+		{Kind: "put", Key: key, Data: []byte("other"), Expires: cutoff.Add(time.Second)},
+		{Kind: "put", Key: marker, Data: []byte("other only")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		store *flashlightstore.Store
+		data  string
+		due   bool
+	}{{peer, "selected", true}, {other, "other", false}} {
+		r, err := tc.store.Get(ctx, key)
+		if err != nil || r.Version.IsZero() || string(r.Data) != tc.data {
+			t.Fatalf("wrong %s document: %v", tc.data, err)
+		}
+		keys, err := tc.store.Expired(ctx, cutoff, 10)
+		if err != nil || slices.Contains(keys, key) != tc.due {
+			t.Fatalf("wrong %s expiry index: %v", tc.data, err)
+		}
+	}
+	// Force a continuation in the second database and check that the same
+	// collection on the peer cannot continue it in the first database.
+	keys, token, err := other.PageKeys(ctx, time.Time{}, "", 1)
+	if err != nil || token == "" {
+		t.Fatalf("expected a list continuation: %v", err)
+	}
+	for next := token; next != ""; {
+		page, continuation, err := other.PageKeys(ctx, time.Time{}, next, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, page...)
+		next = continuation
+	}
+	if !slices.Contains(keys, key) || !slices.Contains(keys, marker) {
+		t.Fatal("missing documents in the second database")
+	}
+	if _, _, err := peer.PageKeys(ctx, time.Time{}, token, 1); !errors.Is(err, identity.ErrUnavailable) {
+		t.Fatalf("list continuation crossed databases: %v", err)
+	}
 }
 
 func TestFlashlightSingleUseAcrossReplicas(t *testing.T) {
@@ -151,6 +243,9 @@ func TestFlashlightStaleAndAbsentGuards(t *testing.T) {
 	remove := []identity.Change{{Kind: "delete", Key: key, Version: old.Version}}
 	if err := second.Apply(ctx, remove); err != nil {
 		t.Fatal(err)
+	}
+	if err := first.Apply(ctx, remove); !errors.Is(err, identity.ErrConflict) {
+		t.Fatalf("version guard on a missing document: %v", err)
 	}
 	if err := second.Apply(ctx, claim); err != nil {
 		t.Fatal(err)

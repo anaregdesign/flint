@@ -33,15 +33,17 @@ const (
 var validID = regexp.MustCompile(`^[a-zA-Z0-9._~-]{1,256}$`)
 
 type Store struct {
-	client    *sdk.Client
+	db        *sdk.Database
 	transport *http.Transport
 }
 
 var _ identity.Store = (*Store)(nil)
 
-// Open probes the synchronous indexes on the authenticated endpoint.
-// The server selects the Keyspace. It cannot be changed by the SDK.
-func Open(ctx context.Context, endpoint, caFile, certFile, keyFile string) (*Store, error) {
+// Open binds all operations, including both index probes, to one database.
+func Open(ctx context.Context, endpoint, database, caFile, certFile, keyFile string) (*Store, error) {
+	if database == "" {
+		return nil, errors.New("Flashlight requires a database")
+	}
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
 		(u.Path != "" && u.Path != "/") || strings.ContainsAny(endpoint, "?#") {
@@ -70,7 +72,7 @@ func Open(ctx context.Context, endpoint, caFile, certFile, keyFile string) (*Sto
 	}
 	client := sdk.NewClient(httpClient, strings.TrimSuffix(endpoint, "/"),
 		connect.WithReadMaxBytes(maxMessage), connect.WithSendMaxBytes(maxMessage))
-	s := &Store{client: client, transport: tr}
+	s := &Store{db: client.Database(database), transport: tr}
 	if _, err := s.Expired(ctx, time.Unix(0, 0), 1); err != nil {
 		tr.CloseIdleConnections()
 		return nil, errors.New("Flashlight expiry index probe failed")
@@ -159,14 +161,16 @@ func (s *Store) Get(ctx context.Context, id string) (identity.Record, error) {
 		return identity.Record{}, identity.ErrInvalid
 	}
 	key := sdk.Key{Collection: collection, ID: sdk.ID(id)}
-	doc, err := s.client.Get(ctx, key)
-	if connect.IsWireError(err) && connect.CodeOf(err) == connect.CodeNotFound {
-		return identity.Record{}, nil
-	}
-	if err != nil || doc.Key != key {
+	// Get returns NOT_FOUND for both an unregistered database and a missing
+	// document. BatchGet represents only the latter as a successful result.
+	rows, err := s.db.BatchGet(ctx, []sdk.Key{key})
+	if err != nil || len(rows) != 1 || rows[0].Key != key {
 		return identity.Record{}, identity.ErrUnavailable
 	}
-	return decode(doc)
+	if rows[0].Document == nil {
+		return identity.Record{}, nil
+	}
+	return decode(*rows[0].Document)
 }
 
 func operation(c identity.Change) (sdk.Operation, error) {
@@ -219,8 +223,17 @@ func (s *Store) Apply(ctx context.Context, changes []identity.Change) error {
 	}
 	// Only Flashlight knows the final Hitch transaction size after expansion.
 	// One call, including every guard. Never partition or retry this decision.
-	_, err := s.client.Apply(ctx, ops...)
-	return applyError(err)
+	_, err := s.db.Apply(ctx, ops...)
+	outcome := applyError(err)
+	if outcome == identity.ErrConflict && connect.CodeOf(err) == connect.CodeNotFound {
+		// A failed update-time guard and a removed database share this status.
+		// Confirm routing with a read, never by repeating the mutation.
+		key := sdk.Key{Collection: collection, ID: sdk.ID(changes[0].Key)}
+		if _, probeErr := s.db.BatchGet(ctx, []sdk.Key{key}, sdk.DocumentMask{}); probeErr != nil {
+			return identity.ErrUnavailable
+		}
+	}
+	return outcome
 }
 
 func applyError(err error) error {
@@ -275,7 +288,7 @@ func (s *Store) keys(ctx context.Context, index sdk.Index, cutoff time.Time, lim
 	var keys []string
 	for len(keys) < limit {
 		query.PageSize = uint32(min(100, limit-len(keys)))
-		page, err := s.client.Query(ctx, query)
+		page, err := s.db.Query(ctx, query)
 		if err != nil || len(page.Documents) > int(query.PageSize) {
 			return nil, identity.ErrUnavailable
 		}
@@ -317,11 +330,11 @@ func (s *Store) PageKeys(ctx context.Context, auditAfter time.Time, token string
 	var page sdk.Page
 	var err error
 	if auditAfter.IsZero() {
-		page, err = s.client.List(ctx, collection, uint32(limit), token, sdk.DocumentMask{})
+		page, err = s.db.List(ctx, collection, uint32(limit), token, sdk.DocumentMask{})
 	} else {
 		// The exact deadline is checked after reading the primary document.
 		upper := &pb.Scalar{Value: &pb.Scalar_IntegerValue{IntegerValue: 1 - auditAfter.UnixMilli()}}
-		page, err = s.client.Query(ctx, sdk.Query{
+		page, err = s.db.Query(ctx, sdk.Query{
 			Collection: collection, Index: auditIndex, Mask: sdk.DocumentMask{},
 			PageSize: uint32(limit), PageToken: token, NextRange: &pb.Range{Upper: upper},
 		})

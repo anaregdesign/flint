@@ -9,6 +9,7 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +23,7 @@ type Runtime struct {
 	Config
 	Issuer, History, PreviousHistory, RPName, Listen, WebDir         string
 	TLS                                                              tls.Certificate
-	FlashlightURL, CAFile, CertFile, KeyFile                         string
+	FlashlightURL, FlashlightDatabase, CAFile, CertFile, KeyFile     string
 	ClientsFile, KeysFile                                            string
 	DataKey                                                          []byte
 	OperatorToken                                                    string
@@ -36,12 +37,36 @@ type Runtime struct {
 func LoadRuntime() (Runtime, error) {
 	return runtimeSettings(os.Args[1:], os.LookupEnv)
 }
+
+// LoadFlashlightDatabase resolves the same database for standalone storage checks.
+func LoadFlashlightDatabase() (string, error) {
+	return flashlightDatabase(os.LookupEnv)
+}
+
+// Flashlight v0.10.0 uses canonical Hitch Keyspace names for databases.
+var databaseName = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._/-]{0,63}$`)
+
+func flashlightDatabase(lookup lookupEnv) (string, error) {
+	name, set := lookup("FLINT_FLASHLIGHT_DATABASE")
+	if !set {
+		return "flint", nil
+	}
+	if !databaseName.MatchString(name) {
+		return "", errors.New("FLINT_FLASHLIGHT_DATABASE must be a canonical Flashlight database name")
+	}
+	return name, nil
+}
+
 func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 	cfg, err := parse(args, lookup)
 	if err != nil {
 		return Runtime{}, err
 	}
 	c := Runtime{Config: cfg}
+	c.FlashlightDatabase, err = flashlightDatabase(lookup)
+	if err != nil {
+		return Runtime{}, err
+	}
 	var cert, key, data, operator, password string
 	for _, v := range []struct {
 		name string

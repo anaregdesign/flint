@@ -11,7 +11,9 @@ scripts/flashlight-test.sh scripts/local.sh docker compose -f deploy/compose/com
 
 If your network requires a private npm mirror, add `--secret id=npmrc,src=/path/to/registry-only.npmrc` to the Docker build command. Use a file containing only the approved registry setting. BuildKit mounts it during dependency installation. Keep TLS verification enabled.
 
-1. The outer script creates an empty replicated Hitch database and two Flashlight servers. The local script prepares disposable issuer configuration, keys and certificates. Compose uses the local Flint image and connects to Flashlight with the fixture's Document client certificate.
+By default, the fixture provisions only the `flint` database. To choose a different name, prefix the entire startup command with `FLINT_FLASHLIGHT_DATABASE=identity-dev`. Both Flashlight servers and the issuer use that single database. Leave the variable unset for the default. An explicitly empty value is invalid.
+
+1. The outer script creates a replicated Hitch cluster, initializes the selected database and starts two Flashlight servers. The local script prepares disposable issuer configuration, keys and certificates. Compose uses the local Flint image and connects to Flashlight with the fixture's Document client certificate.
 2. Open [Flint](https://localhost:8443) using the generated certificate in a private test profile. The script prints its path and the file path for the `blog` client's secret. Keep the hostname `localhost` and port `8443` for the OIDC issuer and WebAuthn origin. The RP ID is `localhost`.
 3. Use [Mailpit](http://localhost:8025) to read the signup or recovery link. [Mailpit requires STARTTLS](https://mailpit.axllent.org/docs/configuration/runtime-options/#smtp-server) in this setup. Only the mailbox UI and API are published. The SMTP listener stays inside the fixture network.
 4. Stop the foreground command with Ctrl+C. The fixture removes its labeled containers and test storage. Do not use `up -d` alone because teardown begins when the wrapped command exits. Every run starts a fresh database. Test passkeys saved on your device can outlive that database.
