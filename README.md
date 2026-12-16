@@ -4,6 +4,8 @@ Flint is a self-hosted OpenID Connect Provider for server-side Web applications.
 
 **Project status** · The external contract, Lean model and Go session configuration loader are available. The OIDC server, Web UI and container image are planned.
 
+Development stays local for now. [Local development and production](docs/architecture.md#local-development-and-production) shows how the Web UI and server share one origin. `id.anareg.design` is the preferred production candidate for Anareg, pending confirmation.
+
 ## Start here
 
 - [External specification](docs/external-specification.md) covers registration, recovery, minimum user data, OIDC and Flashlight.
