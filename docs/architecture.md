@@ -89,6 +89,28 @@ The root multi-stage Dockerfile builds the browser assets with Bun and the binar
 
 Use Compose for local integration and Kubernetes for replicated deployments. Replicas share pending flows, sessions, grants, consent and permanent allocations. A browser can continue on any healthy replica without sticky sessions. Deployments must pass [the same environment settings](configuration.md) to each replica.
 
+## Local development and production
+
+Development stays local for now ([Issue #8](https://github.com/anaregdesign/flint/issues/8)). Anareg's first choice for production is `id.anareg.design`. The production name is provisional and applies only to Anareg. Each self-hosted deployment chooses its own issuer.
+
+| Setting | Local development example | Anareg production candidate |
+| --- | --- | --- |
+| Web UI, server and expected WebAuthn origin | `https://localhost:8443` | `https://id.anareg.design` |
+| OIDC issuer (`iss`) | `https://localhost:8443` | `https://id.anareg.design` |
+| WebAuthn RP ID | `localhost` | `id.anareg.design` |
+| Discovery URL | `https://localhost:8443/.well-known/openid-configuration` | `https://id.anareg.design/.well-known/openid-configuration` |
+
+Use one HTTPS origin for Flint per environment. The Web UI, browser API and OIDC endpoints share it. Example paths are `/login`, `/api/*` and `/authorize`, respectively. Clients obtain the actual protocol endpoints through [OIDC Discovery](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfigurationValidation).
+
+The configured issuer, Discovery `issuer` and ID token `iss` must match exactly. Validate the full WebAuthn origin, including any nonstandard port. The [RP ID](https://www.w3.org/TR/webauthn-3/#rp-id) contains only the host.
+
+### Environment isolation
+
+- Once the server exists, bind it to loopback and use a certificate for `localhost` trusted by the development browser and OIDC clients. Port `8443` is illustrative. Keep the chosen port consistent across the issuer, origin and Discovery URL. Local work requires no public DNS or production credentials.
+- Use development-only signing keys, client registrations, test accounts, passkeys and a separate Flashlight Keyspace. Keep the Flint session cookie host-only. Run only trusted services on the same host because [cookies are shared across ports](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5).
+- Register each client's exact redirect URI. To test [different pairwise sectors](external-specification.md#sector-registration), use distinct callback hosts under your control. Changing only the port on `localhost` leaves the default sector unchanged.
+- Before [production enrollment](external-specification.md#operations-and-release-acceptance), confirm the final hostname, DNS and TLS, then fix the issuer URL and RP ID. Keep production enrollment independent of local accounts and credentials. Clients identify users by `(iss, sub)` and passkeys are scoped to their RP ID.
+
 ## Tests and proof ownership
 
 | Lean modules | Implementation checks |

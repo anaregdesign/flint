@@ -2,6 +2,8 @@
 
 Flint takes **no application arguments**. Set tuning parameters in the process environment. The [Go loader](../server/internal/config/config.go) implements the [startup contract](external-specification.md#runtime-configuration) for session limits. The server entry point and deployment manifests are planned.
 
+The [local and production URL examples](architecture.md#local-development-and-production) describe the planned deployment. The loader currently supports only the two session settings below. It supplies no default issuer, RP ID or listening port.
+
 ## Session limits
 
 | Environment variable | Required | Example | Expiry |
