@@ -68,11 +68,12 @@ jobs:
           bun run typecheck
           bun run build
           (cd .. && bun test deploy/kubernetes/manifest.test.ts)
-      - name: Test Chromium and Go over HTTPS
+      - name: Test Chromium and WebKit against Go over HTTPS
         run: |
-          bunx playwright install --with-deps chromium
+          bunx playwright install --with-deps chromium webkit
           bun run e2e
           bun run e2e:integrated
+          bun run e2e:integrated --browser=webkit --grep @issuer-origin
 
   integration:
     name: Check Flashlight and local image

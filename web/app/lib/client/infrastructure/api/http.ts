@@ -23,10 +23,12 @@ export function list(value: unknown): unknown[] {
 }
 
 export async function api(path: string, signal: AbortSignal, body?: object) {
-  const response = await fetch(`/api/${path}`, {
+  // Under no-referrer WebKit sends Origin: null for a same-origin mode POST.
+  // Pin the destination to this issuer and use Fetch's CORS mode to send Origin.
+  const response = await fetch(`${window.location.origin}/api/${path}`, {
     signal,
     method: body ? "POST" : "GET",
-    mode: "same-origin",
+    mode: body ? "cors" : "same-origin",
     credentials: "same-origin",
     cache: "no-store",
     redirect: "error",
