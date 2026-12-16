@@ -85,7 +85,9 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   const updated = `lights-${suffix}@example.net`;
   const authorization = await startAuthorization(page, "openid email profile", "login consent");
   await follow("Create an account");
-  await page.getByLabel("Email address").fill(address);
+  // The previous route still has an optional email field during SPA navigation.
+  await expect(page.getByRole("heading", { name: "Create an account", exact: true })).toBeVisible();
+  await page.getByLabel("Email address", { exact: true }).fill(address);
   await click("Send confirmation link");
   await expect(page.getByRole("heading", { name: "Check your inbox" })).toBeVisible();
   await openMail(page, "signup");
@@ -146,7 +148,7 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
 
   await device.clear();
   await page.goto("/recovery");
-  await page.getByLabel("Email address").fill(updated);
+  await page.getByLabel("Email address", { exact: true }).fill(updated);
   await click("Send recovery link");
   await expect(page.getByRole("heading", { name: "Check your inbox" })).toBeVisible();
   await openMail(page, "recovery");
@@ -204,7 +206,7 @@ test.describe("administrator", () => {
     const address = "member-" + randomBytes(6).toString("hex") + "@example.net";
     try {
       await target.goto("/signup");
-      await target.getByLabel("Email address").fill(address);
+      await target.getByLabel("Email address", { exact: true }).fill(address);
       await target.getByRole("button", { name: "Send confirmation link" }).click();
       await expect(target.getByRole("heading", { name: "Check your inbox" })).toBeVisible();
       await openMail(target, "signup");
@@ -361,7 +363,7 @@ test("OIDC account selection binds the chosen email to the passkey and keeps the
   const second = randomBytes(8).toString("hex") + "@example.net";
   async function enroll(email: string) {
     await page.goto("/signup");
-    await page.getByLabel("Email address").fill(email);
+    await page.getByLabel("Email address", { exact: true }).fill(email);
     await click("Send confirmation link");
     await expect(page.getByRole("heading", { name: "Check your inbox" })).toBeVisible();
     await openMail(page, "signup");
