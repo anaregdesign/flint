@@ -11,6 +11,7 @@ namespace Flint.Apply
 
 inductive Key where
   | account (id : Nat)
+  | profile (id : Nat)
   | client (id : Nat)
   | grant (id : Nat)
   | spent (id : Nat)
@@ -46,8 +47,9 @@ def guardOK (db : DB) (stamp : Nat) (op : Op) : Bool :=
   match op.change, op.expected with
   | .put, some old => decide (old < stamp)
   | .put, none => true
-  | _, some _ => true
-  | _, none => false
+  | .check, _ => true
+  | .delete, some _ => true
+  | .delete, none => false
 
 def changes (db : DB) (stamp : Nat) : List Op → DB
   | [] => db
