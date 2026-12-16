@@ -11,11 +11,11 @@ export function clientAction({ request }: Route.ClientActionArgs) {
 }
 
 export default function Profile({ actionData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   const { profile } = useOutletContext<Account>();
   return (
     <>
-      <title>{t("Profile") + " · Flint"}</title>
+      <title>{pageTitle(t("Profile"))}</title>
       <h1>{t("Profile")}</h1>
       <p>{t("All fields are optional. Clear a field and save to remove it. Approved apps may use these details as suggestions.")}</p>
       <Form method="post" className="stack" autoComplete="off">
@@ -29,7 +29,7 @@ export default function Profile({ actionData }: Route.ComponentProps) {
         </div>
         <label>{t("Picture URL")}
           <input name="picture" type="url" pattern="https://.+" placeholder="https://example.com/photo.jpg" defaultValue={profile.picture} />
-          <small>{t("Flint stores only the HTTPS address.")}</small>
+          <small>{t("{service} stores only the HTTPS address.")}</small>
         </label>
         <div className="two">
           <label>{t("Language tag")}

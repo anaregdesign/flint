@@ -1,0 +1,60 @@
+.editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .96fr);
+  column-gap: clamp(1.75rem, 4vw, 4rem);
+  row-gap: 1.8rem;
+  align-items: start;
+  max-width: 60rem;
+}
+.controls { display: grid; gap: 1.7rem; }
+.title, .caption { display: flex; align-items: center; justify-content: space-between; gap: .35rem; }
+.title { margin-bottom: .55rem; }
+.controls small { display: block; }
+.controls input + small { margin-top: .5rem; }
+.controls fieldset.choices { border: 0; padding: 0; }
+.controls fieldset.choices legend { padding: 0; font-size: .95rem; margin-bottom: .6rem; }
+.options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.option {
+  position: relative;
+  cursor: pointer;
+  gap: .6rem;
+  padding: .75rem;
+  border-radius: .75rem;
+  border: 1px solid var(--stroke);
+  background: var(--panel);
+}
+.option:hover { border-color: var(--border); }
+.option:has(:checked) {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.option:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px; }
+.option input { position: absolute; inset: 0; opacity: 0; margin: 0; width: 100%; height: 100%; cursor: pointer; }
+.caption { color: var(--ink); }
+.caption svg { stroke-width: 2.4; color: var(--accent); }
+.swatch {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr;
+  border-radius: .38rem;
+  height: 2.3rem;
+  overflow: hidden;
+  outline: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+  outline-offset: -1px;
+}
+.swatch i:first-child { background: var(--paper); }
+.swatch i:nth-child(2) { background: var(--active); }
+.swatch i:last-child { background: var(--accent); }
+.save {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--stroke);
+  padding-top: 1.4rem;
+  display: grid;
+  gap: 1rem;
+}
+.save > div { gap: 1.25rem; }
+@media (width < 59rem) {
+  .editor { grid-template-columns: minmax(0, 1fr); }
+}
+@media (width < 28rem) {
+  .save > div { flex-direction: column; align-items: stretch; gap: .6rem; }
+}

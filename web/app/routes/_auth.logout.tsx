@@ -11,10 +11,10 @@ export function clientAction({ request }: Route.ClientActionArgs) {
 }
 
 export default function Logout({ actionData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   if (actionData?.message) return (
     <>
-      <title>{t("Signed out") + " · Flint"}</title>
+      <title>{pageTitle(t("Signed out"))}</title>
       <h1>{t("Signed out")}</h1>
       <p role="status">{t(actionData.message)} {t("If you’re on a shared device, remember to sign out of each connected app too.")}</p>
       <Link className="button" to="/login">{t("Back to sign in")}</Link>
@@ -22,9 +22,9 @@ export default function Logout({ actionData }: Route.ComponentProps) {
   );
   return (
     <>
-      <title>{t("Sign out") + " · Flint"}</title>
-      <h1>{t("Sign out of Flint?")}</h1>
-      <p>{t("This ends your Flint session in this browser. Sign out of connected apps separately.")}</p>
+      <title>{pageTitle(t("Sign out"))}</title>
+      <h1>{t("Sign out of {service}?")}</h1>
+      <p>{t("This ends your {service} session in this browser. Sign out of connected apps separately.")}</p>
       <Form method="post" className="stack">
         <Notice feedback={actionData} />
         <Submit pending="Signing out…"><LogOut size={19} />{t("Sign out")}</Submit>

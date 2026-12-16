@@ -14,10 +14,10 @@ export async function clientLoader({ request }: Route.ClientLoaderArgs) {
 }
 
 export default function Sectors({ loaderData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   return (
     <>
-      <title>{t("Sectors") + " · Flint"}</title>
+      <title>{pageTitle(t("Sectors"))}</title>
       <h1>{t("Sectors")}</h1>
       <p>{t("Clients in a sector share a pairwise subject identifier. Ownership stays fixed even when a client is disabled.")}</p>
       {!loaderData.length && <p>{t("No matching records on this page.")}</p>}

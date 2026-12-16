@@ -12,7 +12,7 @@ type Props = {
 };
 
 export function RequestLink({ purpose, result }: Props) {
-  const { t, japanese } = useLanguage();
+  const { t, pageTitle, japanese } = useLanguage();
   const [query] = useSearchParams();
   const flow = query.get("flow");
   const signingUp = purpose === "signup";
@@ -21,7 +21,7 @@ export function RequestLink({ purpose, result }: Props) {
   const back = pathWithFlow("/login", flow);
   return (
     <>
-      <title>{title + " · Flint"}</title>
+      <title>{pageTitle(title)}</title>
       <Link className="back" to={back}><ArrowLeft size={17} />{t("Back to sign in")}</Link>
       {result?.sent ? <>
         <MailCheck className="symbol" size={35} />

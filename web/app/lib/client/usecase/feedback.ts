@@ -10,7 +10,7 @@ export function failure(error: unknown, fallback: Message): Feedback {
   }
   if (error instanceof DOMException) {
     if (error.name === "NotAllowedError" || error.name === "AbortError") {
-      return { error: "The passkey prompt closed or timed out. Try again and choose a passkey for Flint." };
+      return { error: "The passkey prompt closed or timed out. Try again and choose a passkey for {service}." };
     }
     if (error.name === "InvalidStateError") {
       return { error: "This device already has that passkey. Choose a different passkey provider." };

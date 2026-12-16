@@ -19,10 +19,10 @@ export function clientAction({ request, url }: Route.ClientActionArgs) {
 }
 
 export default function Consent({ loaderData: app, actionData }: Route.ComponentProps) {
-  const { t, japanese } = useLanguage();
+  const { t, pageTitle, japanese } = useLanguage();
   if (!app) return (
     <>
-      <title>{t("Request unavailable") + " · Flint"}</title>
+      <title>{pageTitle(t("Request unavailable"))}</title>
       <h1>{t("Request unavailable")}</h1>
       <p role="alert">{t(restart)}</p>
       <Link to="/account">{t("Go to your account")}</Link>
@@ -30,7 +30,7 @@ export default function Consent({ loaderData: app, actionData }: Route.Component
   );
   return (
     <>
-      <title>{t("Approve access") + " · Flint"}</title>
+      <title>{pageTitle(t("Approve access"))}</title>
       <h1>{japanese ? <><bdi>{app.name}</bdi> にログインしますか？</> : <>Sign in to <bdi>{app.name}</bdi>?</>}</h1>
       <p>{japanese
         ? <><strong>{app.email}</strong> で続けます。アプリにアカウント識別子{app.claims.length ? "と、以下のうち登録済みの情報" : ""}が共有されます。</>

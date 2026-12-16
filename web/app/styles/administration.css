@@ -4,7 +4,6 @@
   margin-inline: auto;
   padding-bottom: 5rem;
   --line: 1px solid var(--stroke);
-  --hover: #102f26;
 }
 .admin header, .admin-heading, .admin-state, .admin-actions, .admin-row, .admin aside strong,
 .admin nav a, .admin-filters, .admin-fields, .admin-checks, .admin-checks label {
@@ -30,7 +29,7 @@
 }
 .admin aside strong, .admin nav a { padding: .7rem 1rem; }
 .admin aside strong { margin-bottom: .8rem; font-size: 1.1rem; }
-.admin aside strong svg { color: var(--amber); }
+.admin aside strong svg { color: var(--accent); }
 .admin .menu { display: none; }
 .admin nav { display: grid; gap: .18rem; }
 .admin nav a {
@@ -42,7 +41,7 @@
   border-radius: .55rem;
 }
 .admin nav a:hover, .admin-metrics a:hover { background-color: var(--hover); }
-.admin nav .active { background: #173a2d; color: var(--amber); font-weight: 650; }
+.admin nav .active { background: var(--active); color: var(--accent); font-weight: 650; }
 .admin main { gap: 1.55rem; }
 .admin h1 { font-size: clamp(2.35rem, 4vw, 3.45rem); }
 .admin h1.user-title { font-size: clamp(1.8rem, 3vw, 2.65rem); }
@@ -53,10 +52,10 @@
 .admin p, .admin dd { font-size: .96rem; }
 .admin :is(.back, .admin-state, section > button) { align-self: start; }
 .admin :is(.good, .danger) { font-size: .9rem; font-weight: 580; }
-.admin .good { color: #a0d8b7; }
+.admin .good { color: var(--good); }
 .admin-state { text-decoration: none; color: var(--ink); gap: .6rem; }
 .admin-state svg:last-child { color: var(--secondary); }
-.admin .admin-state:hover, .admin a.admin-row:hover { color: var(--amber); }
+.admin .admin-state:hover, .admin a.admin-row:hover { color: var(--accent); }
 .admin-heading, .admin-actions, .admin-row, .admin-filters, .admin-fields, .admin-checks { flex-wrap: wrap; }
 .admin button:not(.plain), .admin .button {
   min-height: 2.8rem;
@@ -65,17 +64,17 @@
 }
 .admin button:disabled { cursor: default; }
 .admin .admin-filters { align-items: end; }
-.admin :is(input:not([type=checkbox]), textarea, select) {
+.admin :is(input:not([type=checkbox], [type=radio]), textarea, select) {
   font: inherit;
   font-weight: 425;
-  background-color: #102e25;
+  background-color: var(--field);
   min-width: 0;
   width: 100%;
   min-height: 2.8rem;
   color: var(--ink);
   padding: .55rem .85rem;
   border-radius: .55rem;
-  border: 1px solid #768d82;
+  border: 1px solid var(--border);
 }
 .admin textarea { resize: vertical; min-height: 6rem; }
 .admin input[readonly] { border-color: var(--stroke); color: var(--secondary); }
@@ -85,7 +84,7 @@
   min-height: unset;
   margin: .13rem 0;
   flex: none;
-  accent-color: var(--amber);
+  accent-color: var(--accent);
 }
 .admin-checks label { gap: .48rem; font-weight: 460; padding-block: .25rem; align-items: start; }
 .admin fieldset { min-width: 0; padding: .8rem 1rem; margin: 0; border: var(--line); border-radius: .55rem; }
@@ -111,7 +110,7 @@
   overflow: hidden;
 }
 .admin-metrics a {
-  background: #0b271e;
+  background: var(--panel);
   color: var(--secondary);
   font-size: .9rem;
   font-weight: 500;
@@ -125,7 +124,13 @@
 .admin-metrics a:focus-visible { outline-offset: -4px; }
 .admin-metrics span { text-wrap: balance; }
 .admin dialog form[method=dialog] { float: none; }
-.admin-metrics strong { font: 510 2.85rem/1 var(--serif); letter-spacing: -.05em; }
+.admin-metrics strong {
+  font-size: 2.65rem;
+  font-weight: 580;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.08;
+  letter-spacing: -.04em;
+}
 .admin section { display: flex; flex-direction: column; gap: 1rem; padding-top: 1.35rem; }
 .admin-record { padding: 1.35rem 0; border-top: var(--line); }
 .admin-record > * + * { margin-top: .75rem; }
@@ -143,12 +148,12 @@
 .admin-details time { color: inherit; }
 .admin details { border-top: var(--line); }
 .admin summary { padding: 1.15rem 0; font-weight: 610; cursor: pointer; }
-.admin summary::marker { color: var(--amber); }
+.admin summary::marker { color: var(--accent); }
 .admin summary small { margin-left: .8rem; }
 .admin details[open] { padding-bottom: 1.5rem; }
 .admin pre {
   margin: .35rem 0;
-  background: #031711;
+  background: var(--panel);
   padding: .75rem;
   font-size: .88rem;
   border-radius: .55rem;

@@ -57,7 +57,7 @@ func TestFlashlightOIDC(t *testing.T) {
 		sealed, err := identity.SealStore(store, dataKey[:])
 		check(err)
 		service := &identity.Service{
-			Store: sealed, Issuer: "https://localhost:8443", History: "local", Now: time.Now,
+			Store: sealed, Issuer: "https://localhost:8443", History: "local", Now: time.Now, DefaultDisplayName: "Example ID",
 			CodeTTL: time.Minute, FlowTTL: time.Minute, IDTokenTTL: time.Minute, AccessTokenTTL: time.Minute,
 			AuditTTL: time.Hour, ReceiptTTL: time.Hour, RateLimit: 60, RateWindow: time.Minute,
 		}
@@ -69,7 +69,7 @@ func TestFlashlightOIDC(t *testing.T) {
 		return mux, service, srv
 	}
 	a, service, admin := replica(first)
-	b, _, _ := replica(second)
+	b, peer, _ := replica(second)
 	now := time.Now().UTC().Truncate(time.Second)
 	tx := service.Begin(t.Context())
 	id := identity.Random()
@@ -177,4 +177,6 @@ func TestFlashlightOIDC(t *testing.T) {
 	change("revoke", version)
 	info(b, raw, 401)
 	info(a, token(redeem(b, authorize(a))), 200)
+
+	t.Run("Appearance", func(t *testing.T) { checkAppearance(t, service, peer) })
 }

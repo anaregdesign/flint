@@ -1,28 +1,37 @@
 .frame {
+  --split: minmax(0, 49fr) minmax(28rem, 51fr);
   display: grid;
-  grid-template-columns: minmax(0, 49fr) minmax(28rem, 51fr);
+  grid-template-columns: var(--split);
   min-height: 100svh;
   position: relative;
 }
 .landscape {
-  background: #052219 url("./night.webp") 55% 68% / cover no-repeat;
+  background: var(--artwork);
+  background-blend-mode: normal, color, normal;
   position: sticky;
   top: 0;
   height: 100svh;
 }
 .top {
+  --gutter: clamp(1.5rem, 4vw, 4rem);
   position: absolute;
   inset: 0 0 auto;
-  padding: clamp(1.5rem, 4vw, 4rem);
-  display: flex;
+  padding-block: var(--gutter);
+  display: grid;
+  grid-template-columns: var(--split);
   align-items: center;
-  justify-content: space-between;
   z-index: 1;
-  background: linear-gradient(to bottom, #051b16ba, transparent);
 }
 .top :global(.brand) {
-  text-shadow: 0 1px 9px #001a11;
+  justify-self: start;
+  margin-inline: var(--gutter);
+  max-width: calc(100% - 2 * var(--gutter));
+  color: var(--photo-ink);
+  text-shadow: 0 1px 9px var(--photo-shadow);
+  outline-color: var(--photo-accent);
 }
+.top :global(.brand) svg { color: var(--photo-accent); }
+.top :global(.tools) { justify-self: end; margin-right: var(--gutter); }
 .body {
   display: grid;
   grid-template-rows: 1fr auto 1fr;
@@ -40,7 +49,7 @@
 }
 .body::before {
   content: "";
-  min-height: clamp(6.5rem, 11vw, 9.75rem);
+  min-height: clamp(7.5rem, 13vw, 11rem);
 }
 .panel h1 + p { margin-bottom: 1.1rem; }
 .panel form { display: grid; }
@@ -57,24 +66,32 @@
 }
 @media (width < 48rem) {
   .frame {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr;
   }
   .landscape {
     position: static;
     height: clamp(9.5rem, 29svh, 15rem);
-    background-position: center 70%;
-    background-size: cover;
+    background-position: var(--photo-position) 70%;
   }
   .top {
+    display: flex;
+    justify-content: space-between;
+    gap: .8rem;
     padding: 1.2rem clamp(1.25rem, 5vw, 2rem);
-    background: linear-gradient(#02170ff7, #02170fc0 54%, transparent);
+  }
+  .top :global(.brand) { margin-inline: 0; max-width: none; }
+  .top :global(.tools) { margin: 0; }
+  .top :global(.plain) {
+    color: var(--photo-ink);
+    outline-color: var(--photo-accent);
+    text-shadow: 0 1px 9px var(--photo-shadow);
   }
   .body { padding-inline: clamp(1.25rem, 6.5vw, 3rem); }
   .body::before { min-height: 2.7rem; }
   .foot { padding-top: 2rem; }
 }
 @media (width < 48rem) and (height < 40rem) {
-  .landscape { height: 6rem; background-position: center 72%; }
+  .landscape { height: 6rem; background-position: var(--photo-position) 72%; }
   .body::before { min-height: 1.8rem; }
 }

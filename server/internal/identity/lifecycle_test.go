@@ -20,7 +20,7 @@ type assertion struct {
 	Account, Credential string
 }
 
-func (testAuthenticator) Begin(mode string, a *identity.Account) (json.RawMessage, json.RawMessage, error) {
+func (testAuthenticator) Begin(mode string, a *identity.Account, displayName string) (json.RawMessage, json.RawMessage, error) {
 	state, err := json.Marshal(mode)
 	return json.RawMessage("{}"), state, err
 }
@@ -52,7 +52,7 @@ type lifecycle struct {
 func newLifecycle(t *testing.T) *lifecycle {
 	f := &lifecycle{t: t, ctx: t.Context(), now: time.Unix(1700000000, 0).UTC()}
 	f.s = &identity.Service{
-		Store: teststore.New(), History: "one", Issuer: "https://id.example", Now: func() time.Time { return f.now },
+		Store: teststore.New(), History: "one", DefaultDisplayName: "Example ID", Issuer: "https://id.example", Now: func() time.Time { return f.now },
 		PrivacyKey: []byte(identity.Random()), Auth: testAuthenticator{}, MaxKeys: 4, Idle: time.Hour, Lifetime: 4 * time.Hour,
 		LinkTTL: 10 * time.Minute, GrantTTL: 5 * time.Minute, ChallengeTTL: time.Minute, ProofTTL: time.Minute,
 		AuditTTL: time.Hour, ReceiptTTL: time.Hour, NotificationTTL: time.Hour, RetryInterval: time.Minute,

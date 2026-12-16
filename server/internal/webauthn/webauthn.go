@@ -52,7 +52,7 @@ func load(a *identity.Account) (user, error) {
 	return u, nil
 }
 
-func (a *Authenticator) Begin(mode string, account *identity.Account) (json.RawMessage, json.RawMessage, error) {
+func (a *Authenticator) Begin(mode string, account *identity.Account, displayName string) (json.RawMessage, json.RawMessage, error) {
 	u, err := load(account)
 	if err != nil {
 		return nil, nil, err
@@ -73,7 +73,10 @@ func (a *Authenticator) Begin(mode string, account *identity.Account) (json.RawM
 		options = req.Response
 	default:
 		var req *protocol.CredentialCreation
-		req, state, err = a.rp.BeginRegistration(u, wa.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired), wa.WithExclusions(wa.Credentials(u.keys).CredentialDescriptors()))
+		req, state, err = a.rp.BeginRegistration(u,
+			wa.WithRegistrationRelyingPartyName(displayName),
+			wa.WithResidentKeyRequirement(protocol.ResidentKeyRequirementRequired),
+			wa.WithExclusions(wa.Credentials(u.keys).CredentialDescriptors()))
 		if err != nil {
 			return nil, nil, err
 		}

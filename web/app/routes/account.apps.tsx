@@ -16,10 +16,10 @@ export function clientAction({ request }: Route.ClientActionArgs) {
 }
 
 export default function Apps({ loaderData: clients, actionData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   return (
     <>
-      <title>{t("Connected apps") + " · Flint"}</title>
+      <title>{pageTitle(t("Connected apps"))}</title>
       <h1>{t("Connected apps")}</h1>
       <p>{t("Withdrawing access stops future sharing of these details. Apps may keep information already received.")}</p>
       <Notice feedback={actionData} />

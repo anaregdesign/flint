@@ -12,6 +12,7 @@ import (
 	"mime"
 	"mime/quotedprintable"
 	"net"
+	stdmail "net/mail"
 	"net/smtp"
 	"os"
 	"time"
@@ -21,8 +22,8 @@ import (
 )
 
 type SMTP struct {
-	address, host, from, user, password, issuer string
-	roots                                       *x509.CertPool
+	address, host, from, user, password, issuer, defaultDisplayName string
+	roots                                                           *x509.CertPool
 }
 
 func New(c config.Runtime) (*SMTP, error) {
@@ -30,7 +31,7 @@ func New(c config.Runtime) (*SMTP, error) {
 	if err != nil {
 		return nil, errors.New("invalid SMTP address")
 	}
-	m := &SMTP{address: c.SMTPAddr, host: host, from: c.From, user: c.User, password: c.Password, issuer: c.Issuer}
+	m := &SMTP{address: c.SMTPAddr, host: host, from: c.From, user: c.User, password: c.Password, issuer: c.Issuer, defaultDisplayName: c.RPName}
 	if c.SMTPCA != "" {
 		m.roots = x509.NewCertPool()
 		certs, e := os.ReadFile(c.SMTPCA)
@@ -66,8 +67,19 @@ func (m *SMTP) render(msg identity.Message) ([]byte, error) {
 	if link {
 		body += "\r\n\r\n" + m.issuer + "/verify-email?purpose=" + msg.Purpose + "#token=" + msg.Token + "\r\n\r\n" + validity
 	}
+	// Legacy deliveries predate the name snapshot. Keep the envelope
+	// sender independent of the administrator's display name.
+	name := msg.DisplayName
+	if name == "" {
+		name = m.defaultDisplayName
+	}
+	name, err := identity.NormalizeDisplayName(name)
+	if err != nil {
+		return nil, err
+	}
+	from := (&stdmail.Address{Name: name, Address: m.from}).String()
 	var data bytes.Buffer
-	fmt.Fprintf(&data, "From: %s\r\nTo: %s\r\nDate: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", m.from, msg.Address, time.Now().UTC().Format(time.RFC1123Z), mime.BEncoding.Encode("UTF-8", title))
+	fmt.Fprintf(&data, "From: %s\r\nTo: %s\r\nDate: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", from, msg.Address, time.Now().UTC().Format(time.RFC1123Z), mime.BEncoding.Encode("UTF-8", title))
 	w := quotedprintable.NewWriter(&data)
 	if _, err := io.WriteString(w, body+"\r\n"); err != nil {
 		return nil, err

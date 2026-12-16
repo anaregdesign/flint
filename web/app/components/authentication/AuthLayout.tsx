@@ -24,14 +24,14 @@ export function AuthLayout({ children }: { children: ReactNode }) {
         <section className={styles.panel}>{children}</section>
         <footer className={styles.foot}>
           <LockKeyhole size={15} aria-hidden />
-          <span>{typeof window !== "undefined" ? window.location.host : "Flint"}</span>
+          <span>{typeof window !== "undefined" ? window.location.host : ""}</span>
         </footer>
       </main>
       <dialog ref={help} aria-labelledby="help-title">
         <form method="dialog"><button className="plain" aria-label={t("Close help")}><X size={22} /></button></form>
         <h2 id="help-title">{t("Sign-in help")}</h2>
         <h3>{t("What is a passkey?")}</h3>
-        <p>{t("A passkey lets you use your fingerprint, face, device PIN or security key to sign in. Flint never receives your PIN or biometric data.")}</p>
+        <p>{t("A passkey lets you use your fingerprint, face, device PIN or security key to sign in. {service} never receives your PIN or biometric data.")}</p>
         <h3>{t("Can’t find your passkey?")}</h3>
         <p>{t("Choose another device in the passkey prompt, or check your password manager. If you’ve lost all your passkeys, use the recovery link on the sign-in page.")}</p>
         <h3>{t("Waiting for an email?")}</h3>

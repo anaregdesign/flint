@@ -1,27 +1,29 @@
 import { useLanguage } from "~/lib/client/usecase/localization";
 import { Form, Link, useSearchParams } from "react-router";
 import { ArrowUpRight, Fingerprint } from "lucide-react";
+import { LoginEmail } from "~/components/authentication/LoginEmail";
 import { Notice } from "~/components/shared/Notice";
 import { Submit } from "~/components/shared/Submit";
 import { signIn, pathWithFlow } from "~/lib/client/usecase/authentication";
 import type { Route } from "./+types/_auth.login";
 
 export function clientAction({ request, url }: Route.ClientActionArgs) {
-  return signIn(request.signal, url.searchParams.get("flow"));
+  return signIn(request, url.searchParams.get("flow"));
 }
 
 export default function Login({ actionData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   const [query] = useSearchParams();
   const flow = query.get("flow");
   const select = query.get("select") === "1";
   return (
     <>
-      <title>{t("Sign in") + " · Flint"}</title>
+      <title>{pageTitle(t("Sign in"))}</title>
       <h1>{t(select ? "Choose an account" : "Welcome back")}</h1>
       <p>{t(select ? "Select the passkey for the account you want to use." :
-        "Sign in to Flint with your fingerprint, face, device PIN or security key.")}</p>
+        "Sign in to {service} with your fingerprint, face, device PIN or security key.")}</p>
       <Form method="post" className="stack">
+        <LoginEmail />
         <Notice feedback={actionData} />
         <Submit pending="Waiting for your passkey…"><Fingerprint size={23} />{t("Sign in with a passkey")}</Submit>
       </Form>

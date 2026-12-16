@@ -14,7 +14,7 @@ import (
 )
 
 func TestTranslatedMessage(t *testing.T) {
-	smtp := &SMTP{issuer: "https://id.example", from: "flint@example.org"}
+	smtp := &SMTP{issuer: "https://id.example", from: "flint@example.org", defaultDisplayName: "Example ID"}
 	expires := time.Date(2030, 1, 1, 17, 0, 0, 0, time.FixedZone("JST", 9*60*60))
 	for _, purpose := range []string{"signup", "email", "recovery", "changed", "replaced"} {
 		m := identity.Message{Purpose: purpose, Address: "user@example.net", Deadline: expires}
@@ -54,5 +54,30 @@ func TestTranslatedMessage(t *testing.T) {
 	}
 	if _, err := smtp.render(identity.Message{Purpose: "replaced", Token: "invalid"}); err == nil {
 		t.Fatal("unexpected authorization link")
+	}
+}
+
+func TestServiceNameInFromHeader(t *testing.T) {
+	smtp := &SMTP{from: "noreply@example.org", defaultDisplayName: "Initial ID"}
+	for _, name := range []string{"", "テストサービス", "ID, \"Friends\" <other@example.net>", "🦊 ID", strings.Repeat("海", 64)} {
+		data, err := smtp.render(identity.Message{Purpose: "replaced", Address: "user@example.org", DisplayName: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := mail.ReadMessage(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		addresses, err := m.Header.AddressList("From")
+		want := name
+		if want == "" {
+			want = smtp.defaultDisplayName
+		}
+		if err != nil || len(addresses) != 1 || addresses[0].Name != want || addresses[0].Address != smtp.from {
+			t.Fatalf("malformed sender for %q: %v", name, err)
+		}
+	}
+	if _, err := smtp.render(identity.Message{Purpose: "replaced", DisplayName: "x\r\nBcc: other@example.org"}); err != identity.ErrInvalid {
+		t.Fatal("sender injection")
 	}
 }

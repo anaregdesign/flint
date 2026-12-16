@@ -30,7 +30,7 @@ func (e AuditEvent) browserView() AuditEvent {
 	default:
 		e.Actor = AccountRef(e.Actor)
 	}
-	if e.Target != "" && !strings.HasPrefix(e.Action, "client-") && e.Action != "signing-keys" && e.Action != "retry-mail" {
+	if e.Target != "" && !strings.HasPrefix(e.Action, "client-") && e.Action != "signing-keys" && e.Action != "retry-mail" && e.Action != appearanceKey {
 		e.Target = AccountRef(e.Target)
 	}
 	return e

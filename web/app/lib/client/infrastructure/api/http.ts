@@ -2,7 +2,7 @@
 // never an implicit fetch to another host with a credential in the body.
 export class RequestError extends Error {
   constructor(readonly status: number) {
-    super("Flint could not complete this request.");
+    super("Request failed.");
   }
 }
 

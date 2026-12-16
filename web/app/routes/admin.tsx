@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, NavLink, Outlet, isRouteErrorResponse } from "react-router";
 import {
-  ArrowLeft, Blocks, ChevronDown, History, KeyRound, LayoutDashboard, Mail, Network,
+  ArrowLeft, Blocks, ChevronDown, History, KeyRound, LayoutDashboard, Mail, Network, Palette,
   Settings2, ShieldCheck, UsersRound,
 } from "lucide-react";
 import { Brand } from "~/components/shared/Brand";
@@ -20,6 +20,7 @@ const navigation = [
   ["audit", "Audit log", History],
   ["mail", "Mail queue", Mail],
   ["keys", "Signing keys", KeyRound],
+  ["appearance", "Appearance", Palette],
   ["system", "System", Settings2],
 ] as const;
 
@@ -59,12 +60,12 @@ export default function Administration({ loaderData }: Route.ComponentProps) {
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   const status = isRouteErrorResponse(error) ? error.status : 500;
   const title = t(status === 403 ? "Administrator access required" : "Page unavailable");
   return (
     <main className="error-page stack">
-      <title>{title + " · Flint"}</title>
+      <title>{pageTitle(title)}</title>
       <h1>{title}</h1>
       <p role="alert">{t(status === 403 ? "This account cannot open the administration pages."
         : status >= 500 ? "This service is temporarily unavailable. Please try again later."

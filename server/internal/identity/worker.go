@@ -13,7 +13,7 @@ import (
 type Message struct {
 	Account, History, Address, Purpose, Token string
 	Deadline                                  time.Time
-	Language                                  string
+	Language, DisplayName                     string
 }
 type queuedMessage struct {
 	Message
@@ -30,7 +30,11 @@ func (s *Service) enqueue(tx *Tx, account, address, purpose, token string, until
 	if stop := now.Add(s.NotificationTTL); stop.Before(until) {
 		until = stop
 	}
-	m := Message{account, s.History, address, purpose, token, until, Language(tx.ctx)}
+	appearance, err := s.Appearance(tx)
+	if err != nil {
+		return err
+	}
+	m := Message{Account: account, History: s.History, Address: address, Purpose: purpose, Token: token, Deadline: until, Language: Language(tx.ctx), DisplayName: appearance.DisplayName}
 	return tx.Create(Key("mail", Random()), m, now)
 }
 

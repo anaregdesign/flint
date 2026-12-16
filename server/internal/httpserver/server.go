@@ -21,6 +21,7 @@ import (
 
 	"github.com/anaregdesign/flint/server/internal/identity"
 	"github.com/anaregdesign/flint/server/internal/metrics"
+	"github.com/anaregdesign/flint/server/internal/oidc"
 )
 
 type Protocol interface {
@@ -54,6 +55,18 @@ func New(s *identity.Service, protocol Protocol, webDir, operator string) (http.
 		return nil, err
 	}
 	h.registerAdmin(mux)
+	mux.HandleFunc("GET /api/appearance", func(w http.ResponseWriter, r *http.Request) {
+		tx := s.Begin(r.Context())
+		settings, err := s.Appearance(tx)
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, settings)
+	})
 	mux.HandleFunc("GET /api/language", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]string{"language": identity.Language(r.Context())})
 	})
@@ -122,7 +135,7 @@ func spa(mux *http.ServeMux, dir string) error {
 		w.Header().Set("Content-Security-Policy", rules)
 		_, _ = w.Write(data)
 	}
-	for _, route := range []string{"/{$}", "/login", "/signup", "/recovery", "/verify-email", "/consent", "/account", "/account/profile", "/account/passkeys", "/account/apps", "/logout", "/setup", "/admin", "/admin/users", "/admin/users/{id}", "/admin/clients", "/admin/sectors", "/admin/administrators", "/admin/audit", "/admin/system", "/admin/mail", "/admin/keys"} {
+	for _, route := range []string{"/{$}", "/login", "/signup", "/recovery", "/verify-email", "/consent", "/account", "/account/profile", "/account/passkeys", "/account/apps", "/logout", "/setup", "/admin", "/admin/users", "/admin/users/{id}", "/admin/clients", "/admin/sectors", "/admin/administrators", "/admin/audit", "/admin/system", "/admin/appearance", "/admin/mail", "/admin/keys"} {
 		mux.HandleFunc("GET "+route, page)
 	}
 	file := func(w http.ResponseWriter, r *http.Request) {
@@ -250,16 +263,18 @@ func (h *server) register(mux *http.ServeMux) {
 }
 
 type payload struct {
-	Email, Proof, Purpose, Token, Mode, Grant, Challenge, ID string
-	ClientID                                                 string `json:"client_id"`
-	Credential                                               json.RawMessage
-	Profile                                                  map[string]string
+	Email, Proof, Purpose, Token, ID string
+	ClientID                         string `json:"client_id"`
+	Profile                          map[string]string
 }
 
 func (h *server) action(w http.ResponseWriter, r *http.Request, path string) (any, error) {
+	ceremony := path == "passkeys/begin" || path == "passkeys/finish"
 	var p payload
-	if err := decode(r, &p); err != nil {
-		return nil, err
+	if !ceremony {
+		if err := decode(r, &p); err != nil {
+			return nil, err
+		}
 	}
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 	ctx, raw := r.Context(), cookie(r)
@@ -267,6 +282,9 @@ func (h *server) action(w http.ResponseWriter, r *http.Request, path string) (an
 		if err := h.s.Limit(ctx, path, ip); err != nil {
 			return nil, err
 		}
+	}
+	if ceremony {
+		return h.passkey(w, r, path, raw)
 	}
 	switch path {
 	case "signup", "recovery", "email":
@@ -277,20 +295,6 @@ func (h *server) action(w http.ResponseWriter, r *http.Request, path string) (an
 			return nil, err
 		}
 		return map[string]string{"grant": grant}, err
-	case "passkeys/begin":
-		return h.s.BeginPasskey(ctx, p.Mode, raw, p.Grant, p.Proof)
-	case "passkeys/finish":
-		out, err := h.s.FinishPasskey(ctx, raw, p.Challenge, p.Credential)
-		if err != nil {
-			return nil, err
-		}
-		if out.Session != "" {
-			session(w, out.Session)
-		}
-		if out.Proof != "" {
-			return map[string]string{"proof": out.Proof}, nil
-		}
-		return nil, nil
 	case "passkeys/remove":
 		return nil, h.s.RemoveKey(ctx, raw, p.Proof, p.ID)
 	case "profile":
@@ -308,6 +312,50 @@ func (h *server) action(w http.ResponseWriter, r *http.Request, path string) (an
 		return nil, nil
 	}
 	return nil, identity.ErrInvalid
+}
+
+func (h *server) passkey(w http.ResponseWriter, r *http.Request, path, raw string) (any, error) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, identity.ErrInvalid
+	}
+	if path == "passkeys/begin" {
+		var p struct {
+			Mode, Grant, Proof string
+			Email              json.RawMessage
+		}
+		if !oidc.StrictJSON(body, &p) {
+			return nil, identity.ErrInvalid
+		}
+		// A duplicate or null email must not silently disable a binding.
+		if p.Email != nil {
+			var email *string
+			if p.Mode != "login" || json.Unmarshal(p.Email, &email) != nil || email == nil {
+				return nil, identity.ErrInvalid
+			}
+			return h.s.BeginLogin(r.Context(), *email)
+		}
+		return h.s.BeginPasskey(r.Context(), p.Mode, raw, p.Grant, p.Proof)
+	}
+	var p struct {
+		Challenge  string
+		Credential json.RawMessage
+	}
+	if !oidc.StrictJSON(body, &p) {
+		return nil, identity.ErrInvalid
+	}
+	out, err := h.s.FinishPasskey(r.Context(), raw, p.Challenge, p.Credential)
+	if err != nil {
+		return nil, err
+	}
+	if out.Session != "" {
+		session(w, out.Session)
+		return map[string]string{"email": out.Email}, nil
+	}
+	if out.Proof != "" {
+		return map[string]string{"proof": out.Proof}, nil
+	}
+	return nil, nil
 }
 
 func CheckAssets(dir string) error { return spa(http.NewServeMux(), dir) }

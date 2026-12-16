@@ -6,14 +6,14 @@ import { pathWithFlow, type verify } from "~/lib/client/usecase/authentication";
 import { useLanguage } from "~/lib/client/usecase/localization";
 
 export function Confirmation({ link, setup }: { link: ReturnType<typeof readLink>; setup?: boolean }) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   const confirm = useFetcher<typeof verify>();
   const enroll = useFetcher<typeof verify>();
   if (!link) return (
     <>
-      <title>{t("Link unavailable") + " · Flint"}</title>
+      <title>{pageTitle(t("Link unavailable"))}</title>
       <h1>{t(setup ? "Set up the first administrator" : "Open your link again")}</h1>
-      <p>{t(setup ? "Use the link supplied by your Flint operator. It contains a one-time setup grant."
+      <p>{t(setup ? "Use the link supplied by your {service} operator. It contains a one-time setup grant."
         : "This page is missing the full link. Open the original message or request another link.")}</p>
       <Link className="button" to="/login">{t("Back to sign in")}</Link>
     </>
@@ -27,7 +27,7 @@ export function Confirmation({ link, setup }: { link: ReturnType<typeof readLink
   const grant = trusted ? secret : confirm.data?.grant;
   if (confirm.data?.complete || enroll.data?.complete) return (
     <>
-      <title>{t("Confirmation complete") + " · Flint"}</title>
+      <title>{pageTitle(t("Confirmation complete"))}</title>
       <CircleCheck className="symbol" size={36} />
       <h1>{t(email ? "Email updated" : recovery ? "Passkey replaced" : "Account ready")}</h1>
       <p role="status">{t(email ? "Your new email address is verified."
@@ -44,12 +44,12 @@ export function Confirmation({ link, setup }: { link: ReturnType<typeof readLink
     : email ? "Change your email" : recovery ? "Recover your account" : "Confirm your email");
   return (
     <>
-      <title>{heading + " · Flint"}</title>
+      <title>{pageTitle(heading)}</title>
       {grant ? <Fingerprint className="symbol" size={36} /> : <MailCheck className="symbol" size={36} />}
       <h1>{heading}</h1>
       <p>{t(bootstrap ? "Only continue if the operator verified your identity. Saving your passkey closes initial setup."
         : grant ? (recovery
-          ? "Saving a new passkey removes your old passkeys and signs you out of all Flint sessions."
+          ? "Saving a new passkey removes your old passkeys and signs you out of all {service} sessions."
           : "Follow the prompt on your device to save a passkey. You’ll use it each time you sign in.")
         : email ? "Confirm this address to replace your current email. We’ll notify your old address."
         : recovery ? "Only continue if you requested recovery. You’ll create a replacement passkey next."

@@ -5,6 +5,7 @@ Flint is a lightweight, self-hosted OpenID Connect (OIDC) Provider for server-si
 ## Responsibility and trust boundaries
 
 - One logical Flint instance has one stable HTTPS issuer URL and many clients. The issuer operates signup, authentication, account recovery, Flint sessions, client registration and token issuance. Every replica uses the same issuer, registration state, signing key set and database history.
+- Flint is the project name. Each issuer has a separate public service name and visual theme. [Appearance settings](administration.md#issuer-appearance) change presentation while preserving the issuer URL, WebAuthn origin and RP ID, client names, credentials, account identifiers, authorization and pairwise subjects.
 - The configured URL, Discovery `issuer` and ID token `iss` must match exactly. Treat [local and production deployments](architecture.md#local-development-and-production) as independent issuers. Validate the full configured WebAuthn origin, including any nonstandard port. The deployment examples use the issuer host alone as the RP ID. [OIDC Discovery §4.3](https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfigurationValidation) · [WebAuthn RP ID](https://www.w3.org/TR/webauthn-3/#rp-id)
 - A blog, a social network or Lantern can use Flint alongside other providers. Each application chooses the providers and their presentation, authorizes its users and owns its local sessions. An independent operator can run Flint at a different issuer. Each issuer administers its own accounts, credentials, subjects and keys. There is no implicit federation or cross-issuer account linking.
 - Operators preregister and approve each client ID, its exact redirect URIs, allowed scopes, permitted claims and sector. A client can be disabled. Validate client identity and active registration before issuing a code or exchanging it. Public self-service client registration is outside the initial release.
@@ -75,6 +76,16 @@ Do not collect legal names, birth dates, gender, phone numbers, postal addresses
 
 ## Authentication and disclosure
 
+### Optional email at passkey sign-in
+
+[Issue #34](https://github.com/anaregdesign/flint/issues/34) lets a user choose a saved address, type an address or leave it blank. In every case the user selects a passkey through the authenticator. Browser suggestions confer no authority.
+
+1. Only `mode=login` accepts an optional `email` in the JSON body of `POST /api/passkeys/begin`. Omission and the empty string preserve discoverable sign-in without an address check. Validate a nonempty address using the [registration rules](#registration-and-credentials). Reject invalid addresses, duplicate fields and non-string email values with HTTP 400. For a valid address bind a keyed digest of the challenge handle and canonical address to the short-lived login challenge. Keep the raw address out of the challenge. Do not look up an account or return `allowCredentials` at login start. The options must be independent of the address and its registration status.
+2. At `POST /api/passkeys/finish` identify the account through the assertion. Require an active account and verify its registered passkey. Then compare any stored binding against the same challenge handle and the account's current verified email. A mismatch returns the generic HTTP 401 authentication failure and leaves the prior session unchanged. Never substitute another account or trust a replacement address from the browser.
+3. Only after a confirmed login commit, set the new session cookie and return the account's canonical address as the `email` field of the same-origin JSON response, even if the user left the field blank. This grants no new OIDC scopes, claims or consent.
+
+Offer an initially unchecked choice to save the address in this browser. Only with explicit opt-in and a successful response may the UI add the returned address to local storage for this origin. Keep up to five distinct addresses, most recently saved first. Store only addresses. Users can remove individual entries without changing the account or session. Treat stored values as untrusted and keep sign-in available when storage fails. Populate the list locally without a server query. Keep suggestions and submitted addresses out of URLs.
+
 ### Browser flow
 
 - Direct signup ends at a completion page. For application-initiated signup or recovery, preserve the requesting browser's original OIDC transaction. Resume only after authentication and revalidation of the pending transaction, client and redirect. A different browser may complete the email step. It must not acquire the original browser's transaction. The user can resume in the original browser or initiate a new login. Restart if the transaction expired.
@@ -124,6 +135,7 @@ The reference is [Flashlight v0.9.0](https://github.com/anaregdesign/flashlight/
 | Decision | Changes and guards in one batch |
 | --- | --- |
 | Activate or edit an account | Consume applicable one-use evidence, guard the account version, change ownership keys and credential reservations as needed, and write the account and audit event. |
+| Complete passkey login | Consume the current challenge, guard the active account version used to verify the assertion and any email binding, update the credential, replace any prior session and create the new session together. |
 | Allocate a subject | Guard the active account and client registration. Create both the (account, sector) binding and the reverse subject reservation if absent. Reread the winning binding after a conflict. Keep both logical reservations permanently, including retired identifiers. |
 | Consume an email link | Check the presented digest, stored purpose and original account or pending signup version. Delete the exact live link and create a fresh, purpose-bound enrollment or change authorization. Verify the original address, account or pending signup and version again on completion. |
 | Recover | Delete the recovery authorization, guard and replace the account at the version bound to that authorization, reserve the new credential, advance the epoch and record notification intent and audit event. |
@@ -131,6 +143,7 @@ The reference is [Flashlight v0.9.0](https://github.com/anaregdesign/flashlight/
 | Revoke on confirmed code replay | Read the spent record by key, validate the request bindings and guard that record while deleting the exact live token version. Reconcile any uncertain outcome. |
 | Read UserInfo | Guard the token, account, client and subject binding and all consent and profile records used, including absence where relevant. A read-only check batch needs no mutation receipt. Discard the result on conflict or uncertain validation. |
 | Edit a profile | Guard the active account and profile version or create the profile if absent. Remove cleared fields. Guard deletion of an empty profile against concurrent edits. |
+| Change issuer appearance | Guard the deployment, live administrator, session, fresh proof and existing settings or observed absence. Consume the proof, replace both settings, advance the revision and record the audit event. |
 | Suspend or reinstate | Guard the account, change its status and applicable epoch and record the audit event. |
 | Delete an account | Guard the account, replace it with its tombstone, release any email reservation, remove the bounded live credentials and record the audit event. Delete the observed profile version or check its absence with `sdk.CheckOperation(key, sdk.Exists(false))` in this batch. Recompute on conflict. Reserve enough transaction capacity even at the credential limit. |
 
@@ -146,7 +159,7 @@ Never reissue a consumed grant key, a retired credential ID or an expired token 
 
 [Issue #23](https://github.com/anaregdesign/flint/issues/23) adds four normative sections. These are part of this contract.
 
-- [Administration](administration.md) defines first administrator activation, protected role transitions, account controls and monitoring. User-facing account events preserve role. Administrator actions require independent current authorization and every administrative write from the browser requires fresh passkey evidence.
+- [Administration](administration.md) defines first administrator activation, protected role transitions, account controls, issuer appearance and monitoring. User-facing account events preserve role. Administrator actions require independent current authorization and every administrative write from the browser requires fresh passkey evidence.
 - [Client administration](client-administration.md) specifies live registration, sector ownership, key visibility and durable revocation. Disablement and explicit revocation invalidate prior access tokens even after re-enablement.
 - [Administrative storage](admin-storage.md) specifies paginated discovery, guarded results, delivery retries and the initial offline roster census. Live authority always uses primary reads and version guards.
 - [Language selection](localization.md) specifies Japanese and English Web and mail experiences. Protocol values, subjects and the optional profile remain independent of presentation.

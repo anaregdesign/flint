@@ -16,7 +16,7 @@ export async function clientAction({ request }: Route.ClientActionArgs) {
 export const shouldRevalidate = () => false;
 
 export default function Overview({ loaderData, actionData }: Route.ComponentProps) {
-  const { t, language } = useLanguage();
+  const { t, pageTitle, language } = useLanguage();
   const data = actionData ?? loaderData;
   const metrics = [
     ["Active users", data.active, "users"], ["Suspended users", data.suspended, "users"],
@@ -30,7 +30,7 @@ export default function Overview({ loaderData, actionData }: Route.ComponentProp
   ] as const;
   return (
     <>
-      <title>{t("Overview") + " · Flint"}</title>
+      <title>{pageTitle(t("Overview"))}</title>
       <div className="admin-heading">
         <h1>{t("Overview")}</h1>
         <Form method="post"><Submit className="plain" name="cursor" value="" pending="Loading…">

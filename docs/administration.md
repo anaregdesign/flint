@@ -7,7 +7,7 @@ This is the issuer-local administration extension for [Issue #23](https://github
 | Principal | Granted operations | Evidence |
 | --- | --- | --- |
 | User | Own profile, passkeys, address, consent and sign-out | Current authenticated account, with fresh verification for protected edits |
-| Administrator | Manage other accounts, approved clients and sector membership within pinned owner boundaries. Inspect operational data and audit. | Current active administrator with a valid Flint session. Every change also requires a fresh one-use reauthentication proof. |
+| Administrator | Manage issuer appearance, other accounts, approved clients and sector membership within pinned owner boundaries. Inspect operational data and audit. | Current active administrator with a valid Flint session. Every change also requires a fresh one-use reauthentication proof. |
 | Operator | Provision the first administrator, verify administrator recovery independently, inspect audit, take emergency account actions, maintain deployment credentials and rotate issuer keys | Trusted provisioning client or deployment access, independent of browser identity |
 
 Keep the existing non-browser `/operator` channel private. Reject an Origin header there. Never send its credential or a signing private key to a browser. The operator handles identity checks and retains individual attribution for shared infrastructure actions externally. Browser administration uses the ordinary same-origin HTTPS and host-only secure HttpOnly session cookie. Each request rechecks the session ID, history, idle and absolute expiry, actor ID, active status, epoch and administrator flag. No client claim, profile value, header, cached admin flag or UI route grants these rights.
@@ -37,6 +37,19 @@ Use exact normalized email or opaque ID lookup. The account page, administrator 
 | Retry mail | Only reschedule an eligible outstanding delivery. Never extend its original authorization or delivery deadline. |
 
 Administrator account actions target a different account. Self-service controls remain available. Neither the UI nor the API allows administrator impersonation, manual assignment of a user's passkey or granting consent for another person. An administrator may terminate a compromised account's authority. No administrator can read or mint a password or recovery link for an ordinary user.
+
+## Issuer appearance
+
+[Issue #33](https://github.com/anaregdesign/flint/issues/33) adds one display name and theme shared by all users and replicas of an issuer. Administrators preview changes at `/admin/appearance`. A preview changes only that browser's presentation. Use a sans-serif font stack with Japanese Gothic faces by default across sign-in, account and administration pages.
+
+1. Before the first save use the validated `FLINT_RP_NAME` and the `night` theme. Supply the same initial name to every replica. Stored settings take precedence after a restart. Keep them in the issuer's encrypted Flashlight storage, independent of any user's profile or language preference.
+2. Public `GET /api/appearance` returns only `display_name`, `theme` and an opaque nonempty `version` string with `Cache-Control: no-store`. The version binds the issuer, database history, effective name and theme, and revision. It conveys no authority. The server uses defaults only for confirmed absence. An unreadable or invalid stored record fails closed. If the lookup fails, the browser can show the host and `night` theme temporarily. It cannot save this fallback without a successfully loaded version.
+3. `POST /api/admin/appearance` takes the proposed `display_name` and `theme`, the version just read and a fresh `proof`. Apply the [administrator checks](#authority). Reject an invalid setting or missing version with HTTP 400. Reject a stale version or revision exhaustion with HTTP 409. Reload current settings before trying again. Two saves based on the same version cannot both commit, even with independent proofs.
+4. Start at revision zero for an absent record. Advance the unsigned 64-bit revision on every committed save, even when saving identical values. Commit the [guarded change and receipt](external-specification.md#atomic-changes) together. Record the verified actor and use `appearance` for both audit action and target. Omit the submitted values. Return HTTP 200 and the new public settings only on confirmed success.
+
+Validate the startup and submitted names alike. Reject invalid UTF-8, U+FFFD, Unicode controls (`Cc`), line and paragraph separators (`Zl`, `Zp`) and `Bidi_Control` characters before trimming Unicode whitespace at either end. Require 1–64 Unicode code points after trimming, including at least one letter, number, punctuation character or symbol outside `Other_Default_Ignorable_Code_Point` and U+2800. Preserve case and the original Unicode sequence. Render the result as text. Accept only the built-in theme IDs `night`, `dawn`, `harbor` and `sakura`. No administrator-supplied CSS, HTML or resource URLs are evaluated.
+
+Use the service name in both languages, including page titles and accessible labels. Read the name in the same guarded transaction as a new credential creation challenge or [outgoing notification](localization.md#browser-and-mail). Set WebAuthn `rp.name` for new registrations while keeping `rp.id` and user handles fixed. Existing passkeys continue working. The display name and theme never grant access or change OIDC metadata, claims or consent.
 
 ## Inspection and operations
 

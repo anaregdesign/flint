@@ -33,6 +33,7 @@ func (h *server) registerAdmin(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/change", h.admin)
 	mux.HandleFunc("GET /api/admin/clients", h.admin)
 	mux.HandleFunc("POST /api/admin/clients", h.admin)
+	mux.HandleFunc("POST /api/admin/appearance", h.admin)
 }
 
 func (h *server) recordFailure(ctx context.Context, actor, target, action string, err error) {
@@ -72,18 +73,24 @@ func (h *server) admin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	clients := r.URL.Path == "/api/admin/clients"
+	appearance := r.URL.Path == "/api/admin/appearance"
 	write := r.Method == http.MethodPost && r.URL.Path != "/api/admin/read"
 	var read adminRead
 	var change identity.AdminCommand
 	var client oidc.ClientCommand
+	var settings struct {
+		identity.Appearance
+		Proof string `json:"proof"`
+	}
 	var action, proof string
 	var input any = &read
-	if write {
-		if clients {
-			input = &client
-		} else {
-			input = &change
-		}
+	switch {
+	case appearance:
+		input = &settings
+	case clients:
+		input = &client
+	case write:
+		input = &change
 	}
 	if r.Method == http.MethodPost {
 		body, err := io.ReadAll(r.Body)
@@ -92,19 +99,19 @@ func (h *server) admin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if write {
-		proof = change.Proof
-		action = auditAction(change.Action, clients)
-		if clients {
-			action = auditAction(client.Action, true)
-			proof = client.Proof
-		}
+	var actor, target string
+	switch {
+	case appearance:
+		proof, action, target = settings.Proof, "appearance", "appearance"
+	case clients:
+		proof, action = client.Proof, auditAction(client.Action, true)
+	case write:
+		proof, action = change.Proof, auditAction(change.Action, false)
 	}
 	ctx := r.Context()
 	// Parallel page loaders can race the session activity write. Only restart
 	// reads on known conflicts. Never automatically replay a command.
 	var err error
-	var actor, target string
 	if write {
 		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 		if err = h.s.Limit(ctx, "admin-change", ip); err != nil {
@@ -131,6 +138,8 @@ func (h *server) admin(w http.ResponseWriter, r *http.Request) {
 		}
 		var result any = struct{}{}
 		switch {
+		case appearance:
+			result, err = admin.SetAppearance(settings.Appearance)
 		case clients && h.clients == nil:
 			err = identity.ErrUnavailable
 		case clients && write:

@@ -18,11 +18,11 @@ export async function clientAction({ request }: Route.ClientActionArgs) {
 export const shouldRevalidate = () => false;
 
 export default function Audit({ loaderData, actionData }: Route.ComponentProps) {
-  const { t } = useLanguage();
+  const { t, pageTitle } = useLanguage();
   const data = actionData ?? loaderData;
   return (
     <>
-      <title>{t("Audit log") + " · Flint"}</title>
+      <title>{pageTitle(t("Audit log"))}</title>
       <h1>{t("Audit log")}</h1>
       <Form method="post" autoComplete="off" className="admin-filters">
         <label>{t("Actor")}<input name="actor" defaultValue={data.filters.actor} /></label>
