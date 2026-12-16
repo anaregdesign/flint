@@ -28,6 +28,13 @@ bun run e2e:integrated
 
 Neither suite needs live mail or personal credentials. These checks do not qualify a production deployment, Flashlight failover or other browser and authenticator combinations.
 
+CI also runs the [setup regression test](https://github.com/anaregdesign/flint/issues/39) in WebKit. It verifies that the Go server accepts the browser's POST to `/api/passkeys/begin` with the issuer's `Origin` and no `Referer`. It stops before saving a passkey on the device. Run it separately from the full Chromium suite so it starts with an unenrolled issuer.
+
+```sh
+bunx playwright install webkit
+bun run e2e:integrated --browser=webkit --grep @issuer-origin
+```
+
 ## Browser boundaries
 
 React Router `clientLoader` and `clientAction` exports delegate to client use cases. Browser adapters use the native WebAuthn JSON codecs in a secure context. The issuer validates every operation and supplies the permitted callback after sign-in or consent. The UI loads no third-party scripts or profile images.

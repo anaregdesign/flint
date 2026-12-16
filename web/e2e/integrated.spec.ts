@@ -71,6 +71,33 @@ async function redeem(page: Page, request: APIRequestContext, flow: Awaited<Retu
   return { sub: claims.sub, info };
 }
 
+test("setup sends the issuer Origin without a Referer", { tag: "@issuer-origin" }, async ({ page, baseURL }) => {
+  // Only the HTTP exchange is under test. Some Linux WebKit builds have no WebAuthn provider.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "credentials", { value: { create: async () => null } });
+    if (!window.PublicKeyCredential?.parseCreationOptionsFromJSON) {
+      Object.defineProperty(window, "PublicKeyCredential", {
+        value: class {
+          static parseCreationOptionsFromJSON(options: unknown) { return options; }
+          static parseRequestOptionsFromJSON() { throw new Error("Unexpected assertion"); }
+          toJSON() { throw new Error("Unexpected credential"); }
+        },
+      });
+    }
+  });
+  const setup = await page.request.get("/__setup");
+  expect(setup.status()).toBe(200);
+  const { grant } = await setup.json();
+  await page.goto("/setup#grant=" + grant);
+  await expect(page).toHaveURL("/setup");
+  const begin = page.waitForResponse("**/api/passkeys/begin");
+  await page.getByRole("button", { name: "Create passkey" }).click();
+  const response = await begin;
+  expect(response.status()).toBe(200);
+  expect(await response.request().headerValue("origin")).toBe(baseURL);
+  expect(await response.request().headerValue("referer")).toBeNull();
+});
+
 test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({ page, request }) => {
   test.setTimeout(90_000);
   const csp: string[] = [];
