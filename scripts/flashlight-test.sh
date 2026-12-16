@@ -29,8 +29,8 @@ if [[ "$host" != unix://* ]]; then
     exit 1
 fi
 
-# Multi-platform indexes from the Flashlight v0.10.0 / Hitch Store v0.16.0 release.
-flashlight=ghcr.io/anaregdesign/flashlight@sha256:36031ed0f22cf2f5dcfa116a11ce623082dc2517bf29b3be6d1b424399b5af1b
+# Multi-platform indexes from the Flashlight v0.11.0 / Hitch Store v0.16.0 release.
+flashlight=ghcr.io/anaregdesign/flashlight@sha256:0af05b25dc85a955f25fa3ef9bd946d88cdb811e6225d6c238e2e3c869d0fec0
 store=ghcr.io/anaregdesign/hitch-store@sha256:d3cb3b51d1c17b857cdba26c062d15dbbcd80b4121ca3661240a10cedfb24306
 seeds=1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
 name="flint-test-$(openssl rand -hex 8)"

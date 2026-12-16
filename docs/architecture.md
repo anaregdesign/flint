@@ -84,6 +84,10 @@ Operations such as `ActivateAccount`, `RecoverAccount`, `AllocateSubject`, `Rede
 
 Resolve the database name in `config` and bind one `sdk.Database` in `flashlightstore` at startup. All reads, index probes, pages and guarded batches use this handle. The collection name is independent of database selection. Keep SDK imports in `flashlightstore`. Use private mTLS to a separate Flashlight deployment. Only Flashlight accesses Hitch. Keep Hitch and Tarp out of Flint's module graph. The [persistence contract](external-specification.md#flashlight-persistence-contract) specifies the backend versions, isolation, capacity checks and recovery requirements.
 
+The adapter uses the SDK's Go type aliases for `MapValue`, `Value`, `Range`, `Scalar`, their `oneof` variants and `CommitOutcomeUnknown`. These names refer to the original generated types, so the adapter passes them directly to the SDK. It still uses the Go Protobuf runtime for timestamp validation and encoded size checks.
+
+Only [the RPC test](../server/internal/flashlightstore/rpc_test.go) imports the generated Flashlight messages and Connect handler. It runs a DocumentService to check database routing and a wire error after a replica loses its registration. This test keeps `github.com/anaregdesign/flashlight/pb` as a direct requirement in [go.mod](../server/go.mod).
+
 ## Web application and image
 
 Use Bun and React Router Framework Mode in SPA mode (`ssr: false`) with the [React Router architecture](https://github.com/anaregdesign/react-router-clean-architecture). Keep route modules for login, signup, email verification, recovery, consent, account, profile and passkeys thin. Delegate browser interactions from `clientLoader` and `clientAction` to client use cases. Isolate API calls and browser APIs such as WebAuthn under `lib/client/infrastructure`. Go makes all authorization decisions.

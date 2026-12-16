@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	pb "github.com/anaregdesign/flashlight/pb/flashlight/v1"
 	"github.com/anaregdesign/flashlight/sdk"
 	"github.com/anaregdesign/flint/server/internal/identity"
 	"google.golang.org/protobuf/proto"
@@ -92,28 +91,28 @@ func (s *Store) Close() error {
 // Store opaque bytes losslessly and index
 // only the millisecond projection of the exact deadline. Permanent records
 // omit both expiry fields and are therefore outside the index.
-func encode(c identity.Change) (*pb.MapValue, error) {
+func encode(c identity.Change) (*sdk.MapValue, error) {
 	if base64.RawStdEncoding.EncodedLen(len(c.Data)) > maxBody {
 		return nil, identity.ErrInvalid
 	}
-	fields := map[string]*pb.Value{
-		"data": {Kind: &pb.Value_StringValue{StringValue: base64.RawStdEncoding.EncodeToString(c.Data)}},
+	fields := map[string]*sdk.Value{
+		"data": {Kind: &sdk.Value_StringValue{StringValue: base64.RawStdEncoding.EncodeToString(c.Data)}},
 	}
 	if !c.Expires.IsZero() {
 		expiry := timestamppb.New(c.Expires)
 		if !expiry.IsValid() {
 			return nil, identity.ErrInvalid
 		}
-		fields["expires"] = &pb.Value{Kind: &pb.Value_TimestampValue{TimestampValue: expiry}}
-		fields["expiry_ms"] = &pb.Value{Kind: &pb.Value_IntegerValue{IntegerValue: c.Expires.UnixMilli()}}
+		fields["expires"] = &sdk.Value{Kind: &sdk.Value_TimestampValue{TimestampValue: expiry}}
+		fields["expiry_ms"] = &sdk.Value{Kind: &sdk.Value_IntegerValue{IntegerValue: c.Expires.UnixMilli()}}
 	}
 	if strings.HasPrefix(c.Key, "audit-") {
 		if c.Expires.IsZero() {
 			return nil, identity.ErrInvalid
 		}
-		fields["audit_order"] = &pb.Value{Kind: &pb.Value_IntegerValue{IntegerValue: -c.Expires.UnixMilli()}}
+		fields["audit_order"] = &sdk.Value{Kind: &sdk.Value_IntegerValue{IntegerValue: -c.Expires.UnixMilli()}}
 	}
-	body := &pb.MapValue{Fields: fields}
+	body := &sdk.MapValue{Fields: fields}
 	if proto.Size(body) > maxBody {
 		return nil, identity.ErrInvalid
 	}
@@ -121,7 +120,7 @@ func encode(c identity.Change) (*pb.MapValue, error) {
 }
 
 func decode(doc sdk.Document) (identity.Record, error) {
-	payload, ok := doc.Fields["data"].GetKind().(*pb.Value_StringValue)
+	payload, ok := doc.Fields["data"].GetKind().(*sdk.Value_StringValue)
 	if !ok || doc.UpdateTime.IsZero() {
 		return identity.Record{}, identity.ErrUnavailable
 	}
@@ -142,13 +141,13 @@ func decode(doc sdk.Document) (identity.Record, error) {
 
 func readExpiry(doc sdk.Document) (time.Time, error) {
 	expiry := doc.Fields["expires"].GetTimestampValue()
-	ms, ok := doc.Fields["expiry_ms"].GetKind().(*pb.Value_IntegerValue)
+	ms, ok := doc.Fields["expiry_ms"].GetKind().(*sdk.Value_IntegerValue)
 	if !ok || !expiry.IsValid() || expiry.AsTime().IsZero() ||
 		ms.IntegerValue != expiry.AsTime().UnixMilli() {
 		return time.Time{}, identity.ErrUnavailable
 	}
 	if strings.HasPrefix(string(doc.Key.ID), "audit-") {
-		order, ok := doc.Fields["audit_order"].GetKind().(*pb.Value_IntegerValue)
+		order, ok := doc.Fields["audit_order"].GetKind().(*sdk.Value_IntegerValue)
 		if !ok || order.IntegerValue != -ms.IntegerValue {
 			return time.Time{}, identity.ErrUnavailable
 		}
@@ -245,7 +244,7 @@ func applyError(err error) error {
 		return identity.ErrUnknown
 	}
 	for _, detail := range status.Details() {
-		if detail.Type() == string((&pb.CommitOutcomeUnknown{}).ProtoReflect().Descriptor().FullName()) {
+		if detail.Type() == string((&sdk.CommitOutcomeUnknown{}).ProtoReflect().Descriptor().FullName()) {
 			return identity.ErrUnknown
 		}
 	}
@@ -282,7 +281,7 @@ func (s *Store) keys(ctx context.Context, index sdk.Index, cutoff time.Time, lim
 	query := sdk.Query{
 		Collection: collection,
 		Index:      index,
-		NextRange:  &pb.Range{Upper: &pb.Scalar{Value: &pb.Scalar_IntegerValue{IntegerValue: upper}}},
+		NextRange:  &sdk.Range{Upper: &sdk.Scalar{Value: &sdk.Scalar_IntegerValue{IntegerValue: upper}}},
 		Mask:       sdk.DocumentMask{"expiry_ms", "expires", "audit_order"},
 	}
 	var keys []string
@@ -333,10 +332,10 @@ func (s *Store) PageKeys(ctx context.Context, auditAfter time.Time, token string
 		page, err = s.db.List(ctx, collection, uint32(limit), token, sdk.DocumentMask{})
 	} else {
 		// The exact deadline is checked after reading the primary document.
-		upper := &pb.Scalar{Value: &pb.Scalar_IntegerValue{IntegerValue: 1 - auditAfter.UnixMilli()}}
+		upper := &sdk.Scalar{Value: &sdk.Scalar_IntegerValue{IntegerValue: 1 - auditAfter.UnixMilli()}}
 		page, err = s.db.Query(ctx, sdk.Query{
 			Collection: collection, Index: auditIndex, Mask: sdk.DocumentMask{},
-			PageSize: uint32(limit), PageToken: token, NextRange: &pb.Range{Upper: upper},
+			PageSize: uint32(limit), PageToken: token, NextRange: &sdk.Range{Upper: upper},
 		})
 	}
 	if err != nil || len(page.Documents) > limit || (token != "" && token == page.NextPageToken) {

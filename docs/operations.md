@@ -15,6 +15,10 @@ When upgrading from Flashlight v0.9.0, [register the existing database](flashlig
 
 Before first startup, stop old replicas and workers. Reconcile existing administrators, including suspended or deleted accounts, and verify current client files and ownership. Follow the [roster migration](admin-storage.md#upgrade-and-restore) and [client registry migration](integration.md#upgrade-from-a-file-only-registry). Use one isolated replica for the first startup. Allow time for a paginated scan of all account records before starting health checks. Each page has a 30-second budget. Preserve the resulting marker, client policy and revocation epochs in backups. Never mix old and new writers or downgrade in place.
 
+### Upgrade to v0.5.1
+
+If upgrading from before v0.5.0, review the [sign-in changes](#upgrade-to-v050) first. Deploy Flashlight Server v0.11.0 with the [existing database and indexes](flashlight.md#provision-an-issuer), then update Flint and verify readiness on each replica. From Flint v0.5.0 with Flashlight v0.10.0, keep the same Keyspace, data key, history and configuration. This SDK update preserves the wire protocol and stored records. No data migration or reinitialization is required.
+
 ### Upgrade to v0.5.0
 
 1. Back up the issuer and keys. If upgrading from before v0.3.0, review the [registry migration](#upgrade-to-v030) first. Deploy the matching server and Web assets together. Start interrupted sign-ins in a fresh tab. Request a new link if enrollment was interrupted after consuming the confirmation link.
