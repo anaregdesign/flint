@@ -28,7 +28,7 @@ type flow struct {
 
 type grant struct {
 	Issuer, History, Client, Account, Sector, Subject string
-	Epoch                                             uint64
+	Epoch, ClientEpoch                                uint64
 	Scopes, Claims                                    []string
 	ConsentRequired                                   bool
 }
@@ -175,17 +175,19 @@ func flowCookie(handle, secret string, seconds int) *http.Cookie {
 
 func (srv *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	q, ok := parameters(r)
-	c := srv.clients[q.Get("client_id")]
-	if !ok || c == nil || !c.Enabled || !slices.Contains(c.Redirects, q.Get("redirect_uri")) {
+	if !ok {
 		problem(w, 400, "invalid_request")
 		return
 	}
-	f, authErr := srv.parseAuth(q, c)
-	srv.decide(w, r, true, func(tx *identity.Tx) (decision, error) {
-		if authErr != "" {
-			return f.callback("error", authErr), nil
+	srv.decide(w, r, true, func(tx *identity.Tx, live registry) (decision, error) {
+		c := live[q.Get("client_id")]
+		if c == nil || !c.Enabled || !slices.Contains(c.Redirects, q.Get("redirect_uri")) {
+			return decision{}, identity.ErrInvalid
 		}
-		next := f
+		next, authErr := srv.parseAuth(q, c)
+		if authErr != "" {
+			return next.callback("error", authErr), nil
+		}
 		raw := cookie(r, identity.SessionCookie)
 		sess, _, err := srv.s.Session(tx, raw)
 		if err != nil && !errors.Is(err, identity.ErrUnauthorized) {
@@ -204,13 +206,13 @@ func (srv *Server) authorize(w http.ResponseWriter, r *http.Request) {
 
 // Re-evaluate the complete decision after a known guard conflict, including
 // collisions during first allocation. Uncertain outcomes never re-enter it.
-func (srv *Server) decide(w http.ResponseWriter, r *http.Request, redirect bool, op func(*identity.Tx) (decision, error)) {
+func (srv *Server) decide(w http.ResponseWriter, r *http.Request, redirect bool, op func(*identity.Tx, registry) (decision, error)) {
 	for range 3 {
-		tx, err := srv.begin(r.Context())
+		tx, live, err := srv.begin(r.Context())
 		if err != nil {
 			break
 		}
-		d, err := op(tx)
+		d, err := op(tx, live)
 		if err == nil {
 			err = tx.Commit()
 		}
@@ -268,7 +270,7 @@ func (srv *Server) interact(w http.ResponseWriter, r *http.Request, consent bool
 	}
 	if r.Method == http.MethodPost {
 		body, err := io.ReadAll(io.LimitReader(r.Body, 2049))
-		if err != nil || len(body) > 2048 || !strictJSON(body, &req) || (req.Allow != nil) != consent {
+		if err != nil || len(body) > 2048 || !StrictJSON(body, &req) || (req.Allow != nil) != consent {
 			problem(w, 400, "invalid_request")
 			return
 		}
@@ -281,13 +283,13 @@ func (srv *Server) interact(w http.ResponseWriter, r *http.Request, consent bool
 		problem(w, 400, "invalid_request")
 		return
 	}
-	srv.decide(w, r, false, func(tx *identity.Tx) (decision, error) {
+	srv.decide(w, r, false, func(tx *identity.Tx, live registry) (decision, error) {
 		var f flow
 		found, err := tx.Get(identity.Key("flow", handle), &f)
 		if err != nil {
 			return decision{}, err
 		}
-		c := srv.clients[f.Client]
+		c := live[f.Client]
 		now := srv.s.Now()
 		if !found || f.Issuer != srv.s.Issuer || f.History != srv.s.History || !now.Before(f.Expires) ||
 			f.Browser != digest(browser) || (f.Session != "") != consent || c == nil || !c.Enabled ||
@@ -360,7 +362,10 @@ func (srv *Server) complete(tx *identity.Tx, f *flow, c *client, sess *identity.
 	if err != nil {
 		return decision{}, err
 	}
-	g := grant{f.Issuer, f.History, c.ID, sess.AccountID, c.sector, sub, sess.Epoch, f.Scopes, f.Claims, !c.FirstParty}
+	g := grant{
+		Issuer: f.Issuer, History: f.History, Client: c.ID, Account: sess.AccountID, Sector: c.sector, Subject: sub,
+		Epoch: sess.Epoch, ClientEpoch: c.epoch, Scopes: f.Scopes, Claims: f.Claims, ConsentRequired: !c.FirstParty,
+	}
 	record := codeRecord{g, c.version, f.Redirect, f.Challenge, f.Nonce, sess.AuthTime, srv.s.Now().Add(srv.s.CodeTTL)}
 	tx.Before(record.Expires)
 	if err = tx.Create(identity.Key("code", code), record, record.Expires); err != nil {
@@ -371,23 +376,31 @@ func (srv *Server) complete(tx *identity.Tx, f *flow, c *client, sess *identity.
 	return d, nil
 }
 
-// ClientIDs includes disabled registrations so account deletion can purge
-// consent even when the client no longer receives grants.
-func (srv *Server) ClientIDs() []string {
-	ids := make([]string, 0, len(srv.clients))
-	for name := range srv.clients {
+func (live registry) ids() []string {
+	ids := make([]string, 0, len(live))
+	for name := range live {
 		ids = append(ids, name)
 	}
 	slices.Sort(ids)
 	return ids
 }
 
+// ClientIDsTx includes disabled registrations. Purge decisions also guard
+// the live client directory in the deletion worker's transaction.
+func (srv *Server) ClientIDsTx(tx *identity.Tx) ([]string, error) {
+	_, live, err := srv.current(tx)
+	if err != nil {
+		return nil, err
+	}
+	return live.ids(), nil
+}
+
 func (srv *Server) consents(w http.ResponseWriter, r *http.Request) {
-	ids := srv.ClientIDs()
+	cursor := ""
 	results := []map[string]any{}
 	retries := 0
 	for {
-		tx, err := srv.begin(r.Context())
+		tx, live, err := srv.begin(r.Context())
 		if err != nil {
 			unavailable(w)
 			return
@@ -401,6 +414,10 @@ func (srv *Server) consents(w http.ResponseWriter, r *http.Request) {
 			unavailable(w)
 			return
 		}
+		ids := live.ids()
+		for len(ids) > 0 && ids[0] <= cursor {
+			ids = ids[1:]
+		}
 		n := min(20, len(ids))
 		offset := len(results)
 		for _, id := range ids[:n] {
@@ -411,7 +428,7 @@ func (srv *Server) consents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if found {
-				results = append(results, map[string]any{"client_id": id, "client_name": srv.clients[id].Name, "claims": claims})
+				results = append(results, map[string]any{"client_id": id, "client_name": live[id].Name, "claims": claims})
 			}
 		}
 		if err := tx.Commit(); errors.Is(err, identity.ErrConflict) && retries < 2 {
@@ -423,10 +440,10 @@ func (srv *Server) consents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		retries = 0
-		ids = ids[n:]
-		if len(ids) == 0 {
+		if len(ids) == n {
 			break
 		}
+		cursor = ids[n-1]
 	}
 	reply(w, 200, map[string]any{"clients": results})
 }

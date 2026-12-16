@@ -33,11 +33,15 @@ func (srv *Server) authenticate(r *http.Request, q url.Values) (*client, error) 
 	if q.Has("client_secret") || len(r.Header.Values("Authorization")) > 1 {
 		return nil, identity.ErrUnauthorized
 	}
+	tx, live, err := srv.begin(r.Context())
+	if err != nil {
+		return nil, err
+	}
 	if len(r.Header.Values("Authorization")) == 1 {
 		id, secret, ok := r.BasicAuth()
 		id, errID := url.QueryUnescape(id)
 		secret, errSecret := url.QueryUnescape(secret)
-		c := srv.clients[id]
+		c := live[id]
 		if !ok || errID != nil || errSecret != nil || secret == "" || q.Has("client_assertion") || q.Has("client_assertion_type") ||
 			q.Has("client_id") && q.Get("client_id") != id || c == nil || !c.Enabled || c.AuthMethod != secretBasic ||
 			subtle.ConstantTimeCompare([]byte(c.SecretHash), []byte(digest(secret))) != 1 {
@@ -53,7 +57,7 @@ func (srv *Server) authenticate(r *http.Request, q url.Values) (*client, error) 
 		return nil, identity.ErrUnauthorized
 	}
 	id := jwtString(a.payload["iss"])
-	c := srv.clients[id]
+	c := live[id]
 	if c == nil || !c.Enabled || c.AuthMethod != privateJWT || q.Has("client_id") && q.Get("client_id") != id {
 		return nil, identity.ErrUnauthorized
 	}
@@ -63,10 +67,6 @@ func (srv *Server) authenticate(r *http.Request, q url.Values) (*client, error) 
 	}
 	// Authenticate exactly once even on rejected grants. Only a separate
 	// authenticated request is eligible to revoke on confirmed code replay.
-	tx, err := srv.begin(r.Context())
-	if err != nil {
-		return nil, err
-	}
 	tx.Before(expires)
 	if err = tx.Create(identity.Key("assertion", id, jti), true, expires); err != nil {
 		return nil, err
@@ -108,9 +108,15 @@ func (srv *Server) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for range 3 {
-		tx, err := srv.begin(r.Context())
+		tx, live, err := srv.begin(r.Context())
 		if err != nil {
 			break
+		}
+		// Pin client authentication to the registration observed in the
+		// exchange or replay batch, even after a credential rotation.
+		if now := live[c.ID]; now == nil || !now.Enabled || now.version != c.version {
+			problem(w, 401, "invalid_client")
+			return
 		}
 		value, err := srv.exchange(tx, c, q)
 		if errors.Is(err, identity.ErrConflict) {
@@ -144,7 +150,7 @@ func (srv *Server) exchange(tx *identity.Tx, c *client, q url.Values) (map[strin
 	g := code.Grant
 	now := srv.s.Now().UTC().Truncate(time.Second)
 	if !now.Before(code.Expires) || g.History != srv.s.History || g.Issuer != srv.s.Issuer ||
-		g.Client != c.ID || code.Version != c.version || g.Sector != c.sector ||
+		g.Client != c.ID || code.Version != c.version || g.ClientEpoch != c.epoch || g.Sector != c.sector ||
 		code.Redirect != uri || !slices.Contains(c.Redirects, uri) || code.Challenge != challenge ||
 		!slices.Contains(g.Scopes, "openid") || !subset(g.Scopes, c.scopes) || !subset(g.Claims, c.Claims) {
 		return nil, identity.ErrUnauthorized
@@ -248,12 +254,12 @@ func (srv *Server) userInfo(w http.ResponseWriter, r *http.Request) {
 		invalidToken(w)
 		return
 	}
-	tx, err := srv.begin(r.Context())
+	tx, live, err := srv.begin(r.Context())
 	if err != nil {
 		unavailable(w)
 		return
 	}
-	value, err := srv.disclose(tx, raw)
+	value, err := srv.disclose(tx, live, raw)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -273,16 +279,17 @@ func invalidToken(w http.ResponseWriter) {
 	problem(w, 401, "invalid_token")
 }
 
-func (srv *Server) disclose(tx *identity.Tx, raw string) (map[string]any, error) {
+func (srv *Server) disclose(tx *identity.Tx, live registry, raw string) (map[string]any, error) {
 	var token tokenRecord
 	found, err := tx.Get(identity.Key("token", raw), &token)
 	if err != nil {
 		return nil, err
 	}
 	g := token.Grant
-	c := srv.clients[g.Client]
+	c := live[g.Client]
 	if !found || g.Issuer != srv.s.Issuer || g.History != srv.s.History || !srv.s.Now().Before(token.Expires) ||
-		c == nil || !c.Enabled || c.sector != g.Sector || !slices.Contains(c.scopes, "openid") || !slices.Contains(g.Scopes, "openid") {
+		c == nil || !c.Enabled || c.epoch != g.ClientEpoch || c.sector != g.Sector ||
+		!slices.Contains(c.scopes, "openid") || !slices.Contains(g.Scopes, "openid") {
 		return nil, identity.ErrUnauthorized
 	}
 	tx.Before(token.Expires)

@@ -5,7 +5,8 @@ One account in one issuer. Email addresses and credential IDs are abstract label
 An event carries evidence already validated for this account, purpose and version.
 In particular, email grants must be consumed atomically, WebAuthn enrollment must
 reserve a fresh credential ID, and operator events require operator authorization.
-The admin flag comes from trusted provisioning. Public signup uses the default.
+These events preserve the role between guarded role changes in Administration.
+Trusted provisioning chooses the initial admin flag. Public signup uses the default.
 Neither untrusted requests nor delivery of email constitute these events.
 -/
 

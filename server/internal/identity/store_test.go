@@ -41,7 +41,7 @@ func TestReconciliationDoesNotResubmit(t *testing.T) {
 		mode string
 		want error
 	}{
-		{"confirmed", nil}, {"lost", identity.ErrUnknown}, {"different", identity.ErrUnavailable}, {"late", identity.ErrUnauthorized},
+		{"confirmed", nil}, {"lost", identity.ErrUnknown}, {"different", identity.ErrUnavailable}, {"late", identity.ErrLate},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			f := newLifecycle(t)

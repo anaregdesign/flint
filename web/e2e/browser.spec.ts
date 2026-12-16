@@ -129,3 +129,56 @@ test("withdraw an app's consent and revalidate the empty list", async ({ page })
   await page.getByRole("button", { name: "Withdraw access" }).click();
   await expect(page.getByText(/haven’t shared/)).toBeVisible();
 });
+
+test("language fallback preserves form input, preference and profile locale", async ({ page }) => {
+  await page.goto("/signup");
+  await page.getByLabel("Email address").fill(account.email);
+  await page.getByRole("button", { name: "日本語" }).click();
+  await expect(page.getByLabel("メールアドレス")).toHaveValue(account.email);
+  await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "アカウントを作成" })).toBeVisible();
+  await page.goto("/account/profile");
+  await expect(page.getByLabel("言語タグ")).toHaveValue("");
+  await page.getByLabel("言語タグ").fill("fr-CA");
+  await page.getByRole("button", { name: "English" }).click();
+  await expect(page.getByLabel("Language tag")).toHaveValue("fr-CA");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+});
+
+test("localized notices are safe and switch without consuming a second link", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/language", route => route.fulfill({ json: { language: "ja" } }));
+  await page.route("**/api/verify", route => {
+    calls++;
+    return route.fulfill({ status: 400, json: { error: "never disclose this detail" } });
+  });
+  await page.goto("/verify-email?purpose=signup#token=temporary");
+  await page.getByRole("button", { name: "メールアドレスを確認" }).click();
+  await expect(page.getByRole("alert")).toContainText("有効期限切れ");
+  await page.getByRole("button", { name: "English" }).click();
+  await expect(page.getByRole("alert")).toContainText("expired");
+  await expect(page.getByText(/never disclose/)).toHaveCount(0);
+  expect(calls).toBe(1);
+});
+
+test("admin filters post an email and carry it across an empty page without changing the URL", async ({ page }) => {
+  await page.route("**/api/account", route => route.fulfill({ json: { ...account, admin: true } }));
+  await page.route("**/api/admin/read", route => {
+    const body = route.request().postDataJSON();
+    expect(body.view).toBe("users");
+    if (body.cursor) {
+      expect(body).toMatchObject({ cursor: "more", email: account.email, admin: false, status: "active" });
+      return route.fulfill({ json: { items: [{ ...account, status: "active" }] } });
+    }
+    return route.fulfill({ json: { items: [], cursor: body.email ? "more" : undefined } });
+  });
+  await page.goto("/admin/users");
+  await page.getByRole("searchbox").fill(account.email);
+  await page.getByLabel("Status").selectOption("active");
+  await page.getByLabel("Role").selectOption("user");
+  await page.getByRole("button", { name: "Search" }).click();
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(page.getByText(account.email)).toBeVisible();
+  await expect(page).toHaveURL("/admin/users");
+});

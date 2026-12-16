@@ -6,7 +6,7 @@ type Purpose = MailPurpose | "bootstrap" | "admin";
 export function readLink(purpose: string | null) {
   const fragment = new URLSearchParams(window.location.hash.slice(1));
   window.history.replaceState(window.history.state, "", window.location.pathname +
-    (purpose ? "?" + new URLSearchParams({ purpose }) : ""));
+    (purpose && window.location.pathname !== "/setup" ? "?" + new URLSearchParams({ purpose }) : ""));
   if (purpose !== "signup" && purpose !== "recovery" && purpose !== "email" &&
       purpose !== "bootstrap" && purpose !== "admin") return null;
   const field = purpose === "bootstrap" || purpose === "admin" ? "grant" : "token";

@@ -2,7 +2,7 @@ import { replace } from "react-router";
 import { getAccount, profileFields, type Profile } from "../infrastructure/api/account";
 import { api, RequestError, text } from "../infrastructure/api/http";
 import { ceremony } from "./authentication";
-import { failure } from "./feedback";
+import { failure, type Feedback } from "./feedback";
 
 export async function account(signal: AbortSignal) {
   try {
@@ -13,11 +13,11 @@ export async function account(signal: AbortSignal) {
   }
 }
 
-async function reauthenticate(signal: AbortSignal) {
+export async function reauthenticate(signal: AbortSignal) {
   return text((await ceremony({ mode: "reauth" }, signal)).proof);
 }
 
-export async function changeEmail(request: Request) {
+export async function changeEmail(request: Request): Promise<Feedback> {
   const email = String((await request.formData()).get("email") ?? "").trim();
   const { signal } = request;
   try {
@@ -29,7 +29,7 @@ export async function changeEmail(request: Request) {
   }
 }
 
-export async function changeKey(request: Request) {
+export async function changeKey(request: Request): Promise<Feedback> {
   const form = await request.formData();
   const { signal } = request;
   try {
@@ -45,7 +45,7 @@ export async function changeKey(request: Request) {
   }
 }
 
-export async function saveProfile(request: Request) {
+export async function saveProfile(request: Request): Promise<Feedback> {
   const form = await request.formData();
   const profile: Profile = {};
   for (const key of profileFields) {
@@ -60,7 +60,7 @@ export async function saveProfile(request: Request) {
   }
 }
 
-export async function withdraw(request: Request) {
+export async function withdraw(request: Request): Promise<Feedback> {
   try {
     const id = text((await request.formData()).get("client_id"));
     await api("withdraw", request.signal, { client_id: id });

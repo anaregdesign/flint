@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 )
@@ -16,9 +17,11 @@ var (
 	ErrConflict     = errors.New("storage precondition failed")
 	ErrUnknown      = errors.New("commit outcome unknown")
 	ErrUnauthorized = errors.New("authorization required")
-	ErrInvalid      = errors.New("invalid request")
-	ErrLimited      = errors.New("request limit exceeded")
-	ErrUnavailable  = errors.New("service unavailable")
+	// ErrLate means the batch was confirmed but the caller can no longer receive its result.
+	ErrLate        = fmt.Errorf("confirmed after deadline: %w", ErrUnauthorized)
+	ErrInvalid     = errors.New("invalid request")
+	ErrLimited     = errors.New("request limit exceeded")
+	ErrUnavailable = errors.New("service unavailable")
 )
 
 // A zero version denotes absence. Expires selects cleanup candidates only.
@@ -160,7 +163,7 @@ func (t *Tx) Commit() (result error) {
 	t.done = true
 	defer func() {
 		if result == nil && !t.deadline.IsZero() && !t.s.Now().Before(t.deadline) {
-			result = ErrUnauthorized
+			result = ErrLate
 		}
 	}()
 	if len(t.ops) == 0 {

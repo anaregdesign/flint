@@ -59,6 +59,7 @@ func newLifecycle(t *testing.T) *lifecycle {
 		RateLimit: 100, RateWindow: time.Minute,
 	}
 	f.ok(f.s.Bind(f.ctx))
+	f.ok(f.s.InitAdminCount(f.ctx))
 	return f
 }
 

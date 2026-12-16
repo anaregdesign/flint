@@ -18,6 +18,18 @@ If your network requires a private npm mirror, add `--secret id=npmrc,src=/path/
 
 For a durable issuer use [separate credentials and storage](../../docs/flashlight.md#provision-an-issuer) and the [Kubernetes example](../kubernetes/README.md).
 
+## Enroll the local administrator
+
+Keep Compose running. In a second terminal, set the directory containing the **certificate** printed by `scripts/local.sh`. Use only the disposable fixture.
+
+```sh
+FLINT_TEST_SECRETS_DIR=/path/to/secrets python3 scripts/local-setup.py
+```
+
+The helper reads the local operator credential from its protected file and calls `POST /operator` over verified localhost HTTPS. It requests a one-use bootstrap grant for the synthetic address `admin@example.test`. The terminal receives only a path to a private HTML file outside the container mounts. The credential and grant stay out of command arguments, shell history and terminal output.
+
+Open the file in your private test browser and follow its `/setup` link. Register a passkey, then sign in to [Administration](https://localhost:8443/admin). Completing the first enrollment closes setup. The local grant expires after five minutes. If enrollment was never completed, request another grant. Keep the HTML file private and delete it after use. The fixture also removes it on shutdown. This is a local, out-of-band handoff. A real issuer requires [independent operator verification](../../docs/administration.md#initial-enrollment-and-administrator-continuity).
+
 ## Smoke test
 
 After building the image, run this instead of the interactive command.
@@ -26,7 +38,7 @@ After building the image, run this instead of the interactive command.
 scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
 ```
 
-The script verifies TLS, readiness, the web UI and Discovery. It submits a signup, reads its message through Mailpit, redeems the verification link once and checks that replay fails. The test never prints the link or grant.
+The script verifies TLS, readiness, the web UI and Discovery. It submits a signup, reads its message through Mailpit, redeems the verification link once and checks that replay fails. It also checks the private administrator setup link and file permissions, then removes that file. The test never prints a link or grant.
 
 The smoke test enables the `failover` profile. Both replicas share the issuer, keys and database. It reaches the second replica on a random loopback port while preserving the original TLS name, `Host` and `Origin`.
 

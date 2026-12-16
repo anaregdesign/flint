@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/anaregdesign/flint/server/internal/identity"
@@ -25,9 +26,13 @@ type policyID struct {
 }
 
 type approval struct {
+	// Hash and Enabled pin the original file entry. A Web-created client
+	// has no source file row. Live edits never overwrite the baseline.
 	Owner, Sector, Hash string
 	Enabled             bool
 	Version             uint64
+	Epoch               uint64
+	Managed             *client `json:",omitempty"`
 }
 
 type publishedKey struct {
@@ -35,8 +40,8 @@ type publishedKey struct {
 	KeepUntil time.Time
 }
 
-// Only fingerprints and immutable ownership records are shared with storage.
-// Every transaction checks that the local approved files are still current.
+// The encrypted policy holds file fingerprints, ownership and Web-managed
+// registrations. Every transaction checks that its approved files are current.
 type policy struct {
 	policyID
 	Clients map[string]approval
@@ -46,6 +51,10 @@ type policy struct {
 }
 
 const policyKey = "oidc-policy"
+
+// Older replicas compare ClientsHash on each decision. Tag the fingerprint
+// to fence replicas that would otherwise ignore the live registrations.
+const registryFormat = "registry-v1:"
 
 var errPolicy = errors.New("stale or inconsistent OIDC policy")
 
@@ -75,7 +84,7 @@ func New(s *identity.Service, clientsFile, keysFile string) (*Server, error) {
 	}
 	srv := &Server{
 		s: s, keys: ring, clients: map[string]*client{},
-		policy: policyID{s.Issuer, doc.Revision, ring.revision, fingerprint(doc), fingerprint([]any{ring.active, ring.public})},
+		policy: policyID{s.Issuer, doc.Revision, ring.revision, registryFormat + fingerprint(doc), fingerprint([]any{ring.active, ring.public})},
 	}
 	for _, c := range doc.Clients {
 		srv.clients[c.ID] = c
@@ -94,6 +103,28 @@ func New(s *identity.Service, clientsFile, keysFile string) (*Server, error) {
 	return srv, nil
 }
 
+// The old file-only policy recorded the file revision of each last change,
+// with no disablement history. Only an enabled revision-one registration is
+// known to have been uninterrupted. Preserve the subject in every case.
+func (p *policy) upgrade(tx *identity.Tx) error {
+	if hash, ok := decoded(p.ClientsHash); !ok || len(hash) != 32 {
+		return errPolicy
+	}
+	for id, row := range p.Clients {
+		if row.Managed != nil || row.Epoch != 0 || row.Version == 0 || row.Version > p.ClientRevision {
+			return errPolicy
+		}
+		if !row.Enabled || row.Version > 1 {
+			if !row.advance(true) {
+				return errPolicy
+			}
+			p.Clients[id] = row
+		}
+	}
+	p.ClientsHash = registryFormat + p.ClientsHash
+	return tx.Audit("operator", policyKey, "client-registration")
+}
+
 func (srv *Server) reconcile(ctx context.Context) error {
 	tx := srv.s.Begin(ctx)
 	var p policy
@@ -102,6 +133,12 @@ func (srv *Server) reconcile(ctx context.Context) error {
 		return err
 	}
 	id := srv.policy
+	upgrade := found && !strings.HasPrefix(p.ClientsHash, registryFormat)
+	if upgrade {
+		if err := p.upgrade(tx); err != nil {
+			return err
+		}
+	}
 	if !found {
 		p.Clients = map[string]approval{}
 		p.Keys = map[string]publishedKey{}
@@ -112,32 +149,49 @@ func (srv *Server) reconcile(ctx context.Context) error {
 	}
 	// Every client remains present after disablement. The ownership label
 	// is the operator's attestation of continuous administrative control.
+	owners := map[string]string{}
 	for name, old := range p.Clients {
+		if owners[old.Sector] != "" && owners[old.Sector] != old.Owner {
+			return errPolicy
+		}
+		owners[old.Sector] = old.Owner
 		c := srv.clients[name]
+		if old.Hash == "" {
+			if c != nil || old.Managed == nil {
+				return errPolicy
+			}
+			continue
+		}
 		if c == nil || c.sector != old.Sector || c.Owner != old.Owner {
 			return errPolicy
 		}
 	}
 	for name, c := range srv.clients {
+		if owners[c.sector] != "" && owners[c.sector] != c.Owner {
+			return errPolicy
+		}
 		old, exists := p.Clients[name]
 		content := *c
 		content.Enabled = false
 		hash := fingerprint(content)
-		if exists && old.Enabled != c.Enabled && old.Hash != hash {
+		if exists && old.Enabled == c.Enabled && old.Hash == hash {
+			continue
+		}
+		if old.Managed != nil || exists && old.Enabled != c.Enabled && old.Hash != hash {
 			return errPolicy
 		}
-		c.version = old.Version
-		if !exists || old.Hash != hash || old.Enabled != c.Enabled {
-			if !exists || old.Hash != hash || c.Enabled {
-				if err := c.checkManifest(ctx, nil); err != nil {
-					return err
-				}
-			}
-			c.version = id.ClientRevision
-			p.Clients[name] = approval{c.Owner, c.sector, hash, c.Enabled, c.version}
-			if err := tx.Audit("operator", name, "client-registration"); err != nil {
+		if !exists || old.Hash != hash || c.Enabled {
+			if err := c.checkManifest(ctx, nil); err != nil {
 				return err
 			}
+		}
+		if !old.advance(exists && old.Enabled && !c.Enabled) {
+			return errPolicy
+		}
+		old.Owner, old.Sector, old.Hash, old.Enabled = c.Owner, c.sector, hash, c.Enabled
+		p.Clients[name] = old
+		if err := tx.Audit("operator", name, "client-registration"); err != nil {
+			return err
 		}
 	}
 	if err := srv.rotate(&p); err != nil {
@@ -148,7 +202,7 @@ func (srv *Server) reconcile(ctx context.Context) error {
 			return err
 		}
 	}
-	if p.policyID != id || p.MaxTTL < srv.s.IDTokenTTL {
+	if upgrade || p.policyID != id || p.MaxTTL < srv.s.IDTokenTTL {
 		p.policyID = id
 		p.MaxTTL = max(p.MaxTTL, srv.s.IDTokenTTL)
 		if err := tx.Put(policyKey, p, time.Time{}); err != nil {
@@ -191,17 +245,52 @@ func (srv *Server) rotate(p *policy) error {
 	return nil
 }
 
-func (srv *Server) begin(ctx context.Context) (*identity.Tx, error) {
-	tx := srv.s.Begin(ctx)
-	var id policyID
-	ok, err := tx.Get(policyKey, &id)
+func (a *approval) advance(revoke bool) bool {
+	if a.Version == ^uint64(0) || revoke && a.Epoch == ^uint64(0) {
+		return false
+	}
+	a.Version++
+	if revoke {
+		a.Epoch++
+	}
+	return true
+}
+
+type registry map[string]*client
+
+// Build a transaction-local projection. A replica's immutable file inputs
+// can be shared across requests, but its previous live decisions cannot.
+func (srv *Server) current(tx *identity.Tx) (*policy, registry, error) {
+	var p policy
+	ok, err := tx.Get(policyKey, &p)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if !ok || id != srv.policy {
-		return nil, errPolicy
+	if !ok || p.policyID != srv.policy || p.Clients == nil {
+		return nil, nil, errPolicy
 	}
-	return tx, nil
+	live := make(registry, len(p.Clients))
+	for id, row := range p.Clients {
+		source := row.Managed
+		if source == nil {
+			source = srv.clients[id]
+		} else if !source.valid() {
+			return nil, nil, errPolicy
+		}
+		if source == nil || source.ID != id || source.sector != row.Sector || source.Owner != row.Owner || row.Version == 0 {
+			return nil, nil, errPolicy
+		}
+		c := *source
+		c.version, c.epoch = row.Version, row.Epoch
+		live[id] = &c
+	}
+	return &p, live, nil
+}
+
+func (srv *Server) begin(ctx context.Context) (*identity.Tx, registry, error) {
+	tx := srv.s.Begin(ctx)
+	_, live, err := srv.current(tx)
+	return tx, live, err
 }
 
 func (srv *Server) Register(mux *http.ServeMux) {
@@ -247,7 +336,7 @@ func unavailable(w http.ResponseWriter) {
 
 // Ready fences replicas still serving an older client or signing policy.
 func (srv *Server) Ready(ctx context.Context) error {
-	tx, err := srv.begin(ctx)
+	tx, _, err := srv.begin(ctx)
 	if err != nil {
 		return err
 	}

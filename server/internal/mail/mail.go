@@ -2,11 +2,15 @@
 package mail
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
+	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/smtp"
 	"os"
@@ -36,14 +40,48 @@ func New(c config.Runtime) (*SMTP, error) {
 	}
 	return m, nil
 }
-func (m *SMTP) Send(ctx context.Context, msg identity.Message) error {
-	title := map[string]string{"signup": "Confirm your email", "recovery": "Recover your account", "email": "Confirm your new address", "changed": "Your email address changed", "replaced": "Your passkeys were replaced"}[msg.Purpose]
-	if title == "" {
-		return identity.ErrInvalid
+
+// render uses the language stored at enqueue. The verification URL and
+// absolute deadline are independent of that choice, even after a retry.
+func (m *SMTP) render(msg identity.Message) ([]byte, error) {
+	subjects := map[string][2]string{
+		"signup":   {"Confirm your email", "メールアドレスを確認してください"},
+		"recovery": {"Recover your account", "アカウントの復旧手続き"},
+		"email":    {"Confirm your new address", "新しいメールアドレスを確認してください"},
+		"changed":  {"Your email address changed", "メールアドレスが変更されました"},
+		"replaced": {"Your passkeys were replaced", "パスキーが再登録されました"},
 	}
-	body := title + "."
-	if msg.Token != "" {
-		body += "\r\n\r\n" + m.issuer + "/verify-email?purpose=" + msg.Purpose + "#token=" + msg.Token + "\r\n\r\nExpires " + msg.Deadline.UTC().Format(time.RFC3339) + ". If you did not request this, ignore this message."
+	titles, ok := subjects[msg.Purpose]
+	link := msg.Purpose == "signup" || msg.Purpose == "email" || msg.Purpose == "recovery"
+	if !ok || link != (msg.Token != "") {
+		return nil, identity.ErrInvalid
+	}
+	title, body := titles[0], titles[0]+"."
+	date := msg.Deadline.UTC().Format(time.RFC3339)
+	validity := "Expires " + date + ". If you did not request this, ignore this message."
+	if msg.Language == "ja" {
+		title, body = titles[1], titles[1]+"。"
+		validity = "このリンクは " + date + "（UTC）まで有効です。心当たりがない場合は、このメールを破棄してください。"
+	}
+	if link {
+		body += "\r\n\r\n" + m.issuer + "/verify-email?purpose=" + msg.Purpose + "#token=" + msg.Token + "\r\n\r\n" + validity
+	}
+	var data bytes.Buffer
+	fmt.Fprintf(&data, "From: %s\r\nTo: %s\r\nDate: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", m.from, msg.Address, time.Now().UTC().Format(time.RFC1123Z), mime.BEncoding.Encode("UTF-8", title))
+	w := quotedprintable.NewWriter(&data)
+	if _, err := io.WriteString(w, body+"\r\n"); err != nil {
+		return nil, err
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	return data.Bytes(), nil
+}
+
+func (m *SMTP) Send(ctx context.Context, msg identity.Message) error {
+	data, err := m.render(msg)
+	if err != nil {
+		return err
 	}
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := dialer.DialContext(ctx, "tcp", m.address)
@@ -84,7 +122,7 @@ func (m *SMTP) Send(ctx context.Context, msg identity.Message) error {
 	if err != nil {
 		return err
 	}
-	if _, err = fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nDate: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n", m.from, msg.Address, time.Now().UTC().Format(time.RFC1123Z), title, body); err != nil {
+	if _, err = w.Write(data); err != nil {
 		return err
 	}
 	if err = w.Close(); err != nil {

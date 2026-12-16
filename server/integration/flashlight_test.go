@@ -75,6 +75,7 @@ func TestFlashlightSingleUseAcrossReplicas(t *testing.T) {
 	ctx := t.Context()
 	grant := identity.Key("grant", identity.Random())
 	account := identity.Key("account", identity.Random())
+	cleanIndexedRows(t, first, []string{account})
 	if err := first.Apply(ctx, []identity.Change{
 		{Kind: "put", Key: grant, Data: []byte{0, 255}},
 		{Kind: "put", Key: account, Data: []byte("active")},
@@ -244,5 +245,49 @@ func TestFlashlightExpandedBatchRejectedAtomically(t *testing.T) {
 		if r, err := second.Get(t.Context(), c.Key); err != nil || !r.Version.IsZero() {
 			t.Fatalf("partial publication of oversized batch: %v", err)
 		}
+	}
+}
+
+func TestFlashlightInventoryPages(t *testing.T) {
+	first, second := openFlashlightPair(t)
+	ctx := t.Context()
+	cutoff := time.Date(9010, 1, 1, 0, 0, 0, 0, time.UTC)
+	account := identity.Key("account", identity.Random())
+	a, b := identity.Key("audit", identity.Random()), identity.Key("audit", identity.Random())
+	cleanIndexedRows(t, first, []string{account, a, b})
+	store, err := identity.SealStore(first, bytes.Repeat([]byte{42}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Apply(ctx, []identity.Change{
+		{Key: account, Kind: "put", Data: []byte("private@example.test")},
+		{Key: a, Kind: "put", Data: []byte("first"), Expires: cutoff.Add(time.Minute)},
+		{Key: b, Kind: "put", Data: []byte("second"), Expires: cutoff.Add(time.Hour)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Refresh on the other server. The server must honor an explicitly
+	// empty mask so the discovery reader never receives payload fields.
+	var token string
+	for {
+		keys, next, err := second.PageKeys(ctx, time.Time{}, token, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(keys, account) {
+			break
+		}
+		if next == "" || next == token {
+			t.Fatal("missing account candidate")
+		}
+		token = next
+	}
+	keys, next, err := second.PageKeys(ctx, cutoff, "", 1)
+	if err != nil || !slices.Equal(keys, []string{b}) || next == "" {
+		t.Fatalf("unexpected first audit page: %v", err)
+	}
+	keys, _, err = first.PageKeys(ctx, cutoff, next, 1)
+	if err != nil || !slices.Equal(keys, []string{a}) {
+		t.Fatalf("unexpected second audit page: %v", err)
 	}
 }

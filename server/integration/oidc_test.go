@@ -53,7 +53,7 @@ func TestFlashlightOIDC(t *testing.T) {
 	}}})
 	var dataKey [32]byte
 	rand.Read(dataKey[:])
-	replica := func(store identity.Store) (*http.ServeMux, *identity.Service) {
+	replica := func(store identity.Store) (*http.ServeMux, *identity.Service, *oidc.Server) {
 		sealed, err := identity.SealStore(store, dataKey[:])
 		check(err)
 		service := &identity.Service{
@@ -66,10 +66,10 @@ func TestFlashlightOIDC(t *testing.T) {
 		check(err)
 		mux := http.NewServeMux()
 		srv.Register(mux)
-		return mux, service
+		return mux, service, srv
 	}
-	a, service := replica(first)
-	b, _ := replica(second)
+	a, service, admin := replica(first)
+	b, _, _ := replica(second)
 	now := time.Now().UTC().Truncate(time.Second)
 	tx := service.Begin(t.Context())
 	id := identity.Random()
@@ -150,4 +150,31 @@ func TestFlashlightOIDC(t *testing.T) {
 		t.Fatalf("concurrent loser returned HTTP %d", secondReply.Code)
 	}
 	info(a, token(firstReply), 401)
+
+	// Apply the live policy through replica A while B keeps its original
+	// files and process. Re-enabling must never revive a code or grant.
+	change := func(action, version string) string {
+		t.Helper()
+		tx := service.Begin(t.Context())
+		result, err := admin.AdminClient(t.Context(), tx, oidc.ClientCommand{
+			Action: action, ClientID: "blog", Version: version,
+		})
+		check(err)
+		check(tx.Commit())
+		return result.Client.Version
+	}
+	raw = token(redeem(a, authorize(b)))
+	code = authorize(a)
+	version := change("disable", "1")
+	info(b, raw, 401)
+	version = change("enable", version)
+	info(b, raw, 401)
+	if w := redeem(b, code); w.Code != 400 {
+		t.Fatalf("old code after re-enablement returned HTTP %d", w.Code)
+	}
+	raw = token(redeem(b, authorize(a)))
+	info(a, raw, 200)
+	change("revoke", version)
+	info(b, raw, 401)
+	info(a, token(redeem(b, authorize(a))), 200)
 }

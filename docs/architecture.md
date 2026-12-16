@@ -68,8 +68,8 @@ The service follows [Flashlight](https://github.com/anaregdesign/flashlight)'s d
 | `oidc` | Manage approved clients, sectors and consent. Validate protocol requests, implement Discovery, authorization, token exchange, UserInfo, JWT signing and JWKS publication. Delegate identity decisions to `identity`. |
 | `webauthn` | Validate registration and assertion evidence for passkeys. |
 | `flashlightstore` | Implement identity persistence through the Flashlight Go SDK. Own document encodings, guarded operations and storage error mapping. |
-| `mail` | Deliver confirmation and recovery messages. |
-| `httpserver` | Route protocol endpoints and UI requests, apply middleware, serve static files and handle readiness. |
+| `mail` | Render Japanese and English mail using the queued language and send over verified STARTTLS. |
+| `httpserver` | Route protocol endpoints and UI requests, enforce browser and operator boundaries, authorize administrator transactions, select language, serve assets and handle readiness. |
 | `metrics` | Expose Prometheus metrics without personal data or unbounded identifiers in labels. |
 
 The [identity transaction](../server/internal/identity/store.go) assembles guards, writes and receipts against the consumer's Store interface. The [encrypted adapter](../server/internal/identity/encrypted.go) protects each record before the Flashlight SDK sees it. The in-memory teststore is excluded from the image.
@@ -121,5 +121,8 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 | `Allocation`, `Apply` | Exercise guards, contention and reservations in `identity` and `flashlightstore`. |
 | `Exchange` | Test grant binding, single use, replay and uncertain outcomes across `identity`, `oidc` and `flashlightstore`. |
 | `Flow` | Run cross-replica scenarios against a real Flashlight backend under `server/integration`. Drive browser flows with Playwright in `web/e2e`. |
+| `Administration`, `AdminStorage` | Exercise first activation, concurrent administrator changes, session invalidation, encrypted pagination, audit and retry in `identity` and `httpserver`. |
+| `ClientAdmin` | Check live registration, sector continuity, one-time secrets and revocation in `oidc` and across replicas. |
+| `Localization` | Check negotiation in `httpserver`, queue retention in `identity`, MIME messages in `mail` and browser switching in Playwright. |
 
 The [verification record](verification.md) explains which properties Lean proves. Run Go checks independently of the Lean audit. CI runs Go, browser, container and Lean checks separately. [Release tests](external-specification.md#operations-and-release-acceptance) also require deployment-specific evidence.

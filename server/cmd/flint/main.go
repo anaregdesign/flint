@@ -75,11 +75,14 @@ func run() error {
 	if err = s.BindAfterRestore(setup, c.PreviousHistory); err != nil {
 		return errors.New("issuer or history binding failed")
 	}
+	if err = s.InitAdminCount(ctx); err != nil {
+		return errors.New("administrator census failed")
+	}
 	protocol, err := oidc.New(s, c.ClientsFile, c.KeysFile)
 	if err != nil {
 		return errors.New("OIDC registration or signing key validation failed")
 	}
-	s.ClientIDs = protocol.ClientIDs
+	s.ClientIDsTx = protocol.ClientIDsTx
 	h, err := httpserver.New(s, protocol, c.WebDir, c.OperatorToken)
 	if err != nil {
 		return err

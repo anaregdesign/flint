@@ -142,13 +142,22 @@ Never reissue a consumed grant key, a retired credential ID or an expired token 
 - Fence old writers and stop traffic before switching to an isolated [Hitch restore](https://github.com/anaregdesign/flashlight/blob/59ccc98e67236cdaeeadacac8fa593115dbbc351/docs/operations.md). Discard cached observations, update times and cursors. Assign a fresh history identifier and invalidate all prior ephemeral authorization state, including links, codes, sessions and access tokens. Reject in-flight operations from the old history.
 - Restore the original issuer and reconcile every post-cut security change and permanent allocation using authoritative evidence outside the rollback boundary. Include deletions, revocations, client and credential changes, and retired identifiers. A snapshot alone cannot prove completeness. If the operator cannot establish continuity, keep the issuer offline. Do not reuse a subject to reconstruct a missing account.
 
+## Administration and language
+
+[Issue #23](https://github.com/anaregdesign/flint/issues/23) adds four normative sections. These are part of this contract.
+
+- [Administration](administration.md) defines first administrator activation, protected role transitions, account controls and monitoring. User-facing account events preserve role. Administrator actions require independent current authorization and every administrative write from the browser requires fresh passkey evidence.
+- [Client administration](client-administration.md) specifies live registration, sector ownership, key visibility and durable revocation. Disablement and explicit revocation invalidate prior access tokens even after re-enablement.
+- [Administrative storage](admin-storage.md) specifies paginated discovery, guarded results, delivery retries and the initial offline roster census. Live authority always uses primary reads and version guards.
+- [Language selection](localization.md) specifies Japanese and English Web and mail experiences. Protocol values, subjects and the optional profile remain independent of presentation.
+
 ## Operations and release acceptance
 
-Operators bootstrap the first administrator through trusted provisioning. Public signup cannot request or confer the administrator role. Operators manage clients and account status, rotate keys and review audit events for registration, recovery, account and client changes and key operations. During routine rotation publish distinct key IDs and keep old verification keys available until every ID token signed with them has expired. [OIDC signing key rotation](https://openid.net/specs/openid-connect-core-1_0.html#RotateSigKeys)
+Operators bootstrap the first administrator through trusted provisioning. Public signup cannot request or confer the administrator role. Operators and authorized administrators manage clients and account status. Operators rotate signing keys. Both review audit events for registration, recovery, account and client changes and key operations. During routine rotation publish distinct key IDs and keep old verification keys available until every ID token signed with them has expired. [OIDC signing key rotation](https://openid.net/specs/openid-connect-core-1_0.html#RotateSigKeys)
 
 Before production enrollment fix the issuer URL and WebAuthn RP ID for that deployment. Before launch choose the service name, supported browsers, positive lifetimes and rate limits, resend intervals, clock policy, independent administrator recovery procedure and recovery time and data loss objectives. Require evidence of a recoverable allocation and security history regardless of the general data loss target. Validate signup, sign-in and recovery end to end on supported desktop and mobile browsers.
 
-The following are release tests for a future implementation.
+The following release tests apply together with the administrative qualification scenarios.
 
 1. Register without an invitation, authenticate to a standard OIDC web client and recover with a new passkey. Confirm stable subjects, revocation of old authority, and a fresh subject after deletion and signup with the same address.
 2. Check shared blog and social subjects, a separate partner sector, distinct issuers, ID token and UserInfo agreement, denied registration and failed exchanges. Exercise silent SSO, consent, timeouts and routine key rotation.

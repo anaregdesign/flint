@@ -30,6 +30,8 @@ type Protocol interface {
 type server struct {
 	s        *identity.Service
 	operator string
+	clients  clientManager
+	stats    *metrics.Counters
 }
 
 func New(s *identity.Service, protocol Protocol, webDir, operator string) (http.Handler, error) {
@@ -38,7 +40,12 @@ func New(s *identity.Service, protocol Protocol, webDir, operator string) (http.
 	if err != nil {
 		return nil, err
 	}
-	h := &server{s, operator}
+	stats := &metrics.Counters{}
+	s.OnLogin = stats.Login
+	s.OnLimited = stats.Limit
+	s.OnDelivery = stats.Delivery
+	manager, _ := protocol.(clientManager)
+	h := &server{s: s, operator: operator, clients: manager, stats: stats}
 	if protocol != nil {
 		protocol.Register(mux)
 	}
@@ -46,7 +53,10 @@ func New(s *identity.Service, protocol Protocol, webDir, operator string) (http.
 	if err = spa(mux, webDir); err != nil {
 		return nil, err
 	}
-	stats := &metrics.Counters{}
+	h.registerAdmin(mux)
+	mux.HandleFunc("GET /api/language", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, 200, map[string]string{"language": identity.Language(r.Context())})
+	})
 	mux.Handle("GET /metrics", h.protect(stats))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -77,7 +87,7 @@ func New(s *identity.Service, protocol Protocol, webDir, operator string) (http.
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			if r.Method == http.MethodPost {
 				kind, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
-				if e != nil || kind != "application/json" || r.Header.Get("Origin") != s.Issuer {
+				if e != nil || kind != "application/json" || len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != s.Issuer {
 					http.Error(w, "forbidden", 403)
 					return
 				}
@@ -88,7 +98,7 @@ func New(s *identity.Service, protocol Protocol, webDir, operator string) (http.
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		mux.ServeHTTP(w, r.WithContext(ctx))
+		mux.ServeHTTP(w, r.WithContext(identity.WithLanguage(ctx, language(r))))
 	}), nil
 }
 
@@ -112,7 +122,7 @@ func spa(mux *http.ServeMux, dir string) error {
 		w.Header().Set("Content-Security-Policy", rules)
 		_, _ = w.Write(data)
 	}
-	for _, route := range []string{"/{$}", "/login", "/signup", "/recovery", "/verify-email", "/consent", "/account", "/account/profile", "/account/passkeys", "/account/apps", "/logout"} {
+	for _, route := range []string{"/{$}", "/login", "/signup", "/recovery", "/verify-email", "/consent", "/account", "/account/profile", "/account/passkeys", "/account/apps", "/logout", "/setup", "/admin", "/admin/users", "/admin/users/{id}", "/admin/clients", "/admin/sectors", "/admin/administrators", "/admin/audit", "/admin/system", "/admin/mail", "/admin/keys"} {
 		mux.HandleFunc("GET "+route, page)
 	}
 	file := func(w http.ResponseWriter, r *http.Request) {
@@ -144,7 +154,7 @@ func spa(mux *http.ServeMux, dir string) error {
 }
 func (h *server) protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h.operator == "" || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte("Bearer "+h.operator), []byte(r.Header.Get("Authorization"))) != 1 {
+		if h.operator == "" || len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare([]byte("Bearer "+h.operator), []byte(r.Header.Get("Authorization"))) != 1 {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -171,6 +181,8 @@ func fail(w http.ResponseWriter, err error) {
 		status, code = 400, "invalid_request"
 	case errors.Is(err, identity.ErrUnauthorized):
 		status, code = 401, "unauthorized"
+	case errors.Is(err, identity.ErrForbidden):
+		status, code = 403, "forbidden"
 	case errors.Is(err, identity.ErrConflict):
 		status, code = 409, "conflict"
 	case errors.Is(err, identity.ErrLimited):
@@ -199,7 +211,15 @@ func (h *server) register(mux *http.ServeMux) {
 			return
 		}
 		out, err := h.s.Operator(r.Context(), input)
+		if errors.Is(err, identity.ErrLate) {
+			fail(w, identity.ErrUnavailable)
+			return
+		}
 		if err != nil {
+			switch input.Action {
+			case "bootstrap", "recover-admin", "suspend", "reinstate", "delete":
+				h.recordFailure(r.Context(), "operator", "", input.Action, err)
+			}
 			fail(w, err)
 			return
 		}
@@ -211,6 +231,7 @@ func (h *server) register(mux *http.ServeMux) {
 			fail(w, err)
 			return
 		}
+		out.ID = identity.AccountRef(out.ID)
 		reply(w, 200, out)
 	})
 	for _, path := range []string{"signup", "recovery", "verify", "email", "passkeys/begin", "passkeys/finish", "passkeys/remove", "profile", "withdraw", "logout"} {
