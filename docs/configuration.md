@@ -1,8 +1,6 @@
 # Runtime configuration
 
-Flint takes **no application arguments**. Set tuning parameters in the process environment. The [Go loader](../server/internal/config/config.go) implements the [startup contract](external-specification.md#runtime-configuration) for session limits. The server entry point and deployment manifests are planned.
-
-The [local and production URL examples](architecture.md#local-development-and-production) describe the planned deployment. The loader currently supports only the two session settings below. It supplies no default issuer, RP ID or listening port.
+Flint takes **no application arguments**. Set tuning parameters in the process environment. The [runtime loader](../server/internal/config/runtime.go) reads these settings once during startup. There is no default issuer, RP ID or listening port. See [environment isolation](architecture.md#environment-isolation).
 
 ## Session limits
 
@@ -17,13 +15,57 @@ The earlier deadline wins, including at equality. With the example values, a use
 
 Each session keeps the limits in effect at authentication. A restart with longer limits cannot revive an expired session. Shorter limits apply to new sessions. If the change must take effect immediately, invalidate existing Flint sessions before the rollout.
 
+## Runtime settings
+
+All entries are required unless marked optional. Values in the [local fixture](../scripts/local.sh) and [Compose service](../deploy/compose/compose.yaml) are examples. Mount file references read-only. Run all replicas with the same settings.
+
+| Environment variable | Requirement |
+| --- | --- |
+| `FLINT_ISSUER` | Canonical HTTPS origin such as `https://localhost:8443`. Use a lowercase host, no trailing slash, no explicit default port, no path, query, credentials or fragment. Its host is the RP ID. |
+| `FLINT_RP_NAME` | Nonempty relying party display name for passkeys. |
+| `FLINT_HISTORY` | Stable unique identifier for this database history. Keep it across restarts. |
+| `FLINT_PREVIOUS_HISTORY` | Optional distinct previous ID, only during [isolated restore](operations.md#backup-and-restore). No surrounding whitespace on either ID. |
+| `FLINT_LISTEN` | TCP bind address with port 1–65535, for example `:8443` inside a container. |
+| `FLINT_WEB_DIR` | Built SPA directory, `/web` in the image. |
+| `FLINT_TLS_CERT_FILE`, `FLINT_TLS_KEY_FILE` | Currently valid PEM certificate chain covering the issuer host and matching private key. |
+| `FLINT_FLASHLIGHT_URL` | Private HTTPS origin for the [Flashlight Document service](flashlight.md#provision-an-issuer). |
+| `FLINT_FLASHLIGHT_CA_FILE`, `FLINT_FLASHLIGHT_CERT_FILE`, `FLINT_FLASHLIGHT_KEY_FILE` | PEM trust bundle, authorized Document client chain and private key for mTLS. |
+| `FLINT_CLIENTS_FILE`, `FLINT_SIGNING_KEYS_FILE` | Revisioned [client and signing JSON](integration.md). Keep client credentials and signing keys separate. |
+| `FLINT_DATA_KEY_FILE` | 32 random bytes encoded as unpadded base64url. Used for record encryption and private address indexes. Back up separately. |
+| `FLINT_OPERATOR_TOKEN_FILE` | Independent 32 random bytes encoded as unpadded base64url. Use the encoded string as the [management bearer token](operations.md#account-administration). |
+| `FLINT_SMTP_ADDR`, `FLINT_SMTP_FROM` | SMTP host and port 1–65535 with STARTTLS, plus a single sender address without a display name. |
+| `FLINT_SMTP_CA_FILE` | Optional PEM trust bundle replacing system roots for SMTP. |
+| `FLINT_SMTP_USER`, `FLINT_SMTP_PASSWORD_FILE` | Optional pair for SMTP authentication over TLS. Omit both for a trusted relay. Trailing line endings are removed from the password file. |
+| `FLINT_RATE_LIMIT` | Integer requests per fixed window, 1–1000000. Each protected route and direct peer IP has a bucket. Sends also share a bucket per normalized address. Account for gateway and NAT sharing. |
+| `FLINT_MAX_KEYS` | Integer passkeys per account, 2–12. |
+
+### Other durations
+
+Use the same syntax and bounds as the session settings. All are required. Set an interval long enough for the intended action.
+
+| Environment variable | Local example | Controls |
+| --- | --- | --- |
+| `FLINT_CODE_TTL` | `60s` | Authorization code lifetime |
+| `FLINT_FLOW_TTL` | `10m` | Pending authorization and browser binding |
+| `FLINT_ID_TOKEN_TTL` | `5m` | Signed ID token lifetime |
+| `FLINT_ACCESS_TOKEN_TTL` | `10m` | UserInfo access token lifetime |
+| `FLINT_LINK_TTL` | `15m` | Mail confirmation and recovery links |
+| `FLINT_GRANT_TTL` | `5m` | One-use enrollment after confirmation or operator verification |
+| `FLINT_CHALLENGE_TTL` | `2m` | WebAuthn ceremony |
+| `FLINT_PROOF_TTL` | `2m` | Reauthentication for a protected edit |
+| `FLINT_AUDIT_TTL` | `168h` | Retention of audit events |
+| `FLINT_RECEIPT_TTL` | `24h` | Commit reconciliation records, minimum `1m` |
+| `FLINT_NOTIFICATION_TTL` | `24h` | Maximum notification delivery period, shortened by link expiry |
+| `FLINT_RETRY_INTERVAL` | `30s` | Mail delivery lease and retry delay |
+| `FLINT_RATE_WINDOW` | `1m` | Fixed window for request and send limits |
+
 ## Startup and deployment
 
 1. Launch the binary without flags, subcommands or positional arguments. Even `--help`, `--` and an empty argument fail before environment lookup.
 2. Load the environment once in `server/internal/config`. Reject missing, empty, invalid or overflowing settings before connecting to Flashlight or binding a listener. Report the offending variable name and requirement. Never echo input values.
 3. Pass typed values to constructors. Keep the same settings on every replica of an issuer. Coordinate restarts for changes so replicas with different policies do not serve the same issuer concurrently.
 
-The following fragments illustrate the same settings. Keep the image entry point fixed to the Flint executable. Omit Compose `command` and Kubernetes `args`.
+The following fragments show only the two session settings. Keep the image entry point fixed to the Flint executable. Omit Compose `command` and Kubernetes `args`.
 
 ### Docker Compose
 

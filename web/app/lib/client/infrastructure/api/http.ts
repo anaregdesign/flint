@@ -1,0 +1,39 @@
+// Keep all requests on the issuer origin. Redirects are explicit OIDC responses,
+// never an implicit fetch to another host with a credential in the body.
+export class RequestError extends Error {
+  constructor(readonly status: number) {
+    super("Flint could not complete this request.");
+  }
+}
+
+export function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new RequestError(502);
+  return value as Record<string, unknown>;
+}
+
+export function text(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0) throw new RequestError(502);
+  return value;
+}
+
+export function list(value: unknown): unknown[] {
+  if (value == null) return [];
+  if (!Array.isArray(value)) throw new RequestError(502);
+  return value;
+}
+
+export async function api(path: string, signal: AbortSignal, body?: object) {
+  const response = await fetch(`/api/${path}`, {
+    signal,
+    method: body ? "POST" : "GET",
+    mode: "same-origin",
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body && JSON.stringify(body),
+  });
+  if (!response.ok) throw new RequestError(response.status);
+  if (response.status === 204) return {};
+  return object(await response.json());
+}

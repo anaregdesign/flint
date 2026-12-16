@@ -1,0 +1,43 @@
+# Operating Flint
+
+Use the [disposable Compose deployment](../deploy/compose/README.md) for development. The [Kubernetes example](../deploy/kubernetes/README.md) illustrates two replicas. Neither supplies a production database, backup service, gateway or trusted administrator identity.
+
+## Start and monitor
+
+1. Provision a [dedicated Flashlight Keyspace](flashlight.md#provision-an-issuer). Mount protected credentials read-only. Distribute identical [runtime settings](configuration.md), client approvals, keys and immutable Web assets to all replicas. Keep replica clocks synchronized.
+2. Start `/flint` with no arguments. Check `GET /healthz` for process liveness and `GET /readyz` for access to the current database history and OIDC policy. Success is HTTP 204. An old replica can remain live after losing readiness. Drain it. A readiness probe does not test SMTP delivery.
+3. Restrict `/operator` and `/metrics` to a private management network. Keep the original HTTPS host. Both require `Authorization: Bearer <operator-token>` and reject browser Origin headers. `GET /metrics` reports `flint_http_requests_total` including probes. The token also authorizes account administration. If using a monitoring gateway, keep the token there and expose only the metric to collectors.
+4. Disable logging of query strings, fragments, authorization headers, cookies, payloads and credentials at all intermediaries. Protect backups and give operators individual identities and access logs outside Flint. Coordinate policy changes and [signing key rotations](integration.md) with a readiness check on each replica. Drain before SIGTERM. Allow at least 30 seconds for shutdown.
+
+## Account administration
+
+Use a trusted non-browser HTTPS client to send a JSON object to `POST /operator`. Provide the management credential through a protected secret store. Keep it out of command lines and logs. A Flint session, including an administrator session, cannot authorize this endpoint.
+
+| `action` | Additional field | Effect |
+| --- | --- | --- |
+| `bootstrap` | `email` | Start trusted provisioning after independently verifying the address and entitlement. Returns a pending `id` and one-use `grant`. |
+| `lookup` | `email` | Resolve the verified owner to an ID and status. Verify the intended ID before making a change. |
+| `recover-admin` | `account` | Issue a replacement grant for an active administrator only after independent, non-email identity checks. |
+| `suspend` | `account` | Block access and invalidate old credentials for session and token authorization by advancing the security epoch. |
+| `reinstate` | `account` | Permit fresh sign-in with the retained passkeys. Old sessions stay invalid. |
+| `delete` | `account` | Permanently retire this ID, release the address and remove the profile and credential material. A new signup receives an independent identity. |
+| `audit` | None | Read up to 20 retained audit records ordered by descending expiry. This bounded view is for inspection. |
+
+Deliver a grant via an independently authenticated channel to the verified person. Use the issuer's `/verify-email?purpose=bootstrap#grant=<grant>` or `/verify-email?purpose=admin#grant=<grant>` page. Never send an administrator recovery grant by email. The recipient registers a passkey and signs in separately. Public recovery cannot replace an administrator's passkeys.
+
+## Delivery and cleanup
+
+The worker discovers at most 128 due candidates per sweep, then checks the current records before taking action. Notifications are committed with the relevant change. A worker acquires a delivery lease before using verified SMTP STARTTLS. Delivery can repeat if acknowledgment is lost. The link remains single-use. During an outage existing passkeys keep working. Check provider delivery separately, allow a retry and request a fresh link if the old one expires.
+
+Retention settings govern eligibility for removal. They do not guarantee physical removal at the exact deadline. Monitor lag and capacity, including permanent subject, credential and handle reservations. Expired authority is rejected on use. Consent removal after account deletion runs in batches of at most 20 client IDs. Audit events retain opaque actor and target references, action, outcome and time.
+
+## Backup and restore
+
+1. Before production, establish independent evidence of all security changes and permanent allocations through the recovery point. Back up the encrypted Keyspace and protect its data key separately. Test recovery of that key. A new data key cannot decrypt the existing database or recover its private mailbox indexes.
+2. Stop traffic, isolate the restored cluster and fence **all** writers, including workers. Discard old requests, cursors and cached versions. Reconcile post-snapshot changes from independent records, including deletions, field removals, retired identifiers, consent withdrawal, credentials, suspensions, policy and key changes. A bounded audit view or an earlier snapshot cannot establish continuity. Keep the issuer offline if evidence is incomplete.
+3. Keep the issuer and data key unchanged. Set `FLINT_PREVIOUS_HISTORY` to the history in the reconciled database and `FLINT_HISTORY` to a fresh, never-used ID. Start one isolated replica to change the marker. Successful binding invalidates previous ephemeral authority and fences writers using the previous marker in this database. External fencing is still required for any separate database copy.
+4. Remove `FLINT_PREVIOUS_HISTORY`, keep the new ID on all replicas and restart. Verify readiness and rejection of old links, codes, sessions and tokens. Verify retained subjects, revocations and deleted data against independent evidence before admitting traffic. For uncertain requests, reconcile the receipt internally. Never replay an ambiguous grant or restore a prior history ID.
+
+## Before launch
+
+Confirm the final issuer, RP ID, trusted DNS, TLS, approved sectors, SMTP, service name, administrator verification procedure and client key custody. Set lifetimes, send limits, clock tolerances, retention and recovery objectives. Exercise the [release scenarios](external-specification.md#operations-and-release-acceptance) with the actual gateway, backup mechanism, supported browsers and physical authenticators. Qualify database failover separately. See [implementation coverage](verification.md#implementation-checks) for the local evidence and its limits.
