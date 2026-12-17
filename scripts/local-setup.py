@@ -24,12 +24,17 @@ def setup(cert):
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
         sys.exit("Invalid temporary operator credential.")
     tls = ssl.create_default_context(cafile=str(cert))
-    conn = http.client.HTTPSConnection("localhost", 8443, timeout=10, context=tls)
+    # The isolated smoke fixture publishes on a Docker-assigned loopback
+    # port. Keep the verified hostname, HTTP Host and setup URL fixed.
+    port = os.environ.get("FLINT_TEST_SMOKE_PORT", "8443")
+    if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+        sys.exit("Invalid local fixture port.")
+    conn = http.client.HTTPSConnection("localhost", int(port), timeout=10, context=tls)
     try:
         conn.request(
             "POST", "/operator",
             json.dumps({"action": "bootstrap", "email": "admin@example.test"}),
-            {"Content-Type": "application/json", "Authorization": "Bearer " + token},
+            {"Host": "localhost:8443", "Content-Type": "application/json", "Authorization": "Bearer " + token},
         )
         response = conn.getresponse()
         if response.status != 200:

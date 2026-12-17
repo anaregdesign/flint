@@ -51,16 +51,20 @@ type lifecycle struct {
 
 func newLifecycle(t *testing.T) *lifecycle {
 	f := &lifecycle{t: t, ctx: t.Context(), now: time.Unix(1700000000, 0).UTC()}
-	f.s = &identity.Service{
-		Store: teststore.New(), History: "one", DefaultDisplayName: "Example ID", Issuer: "https://id.example", Now: func() time.Time { return f.now },
-		PrivacyKey: []byte(identity.Random()), Auth: testAuthenticator{}, MaxKeys: 4, Idle: time.Hour, Lifetime: 4 * time.Hour,
-		LinkTTL: 10 * time.Minute, GrantTTL: 5 * time.Minute, ChallengeTTL: time.Minute, ProofTTL: time.Minute,
-		AuditTTL: time.Hour, ReceiptTTL: time.Hour, NotificationTTL: time.Hour, RetryInterval: time.Minute,
-		RateLimit: 100, RateWindow: time.Minute,
-	}
+	f.s = f.service(teststore.New(), "one", []byte(identity.Random()))
 	f.ok(f.s.Bind(f.ctx))
 	f.ok(f.s.InitAdminCount(f.ctx))
 	return f
+}
+
+func (f *lifecycle) service(db identity.Store, history string, privacyKey []byte) *identity.Service {
+	return &identity.Service{
+		Store: db, History: history, DefaultDisplayName: "Example ID", Issuer: "https://id.example", Now: func() time.Time { return f.now },
+		PrivacyKey: privacyKey, Auth: testAuthenticator{}, MaxKeys: 4, Idle: time.Hour, Lifetime: 4 * time.Hour,
+		LinkTTL: 10 * time.Minute, GrantTTL: 5 * time.Minute, ChallengeTTL: time.Minute, ProofTTL: time.Minute,
+		AuditTTL: time.Hour, ReceiptTTL: time.Hour, NotificationTTL: time.Hour, RetryInterval: time.Minute,
+		RateLimit: 100, RateWindow: time.Minute, SendLimit: 200, RecoveryReserve: 100,
+	}
 }
 
 func (f *lifecycle) ok(err error) {

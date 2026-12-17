@@ -2,6 +2,7 @@ import { useLanguage } from "~/lib/client/usecase/localization";
 import { Form, useOutletContext } from "react-router";
 import { Plus } from "lucide-react";
 import { PasskeyRow } from "~/components/account/PasskeyRow";
+import { ConfirmAction } from "~/components/shared/ConfirmAction";
 import { Submit } from "~/components/shared/Submit";
 import { Notice } from "~/components/shared/Notice";
 import { changeKey } from "~/lib/client/usecase/settings";
@@ -14,21 +15,33 @@ export function clientAction({ request }: Route.ClientActionArgs) {
 
 export default function Passkeys({ actionData }: Route.ComponentProps) {
   const { t, pageTitle } = useLanguage();
-  const { passkeys } = useOutletContext<Account>();
+  const { passkeys, email, admin, recoveryLocked } = useOutletContext<Account>();
   return (
     <>
       <title>{pageTitle(t("Passkeys"))}</title>
       <h1>{t("Passkeys")}</h1>
-      <p>{t("Keep a second passkey on another device in case you lose access. For each change, verify with a current passkey first.")}</p>
-      <div>
-        {passkeys.map((id, i) => (
-          <PasskeyRow key={id} id={id} number={i + 1} removable={passkeys.length > 1} />
-        ))}
-      </div>
+      <p>{t("Passkeys can sync across devices. Keep a backup with a different provider. We’ll email you when a passkey is added or removed.")}</p>
       <Notice feedback={actionData} />
+      {passkeys.map((key, i) => (
+        <PasskeyRow key={key.id} passkey={key} number={i + 1} removable={passkeys.length > 1} />
+      ))}
       <Form method="post">
-        <Submit name="intent" value="add" pending="Follow the prompts…"><Plus size={19} />{t("Add passkey")}</Submit>
+        <Submit name="action" value="add" pending="Follow the prompts…"><Plus size={19} />{t("Add passkey")}</Submit>
       </Form>
+      <section className="stack">
+        <h2>{t("Recovery")}</h2>
+        {admin ? <p>{t("Only an operator can verify administrator recovery.")}</p> :
+          recoveryLocked ? <>
+            <p>{t("Email recovery is off. If you lose every passkey, contact the operator for independent verification.")}</p>
+            <ConfirmAction action="unlock-recovery" label="Turn on email recovery" target={email}
+              explanation="Anyone with access to this mailbox could replace all your passkeys. Check your app’s security requirements first." />
+          </> : <>
+            <p>{t("Email recovery is on. If you publish or moderate content, consider requiring independent verification instead.")}</p>
+            {passkeys.length < 2 ? <small>{t("Add a second passkey before turning off email recovery.")}</small> :
+              <ConfirmAction action="lock-recovery" label="Turn off email recovery" target={email}
+                explanation="Arrange a support contact first. If you lose all your passkeys, only the operator can restore access after independent verification." />}
+          </>}
+      </section>
     </>
   );
 }

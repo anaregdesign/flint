@@ -1,8 +1,8 @@
 import { updateClient } from "../infrastructure/api/clients";
 import { profileFields } from "../infrastructure/api/account";
-import { changeFailure, field } from "./administration";
+import { field } from "./administration";
+import { changeFailure, type Feedback } from "./feedback";
 import { reauthenticate } from "./settings";
-import type { Feedback } from "./feedback";
 
 export const scopes = {
   email: ["email", "email_verified"],

@@ -29,12 +29,13 @@ func WithoutRetiredClaim(names []string) []string {
 
 // Self is the browser projection. Never serialize credential material or grants.
 type Self struct {
-	ID         string              `json:"id"`
-	Email      string              `json:"email"`
-	Admin      bool                `json:"admin"`
-	AvatarSeed string              `json:"avatar_seed"`
-	Profile    map[string]string   `json:"profile"`
-	Passkeys   []map[string]string `json:"passkeys"`
+	ID             string              `json:"id"`
+	Email          string              `json:"email"`
+	Admin          bool                `json:"admin"`
+	RecoveryLocked bool                `json:"recovery_locked"`
+	AvatarSeed     string              `json:"avatar_seed"`
+	Profile        map[string]string   `json:"profile"`
+	Passkeys       []map[string]string `json:"passkeys"`
 }
 
 // The random ID becomes permanent at activation. Derive the same private
@@ -63,9 +64,17 @@ func (s *Service) readSelf(ctx context.Context, raw string) (Self, error) {
 	if err != nil {
 		return Self{}, err
 	}
-	self := Self{ID: a.ID, Email: a.Email, Admin: a.Admin, AvatarSeed: s.avatarSeed(a.ID), Profile: map[string]string{}}
+	self := Self{ID: a.ID, Email: a.Email, Admin: a.Admin, RecoveryLocked: a.Admin || a.RecoveryLocked,
+		AvatarSeed: s.avatarSeed(a.ID), Profile: map[string]string{}}
 	for _, k := range a.Keys {
-		self.Passkeys = append(self.Passkeys, map[string]string{"id": k.ID})
+		item := map[string]string{"id": k.ID}
+		if k.Label != "" {
+			item["label"] = k.Label
+		}
+		if !k.CreatedAt.IsZero() {
+			item["created_at"] = k.CreatedAt.UTC().Format(time.RFC3339Nano)
+		}
+		self.Passkeys = append(self.Passkeys, item)
 	}
 	k := Key("profile", a.ID)
 	if _, err = tx.Get(k, &self.Profile); err != nil {
@@ -174,11 +183,7 @@ func (s *Service) Withdraw(ctx context.Context, raw, clientID string) error {
 	if err != nil {
 		return err
 	}
-	k := Key("consent", a.ID, clientID)
-	if _, err = tx.Get(k, nil); err != nil {
-		return err
-	}
-	if err = tx.Delete(k); err != nil {
+	if err = tx.WithdrawConsent(a.ID, clientID); err != nil {
 		return err
 	}
 	if err = tx.Audit(a.ID, a.ID, "withdraw"); err != nil {
@@ -193,10 +198,9 @@ func (s *Service) RemoveKey(ctx context.Context, raw, proof, id string) error {
 		return err
 	}
 	j := slices.IndexFunc(a.Keys, func(c Credential) bool { return c.ID == id })
-	if j < 0 || len(a.Keys) < 2 {
-		return ErrInvalid
+	if err = s.removeCredential(tx, a, j); err != nil {
+		return err
 	}
-	a.Keys = slices.Delete(a.Keys, j, j+1)
 	if err = s.save(tx, a, "remove-key"); err != nil {
 		return err
 	}

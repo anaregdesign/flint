@@ -18,6 +18,8 @@ import (
 // A pending transaction is bound to a different cookie from the login session.
 // Visiting an email link in another browser cannot transfer the transaction.
 type flow struct {
+	Format                                                     uint8
+	Generation                                                 identity.ConnectionGeneration
 	Issuer, History, Client, Redirect, Challenge, Nonce, State string
 	Version                                                    uint64
 	Scopes, Claims, Prompts                                    []string
@@ -30,10 +32,11 @@ type grant struct {
 	Issuer, History, Client, Account, Sector, Subject string
 	Epoch, ClientEpoch                                uint64
 	Scopes, Claims                                    []string
-	ConsentRequired                                   bool
+	Generation                                        identity.ConnectionGeneration
 }
 
 type codeRecord struct {
+	Confirmed                  bool
 	Grant                      grant
 	Version                    uint64
 	Redirect, Challenge, Nonce string
@@ -100,7 +103,7 @@ func (f *flow) callback(field, value string) decision {
 
 func (srv *Server) parseAuth(q url.Values, c *client) (flow, string) {
 	now := srv.s.Now().UTC()
-	f := flow{Issuer: srv.s.Issuer, History: srv.s.History, Client: c.ID, Version: c.version, State: q.Get("state"),
+	f := flow{Format: 1, Issuer: srv.s.Issuer, History: srv.s.History, Client: c.ID, Version: c.version, State: q.Get("state"),
 		Redirect: q.Get("redirect_uri"), Challenge: q.Get("code_challenge"), Nonce: q.Get("nonce"),
 		Start: now, Expires: now.Add(srv.s.FlowTTL), Claims: []string{}}
 	if q.Has("request") {
@@ -260,6 +263,41 @@ func (srv *Server) pause(tx *identity.Tx, f *flow, handle string) (decision, err
 	return d, nil
 }
 
+// pending checks the browser's separate transaction cookie even before
+// sign-in. Original redirect and client version remain pinned throughout.
+func (srv *Server) pending(tx *identity.Tx, live registry, handle, browser string) (flow, *client, error) {
+	var f flow
+	found, err := tx.Get(identity.Key("flow", handle), &f)
+	if err != nil {
+		return flow{}, nil, err
+	}
+	c := live[f.Client]
+	if !found || f.Format != 1 || f.Issuer != srv.s.Issuer || f.History != srv.s.History ||
+		!srv.s.Now().Before(f.Expires) || f.Browser != digest(browser) || c == nil || !c.Enabled ||
+		c.version != f.Version || !slices.Contains(c.Redirects, f.Redirect) {
+		return flow{}, nil, identity.ErrInvalid
+	}
+	tx.Before(f.Expires)
+	return f, c, nil
+}
+
+func (srv *Server) requester(w http.ResponseWriter, r *http.Request) {
+	q, ok := parameters(r)
+	handle := q.Get("flow")
+	browser := cookie(r, flowCookie(handle, "", 0).Name)
+	if !ok || len(q) != 1 || len(handle) != 43 || browser == "" {
+		problem(w, 400, "invalid_request")
+		return
+	}
+	srv.decide(w, r, false, func(tx *identity.Tx, live registry) (decision, error) {
+		_, c, err := srv.pending(tx, live, handle, browser)
+		if err != nil {
+			return decision{}, err
+		}
+		return decision{value: map[string]string{"client_id": c.ID, "client_name": c.Name}}, nil
+	})
+}
+
 func (srv *Server) resume(w http.ResponseWriter, r *http.Request)  { srv.interact(w, r, false) }
 func (srv *Server) consent(w http.ResponseWriter, r *http.Request) { srv.interact(w, r, true) }
 
@@ -284,19 +322,13 @@ func (srv *Server) interact(w http.ResponseWriter, r *http.Request, consent bool
 		return
 	}
 	srv.decide(w, r, false, func(tx *identity.Tx, live registry) (decision, error) {
-		var f flow
-		found, err := tx.Get(identity.Key("flow", handle), &f)
+		f, c, err := srv.pending(tx, live, handle, browser)
 		if err != nil {
 			return decision{}, err
 		}
-		c := live[f.Client]
-		now := srv.s.Now()
-		if !found || f.Issuer != srv.s.Issuer || f.History != srv.s.History || !now.Before(f.Expires) ||
-			f.Browser != digest(browser) || (f.Session != "") != consent || c == nil || !c.Enabled ||
-			c.version != f.Version || !slices.Contains(c.Redirects, f.Redirect) {
+		if (f.Session != "") != consent {
 			return decision{}, identity.ErrInvalid
 		}
-		tx.Before(f.Expires)
 		sess, a, err := srv.s.Session(tx, cookie(r, identity.SessionCookie))
 		if err != nil {
 			return decision{}, err
@@ -306,6 +338,13 @@ func (srv *Server) interact(w http.ResponseWriter, r *http.Request, consent bool
 			return decision{}, identity.ErrInvalid
 		}
 		if r.Method == http.MethodGet {
+			connection, err := tx.Connection(sess.AccountID, c.ID)
+			if err != nil {
+				return decision{}, err
+			}
+			if connection.Generation() != f.Generation {
+				return decision{}, identity.ErrInvalid
+			}
 			return decision{value: map[string]any{"client_id": c.ID, "client_name": c.Name, "email": a.Email, "claims": f.Claims, "scopes": f.Scopes}}, nil
 		}
 		return srv.complete(tx, &f, c, sess, handle, req.Allow)
@@ -318,13 +357,15 @@ func (srv *Server) complete(tx *identity.Tx, f *flow, c *client, sess *identity.
 	if f.MaxAge != nil && *f.MaxAge > 0 && *f.MaxAge < int64(sess.Lifetime/time.Second) {
 		tx.Before(sess.AuthTime.Truncate(time.Second).Add(time.Duration(*f.MaxAge+1) * time.Second))
 	}
-	k := identity.Key("consent", sess.AccountID, c.ID)
-	var consented []string
-	if _, err := tx.Get(k, &consented); err != nil {
+	connection, err := tx.Connection(sess.AccountID, c.ID)
+	if err != nil {
 		return decision{}, err
 	}
-	consented = identity.WithoutRetiredClaim(consented)
-	if allow == nil && (f.has("consent") || !c.FirstParty && !subset(f.Claims, consented)) {
+	if allow != nil && f.Generation != connection.Generation() {
+		return decision{}, identity.ErrInvalid
+	}
+	if allow == nil && (f.has("consent") || connection.NeedsApproval(f.Claims)) {
+		f.Generation = connection.Generation()
 		if f.has("none") {
 			return f.callback("error", "consent_required"), nil
 		}
@@ -338,22 +379,10 @@ func (srv *Server) complete(tx *identity.Tx, f *flow, c *client, sess *identity.
 		}
 		clear = flowCookie(handle, "", -1)
 	}
-	if allow != nil {
-		if !*allow {
-			d := f.callback("error", "access_denied")
-			d.cookie = clear
-			return d, nil
-		}
-		for _, name := range f.Claims {
-			if !slices.Contains(consented, name) {
-				consented = append(consented, name)
-			}
-		}
-		if len(f.Claims) > 0 {
-			if err := tx.Put(k, consented, time.Time{}); err != nil {
-				return decision{}, err
-			}
-		}
+	if allow != nil && !*allow {
+		d := f.callback("error", "access_denied")
+		d.cookie = clear
+		return d, nil
 	}
 	sub, err := tx.Subject(sess.AccountID, c.sector, true)
 	if err != nil {
@@ -365,9 +394,12 @@ func (srv *Server) complete(tx *identity.Tx, f *flow, c *client, sess *identity.
 	}
 	g := grant{
 		Issuer: f.Issuer, History: f.History, Client: c.ID, Account: sess.AccountID, Sector: c.sector, Subject: sub,
-		Epoch: sess.Epoch, ClientEpoch: c.epoch, Scopes: f.Scopes, Claims: f.Claims, ConsentRequired: !c.FirstParty,
+		Epoch: sess.Epoch, ClientEpoch: c.epoch, Scopes: f.Scopes, Claims: f.Claims, Generation: connection.Generation(),
 	}
-	record := codeRecord{g, c.version, f.Redirect, f.Challenge, f.Nonce, sess.AuthTime, srv.s.Now().Add(srv.s.CodeTTL)}
+	record := codeRecord{
+		Grant: g, Confirmed: allow != nil, Version: c.version, Redirect: f.Redirect, Challenge: f.Challenge,
+		Nonce: f.Nonce, AuthTime: sess.AuthTime, Expires: srv.s.Now().Add(srv.s.CodeTTL),
+	}
 	tx.Before(record.Expires)
 	if err = tx.Create(identity.Key("code", code), record, record.Expires); err != nil {
 		return decision{}, err
@@ -422,15 +454,13 @@ func (srv *Server) consents(w http.ResponseWriter, r *http.Request) {
 		n := min(20, len(ids))
 		offset := len(results)
 		for _, id := range ids[:n] {
-			var claims []string
-			found, err := tx.Get(identity.Key("consent", acct.ID, id), &claims)
+			connection, err := tx.Connection(acct.ID, id)
 			if err != nil {
 				unavailable(w)
 				return
 			}
-			claims = identity.WithoutRetiredClaim(claims)
-			if found && len(claims) != 0 {
-				results = append(results, map[string]any{"client_id": id, "client_name": live[id].Name, "claims": claims})
+			if connection.Connected {
+				results = append(results, map[string]any{"client_id": id, "client_name": live[id].Name, "claims": connection.Claims})
 			}
 		}
 		if err := tx.Commit(); errors.Is(err, identity.ErrConflict) && retries < 2 {
@@ -448,4 +478,40 @@ func (srv *Server) consents(w http.ResponseWriter, r *http.Request) {
 		cursor = ids[n-1]
 	}
 	reply(w, 200, map[string]any{"clients": results})
+}
+
+func (srv *Server) disconnect(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ClientID string `json:"client_id"`
+		Proof    string `json:"proof"`
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 2049))
+	if err != nil || len(body) > 2048 || !StrictJSON(body, &req) || !identifier.MatchString(req.ClientID) || req.Proof == "" {
+		problem(w, 400, "invalid_request")
+		return
+	}
+	tx, live, err := srv.begin(r.Context())
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	if live[req.ClientID] == nil {
+		problem(w, 400, "invalid_request")
+		return
+	}
+	if err = tx.Disconnect(cookie(r, identity.SessionCookie), req.Proof, req.ClientID); err == nil {
+		err = tx.Commit()
+	}
+	switch {
+	case err == nil:
+		reply(w, 200, struct{}{})
+	case errors.Is(err, identity.ErrUnauthorized):
+		problem(w, 401, "unauthorized")
+	case errors.Is(err, identity.ErrInvalid):
+		problem(w, 400, "invalid_request")
+	case errors.Is(err, identity.ErrConflict):
+		problem(w, 409, "conflict")
+	default:
+		unavailable(w)
+	}
 }

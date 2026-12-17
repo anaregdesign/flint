@@ -42,6 +42,10 @@ Read all settings at startup. Every replica of an issuer uses the same values. R
 - Use HTTP 429 for throttling. Do not disclose registration state. Monitor SMTP retry backlog and capacity independently. Login with an existing passkey never requires live SMTP.
 - Require a separate `FLINT_METRICS_TOKEN_FILE` secret under the same encoding rules as the operator token. Reject reuse of the operator or data key. Only this credential can read private `GET /metrics`. It conveys no operator authority. Both routes reject browser Origin headers. Keep request labels free of user, issuer secret, address and subject data.
 
+## Upgrade fence
+
+Upgrade a valid v0.5.1 deployment marker under an exact version guard. Keep its issuer and history and verify the permanent history reservation. Encode the current history under a new field that old binaries cannot bind. A successful transition invalidates prior writer guards without changing the issuer or history. Reject mixed marker formats and any attempt to rename an issuer. An actual restore still requires the separately reconciled previous history and a new unused history. Require old processes to be stopped before upgrading, including workers with possible in-flight network effects.
+
 ## Qualification boundary
 
 Exercise the [release scenarios](external-specification.md#operations-and-release-acceptance) with two independently registered services. Include first visit, cancellation, separate public names, withdrawal, disconnected and reconnected sessions, stale replies, local restrictions, account recovery, one offline RP during deletion, client revocation and non-reassignment. At launch use real device credentials and the chosen gateway, delivery provider and fenced database restore. A passing software release cannot certify these deployment properties.

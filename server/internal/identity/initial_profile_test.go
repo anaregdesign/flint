@@ -82,6 +82,7 @@ func TestAvatarAndProfileAcrossAccountChanges(t *testing.T) {
 	}
 	check("login", "", "", "", "first")
 	check("add", sid, "", f.proof(sid, id, "first"), "second")
+	f.delivered("key-added")
 	next := "new@example.org"
 	f.ok(f.s.RequestLink(f.ctx, "email", next, sid, f.proof(sid, id, "second")))
 	f.verify(f.delivered("email"))

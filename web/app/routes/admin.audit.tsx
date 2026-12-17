@@ -1,7 +1,7 @@
 import { Form } from "react-router";
 import { Search } from "lucide-react";
-import { Pager } from "~/components/administration/Pager";
-import { Time } from "~/components/administration/Time";
+import { Pager } from "~/components/shared/Pager";
+import { Time } from "~/components/shared/Time";
 import { Submit } from "~/components/shared/Submit";
 import { events } from "~/lib/client/usecase/administration";
 import { useLanguage } from "~/lib/client/usecase/localization";

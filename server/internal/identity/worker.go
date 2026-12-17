@@ -142,7 +142,13 @@ func (s *Service) deliverable(tx *Tx, m Message) (bool, error) {
 		return false, err
 	}
 	if m.Token == "" {
-		return m.Purpose == "changed" || m.Purpose == "replaced", nil
+		switch m.Purpose {
+		case "changed": // Specifically intended for the previous address.
+			return true, nil
+		case "replaced", "key-added", "key-removed", "recovery-locked", "recovery-unlocked":
+			return a.Email == m.Address && a.Email != "", nil
+		}
+		return false, nil
 	}
 	var link grant
 	found, err = tx.Get(Key("link", m.Token), &link)
@@ -155,7 +161,7 @@ func (s *Service) deliverable(tx *Tx, m Message) (bool, error) {
 	case "signup":
 		return a.Status == "pending" && m.Address == a.Email, nil
 	case "recovery":
-		return a.Status == "active" && !a.Admin && m.Address == a.Email, nil
+		return a.Status == "active" && a.recoveryPurpose() == "recovery" && m.Address == a.Email, nil
 	case "email":
 		return a.Status == "active" && m.Address == link.Address, nil
 	default:

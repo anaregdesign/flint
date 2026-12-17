@@ -2,6 +2,7 @@ import { Link, useFetcher } from "react-router";
 import { ArrowRight, CircleCheck, Fingerprint, MailCheck } from "lucide-react";
 import { Notice } from "~/components/shared/Notice";
 import type { readLink } from "~/lib/client/infrastructure/browser/links";
+import { supportsPasskeys } from "~/lib/client/infrastructure/browser/passkeys";
 import { pathWithFlow, type verify } from "~/lib/client/usecase/authentication";
 import { useLanguage } from "~/lib/client/usecase/localization";
 import { useRegistrationTerms } from "~/lib/client/usecase/terms";
@@ -34,7 +35,8 @@ export function Confirmation({ link, setup }: { link: ReturnType<typeof readLink
       <title>{pageTitle(t("Confirmation complete"))}</title>
       <CircleCheck className="symbol" size={36} />
       <h1>{t(email ? "Email updated" : recovery ? "Passkey replaced" : "Account ready")}</h1>
-      <p role="status">{t(email ? "Your new email address is verified."
+      <p role="status">{t(enroll.data?.restart ? "Your passkey is ready. Return to the app to start a new sign-in request."
+        : email ? "Your new email address is verified."
         : bootstrap ? "You can manage this issuer after signing in with your new passkey."
         : "Sign in with your new passkey. If you started in another tab, return there to continue.")}</p>
       <Link className="button" to={email ? "/account" : pathWithFlow("/login", enroll.data?.flow ?? null)}>
@@ -43,6 +45,7 @@ export function Confirmation({ link, setup }: { link: ReturnType<typeof readLink
     </>
   );
   const busy = confirm.state !== "idle" || enroll.state !== "idle";
+  const unsupported = !email && !supportsPasskeys(true);
   const feedback = grant ? enroll.data : confirm.data;
   const heading = t(bootstrap ? "Set up the first administrator" : grant ? "Create a passkey"
     : email ? "Change your email" : recovery ? "Recover your account" : "Confirm your email");
@@ -59,8 +62,11 @@ export function Confirmation({ link, setup }: { link: ReturnType<typeof readLink
         : recovery ? "Only continue if you requested recovery. You’ll create a replacement passkey next."
         : "Confirm that you requested this account. You’ll create your first passkey next.")}</p>
       {registration && <RegistrationTerms {...policy} />}
+      {unsupported && <p role="alert" className="notice warning">
+        {t("This browser can’t create passkeys. Reopen the original link in an up-to-date browser outside your mail app.")}
+      </p>}
       <Notice feedback={feedback} />
-      <button type="button" disabled={busy || (purpose === "signup" && !policy.terms)} aria-busy={busy} onClick={() => {
+      <button type="button" disabled={unsupported || busy || (purpose === "signup" && !policy.terms)} aria-busy={busy} onClick={() => {
         if (grant) void enroll.submit({ purpose, grant }, { method: "post" });
         else void confirm.submit({ purpose, token: secret }, { method: "post" });
       }}>

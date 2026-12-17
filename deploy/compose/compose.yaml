@@ -21,6 +21,7 @@ services:
       FLINT_CLIENTS_FILE: /keys/clients.json
       FLINT_SIGNING_KEYS_FILE: /keys/signing-keys.json
       FLINT_DATA_KEY_FILE: /keys/data-key
+      FLINT_METRICS_TOKEN_FILE: /keys/metrics-token
       FLINT_OPERATOR_TOKEN_FILE: /keys/operator-token
       FLINT_SMTP_ADDR: mailpit:1025
       FLINT_SMTP_CA_FILE: /keys/tls.crt

@@ -1,6 +1,6 @@
 import type { Change } from "~/lib/client/infrastructure/api/administration";
-import type { Message } from "~/lib/client/usecase/localization";
-import { ConfirmAction } from "./ConfirmAction";
+import { useLanguage, type Message } from "~/lib/client/usecase/localization";
+import { ConfirmAction } from "../shared/ConfirmAction";
 
 const actions = {
   promote: ["Promote to administrator", "Verify this person’s identity and entitlement independently first. They will gain full administrative access and must sign in again."],
@@ -18,7 +18,10 @@ const actions = {
 type Props = { action: keyof typeof actions; target: string; id?: string };
 
 export function AccountAction({ action, target, id }: Props) {
+  const { t } = useLanguage();
   const [label, explanation] = actions[action];
   return <ConfirmAction action={action} label={label} explanation={explanation} danger={action === "delete"}
-    target={id ? target + " · " + id : target} fields={id ? { id } : undefined} />;
+    target={id ? target + " · " + id : target} fields={id ? { id } : undefined}>
+    {action === "delete" && <p>{t("Verify the requester, review exports and ownership transfers with every app, and track outstanding work in the restricted case.")}</p>}
+  </ConfirmAction>;
 }

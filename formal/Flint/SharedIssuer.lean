@@ -91,4 +91,24 @@ theorem browser_binding {bound live authenticated : Bool} :
     resume bound live authenticated = true ↔ bound ∧ live ∧ authenticated := by
   simp [resume, and_assoc]
 
+/-- The old binary reads the original history field. The new format leaves
+that field empty. A restore also checks a nonempty previous history. -/
+structure Marker where
+  issuer : String
+  legacy : String
+  current : String
+  deriving DecidableEq
+
+def migrate (m : Marker) (issuer history : String) (reserved : Bool) : Option Marker :=
+  if m.issuer = issuer ∧ m.legacy = history ∧ history ≠ "" ∧ m.current = "" ∧ reserved then
+    some ⟨issuer, "", history⟩
+  else none
+
+theorem upgrade_fence {old next : Marker} {issuer history : String} {reserved : Bool}
+    (ok : migrate old issuer history reserved = some next) :
+    next.issuer = old.issuer ∧ next.current = old.legacy ∧ reserved ∧
+    ∀ h : String, h ≠ "" → next.legacy ≠ h := by
+  unfold migrate at ok
+  split at ok <;> grind
+
 end Flint.SharedIssuer

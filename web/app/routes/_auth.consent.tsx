@@ -39,6 +39,7 @@ export default function Consent({ loaderData: app, actionData }: Route.Component
         <strong>{app.email}</strong>
       </LocalizedDetail></p>
       <Permissions claims={app.claims} />
+      <p>{t("Approval connects this app for sign-in. Joining the app is a separate decision.")}</p>
       <small>{t("Client ID")} <bdi>{app.id}</bdi><br />{t("Scopes")} <bdi>{app.scopes.join(", ")}</bdi></small>
       <Form method="post" className="stack">
         <Notice feedback={actionData} />

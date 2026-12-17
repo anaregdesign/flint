@@ -1,8 +1,7 @@
 import { readAppearance, themeValue, updateAppearance } from "../infrastructure/api/appearance";
 import { text } from "../infrastructure/api/http";
-import { changeFailure } from "./administration";
+import { changeFailure, type Feedback } from "./feedback";
 import { reauthenticate } from "./settings";
-import type { Feedback } from "./feedback";
 
 export async function initialAppearance(signal: AbortSignal) {
   try {

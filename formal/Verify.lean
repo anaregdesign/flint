@@ -28,7 +28,7 @@ run_cmd do
       ("localization", "c9ede7b837e9793b05aa68a42433500398dc2638"),
       ("connections", "e34c14e0d32fbd3a750e530e3aabf42f786950c0"),
       ("self-service", "4d0f564507198d2dd09412dad12563f37f584121"),
-      ("shared-issuer", "50fa723a207f5544389b67c29ca70e5501bb6c91"),
+      ("shared-issuer", "1d22f13e6af410af8dd9aaa5430653b546a2a8cb"),
       ("browser-journeys", "64ff83f5882a556e16a1d879abe7e1c5eb530566")] do
     let actual ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/" ++ name ++ ".md"]}
     unless actual.exitCode == 0 && actual.stdout.trimAscii.toString == expected do

@@ -39,6 +39,7 @@ type AdminFilter struct {
 	Actor, Target, Action string
 	Cursor                string
 	Limit                 int
+	Personal              bool `json:",omitempty"`
 }
 
 type AdminAccount struct {

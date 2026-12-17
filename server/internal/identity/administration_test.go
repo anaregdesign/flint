@@ -176,6 +176,7 @@ func TestAdminAccountActions(t *testing.T) {
 	add := f.begin("add", second, "", f.proof(second, user, "secret-key"))
 	_, err = f.finish(second, add, user, "backup")
 	f.ok(err)
+	f.delivered("key-added")
 	pending := f.request("recovery", address)
 	_, reader := f.adminTx(sid, "")
 	rows, _, err := reader.Users(identity.AdminFilter{}, address)
@@ -203,6 +204,9 @@ func TestAdminAccountActions(t *testing.T) {
 	_, err = f.finish("", c, user, "replacement")
 	f.rejected(err)
 	f.ok(change("remove-key", identity.Key("passkey", "secret-key")))
+	if notice := f.delivered("key-removed"); notice.Address != address || notice.Token != "" {
+		t.Fatal("unexpected administrator removal notice")
+	}
 	_, err = f.s.Self(f.ctx, second)
 	f.rejected(err)
 	if !f.exists(identity.Key("credential", "secret-key")) {
@@ -230,7 +234,7 @@ func TestClientBoundConsentPage(t *testing.T) {
 	for i := range 21 {
 		client := fmt.Sprintf("client%02d", i)
 		ids = append(ids, client)
-		f.ok(seed.Create(identity.Key("consent", user, client), []string{"email", "preferred_username"}, time.Time{}))
+		f.ok(seed.Create(identity.Key("consent", user, client), identity.Connection{Connected: true, GrantGeneration: 1, ConsentGeneration: 1, Claims: []string{"email", "preferred_username"}}, time.Time{}))
 	}
 	f.ok(seed.Commit())
 	f.s.ClientIDsTx = func(*identity.Tx) ([]string, error) { return ids, nil }
@@ -255,7 +259,13 @@ func TestClientBoundConsentPage(t *testing.T) {
 	_, _, err = a.Consents(user, next)
 	f.rejected(err)
 	f.ok(f.execute(sid, f.proof(sid, id, "primary"), identity.AdminCommand{Action: "withdraw", Account: user, ClientID: ids[0]}))
-	if f.exists(identity.Key("consent", user, ids[0])) || !f.exists(identity.Key("consent", user, ids[1])) {
+	check := f.s.Begin(f.ctx)
+	first, err := check.Connection(user, ids[0])
+	f.ok(err)
+	other, err := check.Connection(user, ids[1])
+	f.ok(err)
+	f.ok(check.Commit())
+	if !first.Connected || first.ConsentGeneration != 2 || len(first.Claims) != 0 || other.ConsentGeneration != 1 || len(other.Claims) != 1 {
 		t.Fatal("wrong consent removed")
 	}
 }

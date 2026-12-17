@@ -29,7 +29,7 @@ func TestHTTPBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe := &policyProbe{}
-	h, err := httpserver.New(s, probe, dir, "only-here")
+	h, err := httpserver.New(s, probe, dir, "only-here", "read-metrics")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,12 +80,21 @@ func TestHTTPBoundary(t *testing.T) {
 	request("GET", "/readyz", "", "", "", "", 503)
 	request("GET", "/healthz", "", "", "", "", 204)
 	request("GET", "/metrics", "", "", "", "", 403)
-	request("GET", "/metrics", "", "", "only-here", "", 200)
+	request("GET", "/metrics", "", "", "only-here", "", 403)
+	request("GET", "/metrics", "", "", "read-metrics", "", 200)
+	request("GET", "/metrics", "", s.Issuer, "read-metrics", "", 403)
+	request("POST", "/operator", "{}", "", "read-metrics", "application/json", 403)
 	request("GET", "/api/account", "", "", "", "", 401)
 	request("GET", "/api/appearance", "", "", "", "", 200)
 	request("GET", "/api/admin/appearance", "", "", "", "", 405)
 	request("POST", "/api/admin/appearance", "{}", s.Issuer, "", "text/plain", 403)
 	const json = "application/json"
+	s.SignupPaused = true
+	if w := request("POST", "/api/signup", `{"email":"reader@example.net"}`, s.Issuer, "", json, 503); !strings.Contains(w.Body.String(), "signup_paused") {
+		t.Fatal("missing pause instructions")
+	}
+	request("POST", "/api/recovery", `{"email":"reader@example.net"}`, s.Issuer, "", json, 200)
+	s.SignupPaused = false
 	request("POST", "/operator", "{}", "", "wrong", json, 403)
 	request("POST", "/operator", "{}", s.Issuer, "only-here", json, 403)
 	request("POST", "/operator", `{"action":"bootstrap","email":"owner@example.net"}`, "", "only-here", json, 200)

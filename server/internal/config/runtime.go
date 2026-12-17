@@ -26,7 +26,10 @@ type Runtime struct {
 	FlashlightURL, FlashlightDatabase, CAFile, CertFile, KeyFile     string
 	ClientsFile, KeysFile                                            string
 	DataKey                                                          []byte
-	OperatorToken                                                    string
+	OperatorToken, MetricsToken                                      string
+	SignupPaused                                                     bool
+	SendCooldown                                                     time.Duration
+	SendLimit, RecoveryReserve                                       int
 	SMTPAddr, From, User, Password, SMTPCA                           string
 	CodeTTL, FlowTTL, IDTokenTTL, AccessTokenTTL                     time.Duration
 	LinkTTL, GrantTTL, ChallengeTTL, ProofTTL                        time.Duration
@@ -67,7 +70,7 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 	if err != nil {
 		return Runtime{}, err
 	}
-	var cert, key, data, operator, password string
+	var cert, key, data, operator, collector, password string
 	for _, v := range []struct {
 		name string
 		dst  *string
@@ -75,7 +78,7 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 		{"ISSUER", &c.Issuer}, {"HISTORY", &c.History}, {"RP_NAME", &c.RPName}, {"LISTEN", &c.Listen}, {"WEB_DIR", &c.WebDir},
 		{"TLS_CERT_FILE", &cert}, {"TLS_KEY_FILE", &key}, {"FLASHLIGHT_URL", &c.FlashlightURL}, {"FLASHLIGHT_CA_FILE", &c.CAFile},
 		{"FLASHLIGHT_CERT_FILE", &c.CertFile}, {"FLASHLIGHT_KEY_FILE", &c.KeyFile}, {"CLIENTS_FILE", &c.ClientsFile},
-		{"SIGNING_KEYS_FILE", &c.KeysFile}, {"DATA_KEY_FILE", &data}, {"OPERATOR_TOKEN_FILE", &operator},
+		{"SIGNING_KEYS_FILE", &c.KeysFile}, {"DATA_KEY_FILE", &data}, {"OPERATOR_TOKEN_FILE", &operator}, {"METRICS_TOKEN_FILE", &collector},
 		{"SMTP_ADDR", &c.SMTPAddr}, {"SMTP_FROM", &c.From},
 	} {
 		name := "FLINT_" + v.name
@@ -109,7 +112,7 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 		{"CODE_TTL", &c.CodeTTL}, {"FLOW_TTL", &c.FlowTTL}, {"ID_TOKEN_TTL", &c.IDTokenTTL}, {"ACCESS_TOKEN_TTL", &c.AccessTokenTTL},
 		{"LINK_TTL", &c.LinkTTL}, {"GRANT_TTL", &c.GrantTTL}, {"CHALLENGE_TTL", &c.ChallengeTTL}, {"PROOF_TTL", &c.ProofTTL},
 		{"AUDIT_TTL", &c.AuditTTL}, {"RECEIPT_TTL", &c.ReceiptTTL}, {"NOTIFICATION_TTL", &c.NotificationTTL},
-		{"RETRY_INTERVAL", &c.RetryInterval}, {"RATE_WINDOW", &c.RateWindow},
+		{"RETRY_INTERVAL", &c.RetryInterval}, {"RATE_WINDOW", &c.RateWindow}, {"SEND_COOLDOWN", &c.SendCooldown},
 	} {
 		*setting.dst, err = sessionDuration("FLINT_"+setting.name, lookup)
 		if err != nil {
@@ -120,7 +123,8 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 		name     string
 		dst      *int
 		min, max int
-	}{{"FLINT_RATE_LIMIT", &c.RateLimit, 1, 1000000}, {"FLINT_MAX_KEYS", &c.MaxKeys, 2, 12}} {
+	}{{"FLINT_SEND_LIMIT", &c.SendLimit, 2, 1000000}, {"FLINT_RECOVERY_RESERVE", &c.RecoveryReserve, 1, 999999},
+		{"FLINT_RATE_LIMIT", &c.RateLimit, 1, 1000000}, {"FLINT_MAX_KEYS", &c.MaxKeys, 2, 12}} {
 		value, _ := lookup(setting.name)
 		n, err := strconv.Atoi(value)
 		if err != nil || n < setting.min || n > setting.max {
@@ -128,6 +132,14 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 		}
 		*setting.dst = n
 	}
+	if c.RecoveryReserve >= c.SendLimit {
+		return Runtime{}, errors.New("FLINT_RECOVERY_RESERVE must be below FLINT_SEND_LIMIT")
+	}
+	paused, _ := lookup("FLINT_SIGNUP_PAUSED")
+	if paused != "true" && paused != "false" {
+		return Runtime{}, errors.New("FLINT_SIGNUP_PAUSED must be true or false")
+	}
+	c.SignupPaused = paused == "true"
 	if c.ReceiptTTL < time.Minute {
 		return Runtime{}, errors.New("FLINT_RECEIPT_TTL must cover reconciliation (at least 1m)")
 	}
@@ -158,6 +170,11 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 		return Runtime{}, errors.New("FLINT_OPERATOR_TOKEN_FILE must contain an independent secret")
 	}
 	c.OperatorToken = base64.RawURLEncoding.EncodeToString(secret)
+	monitor, err := keyFile(collector)
+	if err != nil || string(monitor) == string(secret) || string(monitor) == string(c.DataKey) {
+		return Runtime{}, errors.New("FLINT_METRICS_TOKEN_FILE must contain an independent secret")
+	}
+	c.MetricsToken = base64.RawURLEncoding.EncodeToString(monitor)
 	return c, nil
 }
 func validPort(p string, optional bool) bool {

@@ -36,6 +36,8 @@ export default function Overview({ actionData }: Route.ComponentProps) {
       </section>
       <section className="stack">
         <h2>{t("Account deletion")}</h2>
+        <Link to="/account/apps">{t("Review connected apps")}</Link>
+        <p>{t("Deleting this ID ends access across apps. Check older or disconnected apps too. Export your data and transfer ownership of articles and other work first.")}</p>
         <p>{t("Contact your {service} administrator to request deletion. Creating another account with this address will give you a new identity.")}</p>
       </section>
     </>

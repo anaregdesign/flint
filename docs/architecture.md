@@ -12,6 +12,7 @@ flint/
 │   └── workflows/{ci,verify}.yml
 ├── server/
 │   ├── go.mod
+│   ├── examples/relyingparty/
 │   ├── cmd/flint/main.go
 │   ├── internal/
 │   │   ├── config/
@@ -131,6 +132,8 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 | `Account`, `Identity`, `UserData` | Exercise lifecycle, pairwise subjects, minimal storage and claim disclosure in `identity`. |
 | `Login` | Check discoverable assertions, account selection and session preservation after failure in `identity`, `httpserver` and Playwright. |
 | `UserInfo` | Check token lookup, current registration, per-client consent and replay revocation across `identity`, `oidc` and `flashlightstore`. |
+| `SharedIssuer`, `Admission` | Test the deployment marker and shared mail limits in `identity`. The server-side application example under `examples/relyingparty` owns local membership and freshness checks. The issuer never imports it in production. |
+| `Connection`, `SelfService` | Test claim permissions, client disconnect, session controls, protection and operator recovery in `identity`, `oidc`, `httpserver` and Playwright. |
 | `Session` | Check prompts, consent and both deadlines in `identity` and `oidc`. |
 | `Allocation`, `Apply` | Exercise database isolation, guards, contention and reservations in `identity` and `flashlightstore`. |
 | `Exchange` | Test grant binding, single use, replay and uncertain outcomes across `identity`, `oidc` and `flashlightstore`. |

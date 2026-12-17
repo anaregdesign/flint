@@ -31,11 +31,12 @@ export function RequestLink({ purpose, result }: Props) {
         <MailCheck className="symbol" size={35} />
         <h1>{t("Check your inbox")}</h1>
         <p role="status"><LocalizedDetail message={signingUp
-          ? "If {value} is eligible, you’ll receive a link to set up your first passkey."
-          : "If {value} is eligible, you’ll receive a link to replace your passkeys."}>
+          ? "Check {value} for a link to set up your first passkey. Only new accounts receive a signup link."
+          : "If email recovery is enabled, check {value} for a link to replace your passkeys."}>
           <strong>{result.email}</strong>
         </LocalizedDetail></p>
         {flow && <p>{t("After setting up your passkey, come back to this tab to continue to your app.")}</p>}
+        <small>{t("Check your spam folder and confirm the address you entered. If a link has expired, request a new one.")}</small>
         <Link className="button" to={back}>{t("Continue to sign in")} <ArrowRight size={18} /></Link>
         <Form method="post">
           <input type="hidden" name="email" value={result.email} />
@@ -45,7 +46,7 @@ export function RequestLink({ purpose, result }: Props) {
         <h1>{title}</h1>
         <p>{t(signingUp
           ? "Confirm your email, then create a passkey to sign in without a password."
-          : "We’ll email you a link to replace all your passkeys. You’ll keep the same account.")}</p>
+          : "If email recovery is enabled, a link lets you replace all your passkeys and keep your account.")}</p>
         <Form method="post" className="stack">
           <label>{t("Email address")}
             <input type="email" autoComplete="email" name="email" placeholder="you@example.com"
@@ -58,6 +59,9 @@ export function RequestLink({ purpose, result }: Props) {
           </Submit>
         </Form>
       </>}
+      {signingUp ? <p className="after">{t("Already have an account from another app?")}{" "}
+        <Link to={back}>{t("Sign in")}</Link> · <Link to={pathWithFlow("/recovery", flow)}>{t("Recover access")}</Link>
+      </p> : <p className="after">{t("Administrators and people who turned off email recovery must contact the operator for independent verification.")}</p>}
     </>
   );
 }

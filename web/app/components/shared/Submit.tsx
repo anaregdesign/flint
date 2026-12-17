@@ -3,13 +3,14 @@ import { LoaderCircle } from "lucide-react";
 import { useNavigation } from "react-router";
 import type { ComponentProps } from "react";
 
-type Props = ComponentProps<"button"> & { pending?: Message };
+type Props = ComponentProps<"button"> & { pending?: Message; intent?: string };
 
-export function Submit({ pending = "Working…", children, ...props }: Props) {
+export function Submit({ pending = "Working…", intent, children, ...props }: Props) {
   const { t } = useLanguage();
   const navigation = useNavigation();
   const busy = navigation.state !== "idle";
   const active = busy && navigation.formData &&
+    (!intent || navigation.formData.get("action") === intent) &&
     (!props.name || navigation.formData.get(props.name) === props.value);
   return (
     <button {...props} type="submit" disabled={busy || props.disabled} aria-busy={!!active}>

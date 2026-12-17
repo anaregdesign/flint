@@ -1,4 +1,6 @@
 export const adminText = {
+  "Verify the requester, review exports and ownership transfers with every app, and track outstanding work in the restricted case.": "依頼者の本人確認を行い、各アプリのデータ出力と所有権の移管を確認してください。未完了の作業は閲覧を制限した対応記録で管理します。",
+  "This identifies an app run by your organization. Sharing personal details still requires consent.": "自社運営のアプリであることを示します。個人情報の共有には引き続き本人の同意が必要です。",
   "Overview": "概要",
   "Users": "ユーザー",
   "Administrators": "管理者",
@@ -131,7 +133,6 @@ export const adminText = {
   "Sector manifest URL (optional)": "Sector Manifest の URL（任意）",
   "A manifest is required for multiple callback hosts. The sector and owner cannot change after approval.": "複数のホストに登録する場合は Manifest が必要です。承認後は Sector と所有者を変更できません。",
   "First-party client": "自社クライアント",
-  "Allow this client to request approved claims without third-party consent.": "このクライアントによる承認済み Claim の要求では、外部アプリ向けの同意確認を省略できます。",
   "Client authentication": "クライアント認証",
   "Public RSA JWKS": "RSA 公開鍵の JWKS",
   "Paste only public RS256 keys with a unique kid. Never enter a private key.": "一意の kid を持つ RS256 の公開鍵だけを貼り付けてください。秘密鍵は入力しないでください。",

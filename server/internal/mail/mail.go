@@ -65,6 +65,7 @@ type translation struct {
 	subjects map[string]string
 	fullStop string
 	expiry   string
+	alert    string
 }
 
 var translations = map[string]translation{
@@ -72,37 +73,57 @@ var translations = map[string]translation{
 		subjects: map[string]string{
 			"signup": "Confirm your email", "recovery": "Recover your account",
 			"email": "Confirm your new address", "changed": "Your email address changed",
-			"replaced": "Your passkeys were replaced",
+			"replaced":          "Your passkeys were replaced",
+			"key-added":         "A passkey was added to your account",
+			"key-removed":       "A passkey was removed from your account",
+			"recovery-locked":   "Email recovery was turned off",
+			"recovery-unlocked": "Email recovery was turned on",
 		},
 		fullStop: ".",
 		expiry:   "Expires %s. If you did not request this, ignore this message.",
+		alert:    "If you do not recognize this change, contact the service operator immediately.",
 	},
 	"ja": {
 		subjects: map[string]string{
 			"signup": "メールアドレスを確認してください", "recovery": "アカウントの復旧手続き",
 			"email": "新しいメールアドレスを確認してください", "changed": "メールアドレスが変更されました",
-			"replaced": "パスキーが再登録されました",
+			"replaced":          "パスキーが再登録されました",
+			"key-added":         "パスキーが追加されました",
+			"key-removed":       "パスキーが削除されました",
+			"recovery-locked":   "メールによるアカウント復旧が無効になりました",
+			"recovery-unlocked": "メールによるアカウント復旧が有効になりました",
 		},
 		fullStop: "。",
 		expiry:   "このリンクは %s（UTC）まで有効です。心当たりがない場合は、このメールを破棄してください。",
+		alert:    "この変更に心当たりがない場合は、すぐにサービスの運営者に連絡してください。",
 	},
 	"es": {
 		subjects: map[string]string{
 			"signup": "Confirma tu correo electrónico", "recovery": "Recupera tu cuenta",
 			"email": "Confirma tu nueva dirección de correo electrónico", "changed": "Se ha cambiado tu dirección de correo electrónico",
-			"replaced": "Se han sustituido tus llaves de acceso",
+			"replaced":          "Se han sustituido tus llaves de acceso",
+			"key-added":         "Se ha añadido una llave de acceso a tu cuenta",
+			"key-removed":       "Se ha eliminado una llave de acceso de tu cuenta",
+			"recovery-locked":   "Se ha desactivado la recuperación por correo electrónico",
+			"recovery-unlocked": "Se ha activado la recuperación por correo electrónico",
 		},
 		fullStop: ".",
 		expiry:   "Este enlace caduca el %s. Si no lo has solicitado, ignora este mensaje.",
+		alert:    "Si no reconoces este cambio, ponte en contacto de inmediato con el responsable del servicio.",
 	},
 	"fr": {
 		subjects: map[string]string{
 			"signup": "Confirmez votre adresse e-mail", "recovery": "Récupérez votre compte",
 			"email": "Confirmez votre nouvelle adresse e-mail", "changed": "Votre adresse e-mail a été modifiée",
-			"replaced": "Vos clés d’accès ont été remplacées",
+			"replaced":          "Vos clés d’accès ont été remplacées",
+			"key-added":         "Une clé d’accès a été ajoutée à votre compte",
+			"key-removed":       "Une clé d’accès a été supprimée de votre compte",
+			"recovery-locked":   "La récupération par e-mail a été désactivée",
+			"recovery-unlocked": "La récupération par e-mail a été activée",
 		},
 		fullStop: ".",
 		expiry:   "Ce lien expire le %s. Si vous n’avez pas fait cette demande, ignorez ce message.",
+		alert:    "Si vous ne reconnaissez pas cette modification, contactez immédiatement le responsable du service.",
 	},
 }
 
@@ -122,6 +143,8 @@ func (m *SMTP) render(msg identity.Message) ([]byte, error) {
 	if link {
 		validity := fmt.Sprintf(text.expiry, msg.Deadline.UTC().Format(time.RFC3339))
 		body += "\r\n\r\n" + m.issuer + "/verify-email?purpose=" + msg.Purpose + "#token=" + msg.Token + "\r\n\r\n" + validity
+	} else {
+		body += "\r\n\r\n" + text.alert
 	}
 	// Legacy deliveries predate the name snapshot. Keep the envelope
 	// sender independent of the administrator's display name.

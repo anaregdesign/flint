@@ -46,6 +46,18 @@ test("the Deployment reads secrets from a private, read-only volume", () => {
   }
 });
 
+test("monitoring and admission settings are independent", () => {
+  for (const env of [config.data, compose.services.flint.environment]) {
+    expect(env.FLINT_METRICS_TOKEN_FILE).toBe("/keys/metrics-token");
+    expect(env.FLINT_OPERATOR_TOKEN_FILE).toBe("/keys/operator-token");
+  }
+  expect(config.data.FLINT_SIGNUP_PAUSED).toBe("false");
+  expect(config.data.FLINT_SEND_COOLDOWN).toBe("30s");
+  const reserved = Number(config.data.FLINT_RECOVERY_RESERVE);
+  expect(reserved).toBeGreaterThan(0);
+  expect(reserved).toBeLessThan(Number(config.data.FLINT_SEND_LIMIT));
+});
+
 test("both examples use the image entry point and supply the same required environment", async () => {
   const local = compose.services.flint;
   for (const container of [server, local]) {

@@ -95,6 +95,8 @@ func (s *Service) changeStatus(tx *Tx, a *Account, action string) error {
 			return ErrInvalid
 		}
 		a.Admin = !a.Admin
+		// Demotion cannot silently enable mailbox recovery.
+		a.RecoveryLocked = true
 		if err := advanceEpoch(a); err != nil {
 			return err
 		}
@@ -242,41 +244,19 @@ func (a *Admin) Change(c AdminCommand) error {
 	case "remove-key", "revoke-all":
 		if c.Action == "remove-key" {
 			i := slices.IndexFunc(target.Keys, func(k Credential) bool { return Key("passkey", k.ID) == c.ID })
-			if i < 0 || len(target.Keys) < 2 {
-				return ErrInvalid
+			if err = s.removeCredential(tx, target, i); err != nil {
+				return err
 			}
-			target.Keys = slices.Delete(target.Keys, i, i+1)
 		}
 		if err = advanceEpoch(target); err == nil {
 			err = s.save(tx, target, "")
 		}
 	case "revoke-session":
-		if !strings.HasPrefix(c.ID, "session-") {
-			return ErrInvalid
-		}
-		var sess Session
-		found, e := tx.Get(c.ID, &sess)
-		if e != nil {
-			return e
-		}
-		now := s.Now()
-		if !found || sess.ID != c.ID || sess.AccountID != target.ID || target.Status != "active" || sess.History != s.History || sess.Epoch != target.Epoch || sess.AuthTime.After(sess.LastActivity) || sess.LastActivity.After(now) || !now.Before(sess.deadline()) {
-			return ErrInvalid
-		}
-		tx.Before(sess.deadline())
-		err = tx.Delete(c.ID)
+		err = s.revokeSession(tx, target.ID, a.session, c.ID)
 	case "cancel-recovery":
 		err = s.save(tx, target, "")
 	case "withdraw":
-		key := Key("consent", target.ID, c.ClientID)
-		ok, e := tx.Get(key, nil)
-		if e != nil {
-			return e
-		}
-		if !ok {
-			return ErrInvalid
-		}
-		err = tx.Delete(key)
+		err = tx.WithdrawConsent(target.ID, c.ClientID)
 	default:
 		return ErrInvalid
 	}

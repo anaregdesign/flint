@@ -65,8 +65,9 @@ func run() error {
 	}
 	privacy := sha256.Sum256(append([]byte("flint:mailbox:"), c.DataKey...))
 	s := &identity.Service{
-		DefaultSMTP: sender.Defaults(),
-		Store:       sealed, Issuer: c.Issuer, History: c.History, DefaultDisplayName: c.RPName, Now: time.Now, PrivacyKey: privacy[:], Auth: auth,
+		DefaultSMTP:  sender.Defaults(),
+		SignupPaused: c.SignupPaused, SendLimit: c.SendLimit, RecoveryReserve: c.RecoveryReserve, SendCooldown: c.SendCooldown,
+		Store: sealed, Issuer: c.Issuer, History: c.History, DefaultDisplayName: c.RPName, Now: time.Now, PrivacyKey: privacy[:], Auth: auth,
 		Idle: c.SessionIdleTimeout, Lifetime: c.SessionMaxLifetime, CodeTTL: c.CodeTTL, FlowTTL: c.FlowTTL,
 		IDTokenTTL: c.IDTokenTTL, AccessTokenTTL: c.AccessTokenTTL, LinkTTL: c.LinkTTL, GrantTTL: c.GrantTTL,
 		ChallengeTTL: c.ChallengeTTL, ProofTTL: c.ProofTTL, AuditTTL: c.AuditTTL, ReceiptTTL: c.ReceiptTTL,
@@ -84,7 +85,7 @@ func run() error {
 		return errors.New("OIDC registration or signing key validation failed")
 	}
 	s.ClientIDsTx = protocol.ClientIDsTx
-	h, err := httpserver.New(s, protocol, c.WebDir, c.OperatorToken)
+	h, err := httpserver.New(s, protocol, c.WebDir, c.OperatorToken, c.MetricsToken)
 	if err != nil {
 		return err
 	}

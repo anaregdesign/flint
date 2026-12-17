@@ -85,7 +85,7 @@ func TestLiveSecretAndOptimisticVersion(t *testing.T) {
 		t.Helper()
 		return location(t, f.do("GET", "/authorize?"+q.Encode(), "first", nil)).Query().Get("code")
 	}
-	access := data(t, f.exchangeBasic(first.Client, first.ClientSecret, code()), 200)["access_token"].(string)
+	access := data(t, f.exchangeBasic(first.Client, first.ClientSecret, f.approveCode(q)), 200)["access_token"].(string)
 	before := data(t, f.info(access), 200)
 	if before["nickname"] != "Test" || before["email"] != nil {
 		t.Fatal("unexpected original grant")
@@ -112,13 +112,10 @@ func TestLiveSecretAndOptimisticVersion(t *testing.T) {
 	if after := data(t, f.info(access), 200); len(after) != 1 || after["sub"] != before["sub"] {
 		t.Fatal("older grant gained new claims or lost its subject")
 	}
-	newAccess := data(t, f.exchangeBasic(edited.Client, second.ClientSecret, code()), 200)["access_token"].(string)
+	newAccess := data(t, f.exchangeBasic(edited.Client, second.ClientSecret, f.approveCode(q)), 200)["access_token"].(string)
 	if after := data(t, f.info(newAccess), 200); len(after) != 2 || after["email"] == nil || after["sub"] != before["sub"] {
 		t.Fatal("new grant did not reflect the live edit")
 	}
-	tx := f.s.Begin(t.Context())
-	must(t, tx.Create(identity.Key("consent", "a", "reader"), []string{"email"}, time.Time{}))
-	must(t, tx.Commit())
 	consents := data(t, f.do("GET", "/api/consents", "first", nil), 200)["clients"].([]any)
 	if len(consents) != 1 || consents[0].(map[string]any)["client_name"] != "Reader 2" {
 		t.Fatal("consent view did not use live policy")
@@ -134,7 +131,7 @@ func TestLiveSecretAndOptimisticVersion(t *testing.T) {
 	if len(overview.Keys) != 1 || overview.Keys[0].Kid != "one" || !overview.Keys[0].Active || overview.Keys[0].Alg != "RS256" || overview.Keys[0].KeepUntil != nil {
 		t.Fatal("wrong issuer key metadata")
 	}
-	tx = f.s.Begin(t.Context())
+	tx := f.s.Begin(t.Context())
 	var p policy
 	found, err := tx.Get(policyKey, &p)
 	must(t, err)
@@ -269,6 +266,7 @@ func TestUpgradeFileOnlyPolicy(t *testing.T) {
 	f.doc.Clients[2].Enabled = false
 	f.handler = f.open()
 
+	// Keep the current grant format while testing a registry migration.
 	// Recreate a pre-administration policy with an untagged fingerprint
 	// and no stored client epochs. The old reader only checked policyID.
 	tx := f.s.Begin(t.Context())
@@ -388,12 +386,13 @@ func TestManifestAddressBoundaryAndCounterLimits(t *testing.T) {
 func TestRetireUsernameFromRegistryAndGrants(t *testing.T) {
 	f := setup(t)
 	f.change(f.admin(), ClientCommand{Action: "create", ClientID: "reader", Registration: registration()})
-	issue := func() string { return f.code("blog", "openid profile") }
-	access := data(t, f.redeem("blog", issue(), verifier, ""), 200)["access_token"].(string)
-	pending := issue()
+	q := f.params("blog")
+	q.Set("scope", "openid profile")
+	access := data(t, f.redeem("blog", f.approveCode(q), verifier, ""), 200)["access_token"].(string)
+	pending := f.code("blog", "openid profile")
 
 	// Reconstruct a v1 registry containing the old claim in both a pinned
-	// file entry and a Web-managed registration, plus a live pre-upgrade grant.
+	// file entry and a Web-managed registration, keeping a current-format grant.
 	tx := f.s.Begin(t.Context())
 	var p policy
 	_, err := tx.Get(policyKey, &p)
@@ -417,7 +416,10 @@ func TestRetireUsernameFromRegistryAndGrants(t *testing.T) {
 	_, err = tx.Get(profile, nil)
 	must(t, err)
 	must(t, tx.Put(profile, map[string]string{"nickname": "Test", "preferred_username": "old"}, time.Time{}))
-	must(t, tx.Create(identity.Key("consent", "a", "blog"), []string{"nickname", "preferred_username"}, time.Time{}))
+	connection, err := tx.Connection("a", "blog")
+	must(t, err)
+	connection.Claims = append(connection.Claims, "preferred_username")
+	must(t, tx.Put(identity.Key("consent", "a", "blog"), connection, time.Time{}))
 	must(t, tx.Create(identity.Key("consent", "a", "reader"), []string{"preferred_username"}, time.Time{}))
 	must(t, tx.Commit())
 

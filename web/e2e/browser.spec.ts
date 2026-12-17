@@ -19,6 +19,8 @@ test.beforeEach(async ({ page }) => {
         "/api/appearance": { display_name: "Anareg ID", theme: "night", version: "initial" },
         "/api/terms": { default_language: "", texts: {} },
         "/api/consents": { clients: [client] },
+        "/api/flow": { client_id: client.client_id, client_name: client.client_name },
+        "/api/security": { sessions: [], next: "" },
         "/api/consent": { ...client, scopes: ["openid", "email", "profile"], email: account.email },
       };
       const json = fixtures[pathname];
@@ -47,7 +49,7 @@ test("sign-in, keyboard help and narrow deep links", async ({ page }, testInfo) 
   await expect(page.getByRole("button", { name: "Help" })).toBeFocused();
   await page.setViewportSize({ width: 320, height: 650 });
   for (const path of ["/login", "/signup", "/recovery", "/verify-email", "/account", "/account/apps",
-    "/account/profile", "/account/passkeys", "/consent?flow=f", "/logout"]) {
+    "/account/profile", "/account/passkeys", "/account/sessions", "/consent?flow=f", "/logout"]) {
     await page.goto(path);
     await expect(page.locator("h1")).toBeVisible();
     await expect(page.getByText("Page unavailable")).toHaveCount(0);
@@ -56,6 +58,122 @@ test("sign-in, keyboard help and narrow deep links", async ({ page }, testInfo) 
       await page.screenshot({ path: testInfo.outputPath(basename(path) + "-narrow.png"), fullPage: true });
     }
   }
+});
+
+test("app context comes only from a bound issuer flow and signup pause leaves a recovery path", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.route("**/api/signup", route => route.fulfill({ status: 503, json: { error: "signup_paused" } }));
+  await page.goto("/login?flow=f&client_name=untrusted");
+  await expect(page.getByText(client.client_name)).toBeVisible();
+  await expect(page.locator("main")).not.toContainText("untrusted");
+  await page.getByRole("link", { name: "Create an account" }).click();
+  await expect(page.getByText(client.client_name)).toBeVisible();
+  await page.getByLabel("Email address").fill(account.email);
+  await page.getByRole("button", { name: "Send confirmation link" }).click();
+  await expect(page.getByRole("alert")).toContainText("New signups are paused");
+  await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute("href", "/login?flow=f");
+  await page.getByRole("link", { name: "Recover access" }).click();
+  await expect(page).toHaveURL("/recovery?flow=f");
+  await expect(page.getByText(client.client_name)).toBeVisible();
+  await fits(page);
+  await page.route("**/api/flow?*", route => route.fulfill({ status: 400, json: { error: "invalid_request" } }));
+  for (const route of ["login", "signup", "recovery"]) {
+    await page.goto("/" + route + "?flow=expired&client_name=untrusted");
+    await expect(page.getByRole("alert")).toContainText("Return to the app");
+    await expect(page.locator("main")).not.toContainText("untrusted");
+    await expect(page.locator("main form")).toHaveCount(0);
+  }
+});
+
+test("a browser without enrollment support leaves signup and recovery links unconsumed", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "credentials", { value: {} }));
+  const posts: string[] = [];
+  page.on("request", request => { if (request.method() === "POST") posts.push(request.url()); });
+  for (const purpose of ["signup", "recovery"]) {
+    await page.goto("/verify-email?purpose=" + purpose + "#token=test");
+    await expect(page.getByRole("alert")).toContainText("outside your mail app");
+    await expect(page.getByRole("button", { name: purpose === "signup" ? "Confirm email" : "Continue recovery" })).toBeDisabled();
+    await expect(page).toHaveURL("/verify-email?purpose=" + purpose);
+  }
+  expect(posts).toEqual([]);
+  await page.goto("/verify-email?purpose=email#token=address");
+  await expect(page.getByRole("button", { name: "Confirm new email" })).toBeEnabled();
+});
+
+test("private passkey labels stay local until verified and long names reflow in each language", async ({ page }) => {
+  const label = "鍵".repeat(64);
+  await page.route("**/api/account", route => route.fulfill({ json: {
+    ...account, passkeys: [{ id: "test", label, created_at: "2026-01-05T00:00:00Z" }, account.passkeys[1]],
+  } }));
+  const posts: string[] = [];
+  page.on("request", request => { if (request.method() === "POST") posts.push(request.url()); });
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.goto("/account/passkeys");
+  const row = page.getByRole("article", { name: label });
+  await row.locator("summary").click();
+  await row.locator("input[name=label]").fill("🔑".repeat(65));
+  await row.getByRole("button", { name: "Verify and save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Up to 64 characters");
+  for (const lang of ["ja", "fr", "es", "en"]) {
+    await page.locator("select[data-language]").selectOption(lang);
+    await expect(row.locator("input[name=label]")).toHaveValue("🔑".repeat(65));
+    await fits(page);
+  }
+  expect(posts).toEqual([]);
+});
+
+test("successful enrollment survives an expired app request with no automatic callback", async ({ page }) => {
+  await page.route("**/api/signup", route => route.fulfill({ json: {} }));
+  await page.route("**/api/verify", route => route.fulfill({ json: { grant: "one-use" } }));
+  await page.route("**/api/passkeys/begin", route => route.fulfill({ json: { challenge: "abc", publicKey: {} } }));
+  await page.route("**/api/passkeys/finish", route => route.fulfill({ json: {} }));
+  await page.goto("/signup?flow=short");
+  await page.getByLabel("Email address").fill(account.email);
+  await page.getByRole("button", { name: "Send confirmation link" }).click();
+  await expect(page.getByText("Check your inbox")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Recover access" })).toHaveAttribute("href", "/recovery?flow=short");
+  await page.route("**/api/flow?*", route => route.fulfill({ status: 400, json: { error: "invalid_request" } }));
+  await page.goto("/verify-email?purpose=signup#token=single");
+  await page.evaluate(() => {
+    class Passkey {
+      static parseCreationOptionsFromJSON() { return {}; }
+      toJSON() { return { id: "test" }; }
+    }
+    Object.defineProperty(window, "PublicKeyCredential", { value: Passkey });
+    Object.defineProperty(navigator, "credentials", { value: { create: async () => new Passkey() } });
+  });
+  await page.getByRole("button", { name: "Confirm email" }).click();
+  await page.getByRole("button", { name: "Create passkey" }).click();
+  await expect(page.getByRole("heading", { name: "Account ready" })).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("Return to the app");
+  await expect(page.getByRole("link", { name: "Continue to sign in" })).toHaveAttribute("href", "/login");
+});
+
+test("partial self session views use protected POST continuations and identify the current session", async ({ page }) => {
+  const now = new Date().toISOString();
+  const row = { auth_time: now, last_activity: now, expires: now, current: true, id: "session-one" };
+  await page.route("**/api/security", route => {
+    const body = route.request().postDataJSON();
+    expect(body.action).toBe("sessions");
+    if (!body.cursor) return route.fulfill({ json: { sessions: [], next: "private-page" } });
+    expect(body.cursor).toBe("private-page");
+    return route.fulfill({ json: { sessions: [row, { ...row, current: false, id: "session-two" }], next: "" } });
+  });
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.goto("/account/sessions");
+  await expect(page.getByText("No active sessions on this page.")).toBeVisible();
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(page.getByText("Current session", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign out of this session" })).toHaveAttribute("href", "/logout");
+  await expect(page.getByRole("button", { name: "End session" })).toHaveCount(1);
+  await expect(page).toHaveURL("/account/sessions");
+  await fits(page);
+  await page.getByRole("button", { name: "End session" }).click();
+  await expect(page.getByRole("dialog")).toContainText("session-two");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "End all sessions" }).click();
+  await expect(page.getByRole("dialog")).toContainText("60 seconds");
+  await fits(page);
 });
 
 test("signup keeps the initiating flow, shows pending and rate limit, then permits retry", async ({ page }) => {
@@ -243,10 +361,10 @@ for (const allow of [true, false]) {
   });
 }
 
-test("withdraw an app's consent and revalidate the empty list", async ({ page }) => {
+test("withdraw personal consent without disconnecting the app", async ({ page }) => {
   let withdrawn = false;
   await page.route("**/api/consents", (route) =>
-    route.fulfill({ json: { clients: withdrawn ? [] : [client] } }));
+    route.fulfill({ json: { clients: [{ ...client, claims: withdrawn ? [] : client.claims }] } }));
   await page.route("**/api/withdraw", async (route) => {
     expect(route.request().postDataJSON()).toEqual({ client_id: "journal" });
     withdrawn = true;
@@ -254,7 +372,12 @@ test("withdraw an app's consent and revalidate the empty list", async ({ page })
   });
   await page.goto("/account/apps");
   await page.getByRole("button", { name: "Withdraw access" }).click();
-  await expect(page.getByText(/haven’t shared/)).toBeVisible();
+  await expect(page.getByText("Account identifier only")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Withdraw access" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Disconnect" }).click();
+  await expect(page.getByRole("dialog")).toContainText(client.client_name);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByText("Account identifier only")).toBeVisible();
 });
 
 test("language fallback preserves form input, preference and profile locale", async ({ page }) => {

@@ -6,7 +6,7 @@ Use the [disposable Compose deployment](../deploy/compose/README.md) for develop
 
 1. Provision a [dedicated Flashlight database](flashlight.md#provision-an-issuer). Mount protected credentials read-only. Distribute identical [runtime settings](configuration.md), client approvals, keys and immutable Web assets to all replicas. Keep replica clocks synchronized.
 2. Start `/flint` with no arguments. Check `GET /healthz` for process liveness and `GET /readyz` for access to the current database history and OIDC policy. Success is HTTP 204. An old replica can remain live after losing readiness. Drain it. A readiness probe does not test SMTP delivery.
-3. Restrict `/operator` and `/metrics` to a private management network. Keep the original HTTPS host. Both require `Authorization: Bearer <operator-token>` and reject browser Origin headers. `GET /metrics` reports `flint_http_requests_total` including probes. The token also authorizes account administration. If using a monitoring gateway, keep the token there and expose only the metric to collectors.
+3. Restrict `/operator` and `/metrics` to a private management network. Keep the original HTTPS host. Use `Authorization: Bearer <operator-token>` for account administration and a separate `Authorization: Bearer <metrics-token>` for `GET /metrics`. Both reject browser Origin headers. Give the collector only the metrics credential. The HTTP counter includes probes.
 4. Disable logging of query strings, fragments, authorization headers, cookies, payloads and credentials at all intermediaries. Protect backups and give operators individual identities and access logs outside Flint. Coordinate policy changes and [signing key rotations](integration.md) with a readiness check on each replica. Drain before SIGTERM. Allow at least 30 seconds for shutdown.
 
 ## Upgrading an existing issuer
@@ -14,6 +14,16 @@ Use the [disposable Compose deployment](../deploy/compose/README.md) for develop
 When upgrading from Flashlight v0.9.0, [register the existing database](flashlight.md#upgrade-from-flashlight-v090) and deploy compatible Flashlight servers first. Verify `FLINT_FLASHLIGHT_DATABASE` on all Flint replicas before enabling writes.
 
 Before first startup, stop old replicas and workers. Reconcile existing administrators, including suspended or deleted accounts, and verify current client files and ownership. Follow the [roster migration](admin-storage.md#upgrade-and-restore) and [client registry migration](integration.md#upgrade-from-a-file-only-registry). Use one isolated replica for the first startup. Allow time for a paginated scan of all account records before starting health checks. Each page has a 30-second budget. Preserve the resulting marker, client policy and revocation epochs in backups. Never mix old and new writers or downgrade in place.
+
+### Upgrade to v0.6.0
+
+Schedule downtime. The first successful bind upgrades the deployment marker. **Do not mix versions or downgrade in place.**
+
+1. Complete [earlier migrations](#upgrade-to-v051) if needed. Drain the applications, issuer and mail workers. Stop all old processes. Preserve the database and independent evidence of security changes and permanent allocations. Keep the same issuer, history, database, indexes, data key, signing keys and registrations. Leave `FLINT_PREVIOUS_HISTORY` unset for an ordinary upgrade.
+2. Provision a fresh `FLINT_METRICS_TOKEN_FILE` and switch collectors to it. Set `FLINT_SIGNUP_PAUSED`, `FLINT_SEND_LIMIT`, `FLINT_RECOVERY_RESERVE` and `FLINT_SEND_COOLDOWN` on every replica. Review [mail capacity](configuration.md#mail-admission) and any custom registration terms for the new consent and recovery rules. Upgrade the browser bundle and every participating [application](integration.md#application-sessions).
+3. Start one isolated replica. Check readiness and the [deployment marker](shared-issuer.md#upgrade-fence). Stop on any inconsistency. Use a compatible corrected build if needed. Restoring a snapshot requires [independent reconciliation and a new history](#backup-and-restore).
+4. Discard previous application sessions and restart pending OIDC requests. Old codes and UserInfo tokens are rejected. Existing Flint sessions retain their deadlines. Subjects remain stable. Legacy approvals require [new confirmation](connections.md#upgrade-from-v051), including for first-party apps. An empty list of connections after migration does not establish that the account has never signed in elsewhere.
+5. Check separate operator and collector credentials, sign-in with an existing key, reconnect, claim withdrawal and application revalidation. Start the remaining replicas with the same settings and verify each one before reopening traffic. Keep earlier applications and assets out of service.
 
 ### Upgrade to v0.5.1
 
@@ -38,6 +48,7 @@ Use a trusted non-browser HTTPS client to send a JSON object to `POST /operator`
 | --- | --- | --- |
 | `bootstrap` | `email` | Start trusted provisioning after independently verifying the address and entitlement. Returns a pending `id` and one-use `grant`. |
 | `lookup` | `email` | Resolve the verified owner to an ID and status. Verify the intended ID before making a change. |
+| `recover-protected` | `account` | Independently verify the owner of an active ordinary account with email recovery locked. Use the same delivery page as administrator recovery. |
 | `recover-admin` | `account` | Issue a replacement grant for an active administrator only after independent, non-email identity checks. |
 | `suspend` | `account` | Block access and invalidate old credentials for session and token authorization by advancing the security epoch. |
 | `reinstate` | `account` | Permit fresh sign-in with the retained passkeys. Old sessions stay invalid. |
@@ -45,6 +56,8 @@ Use a trusted non-browser HTTPS client to send a JSON object to `POST /operator`
 | `audit` | None | Read up to 20 retained audit records ordered by descending expiry. This bounded view is for inspection. |
 
 Deliver a grant via an independently authenticated channel to the verified person. Use `/setup#grant=<grant>` for the first administrator or `/verify-email?purpose=admin#grant=<grant>` for independent recovery. For a disposable test issuer use the [local setup helper](../deploy/compose/README.md#enroll-the-local-administrator). Only successful activation closes setup. Earlier outstanding bootstrap grants then fail. Never send an administrator recovery grant by email. The recipient registers a passkey and signs in separately. Public recovery cannot replace an administrator's passkeys.
+
+For authors and moderators, enroll two independent passkeys and turn off mailbox recovery under [personal security](self-service.md). Demoting an administrator leaves recovery locked. Document a support channel and independent checks before enrollment. Decline unverifiable requests. For [shared account deletion](shared-issuer.md#deleting-the-issuer-account), keep a restricted case per request and track export, transfer, disposition and follow-up for each service. Close only after all services have responded.
 
 ## Administrator console
 
@@ -103,10 +116,12 @@ The worker discovers at most 128 due candidates per sweep, then checks the curre
 
 Retention settings govern eligibility for removal. They do not guarantee physical removal at the exact deadline. Monitor lag and capacity, including permanent subject, credential and handle reservations. Expired authority is rejected on use. Consent removal after account deletion runs in batches of at most 20 client IDs. Audit events retain opaque actor and target references, action, outcome and time.
 
+Monitor successful and failed login completions, rate limits, SMTP failures and pending mail age. Alert on delayed recovery delivery. Track database capacity including permanent reservations for interrupted flows. Measure the time until each application rejects a revoked test session. Keep credentials, addresses and subjects out of labels. A 60-second read limit requires each RP to enforce the [shared sign-in contract](shared-issuer.md#revocation-deadline).
+
 ## Backup and restore
 
 1. Before production, establish independent evidence of all security changes and permanent allocations through the recovery point. Back up the encrypted Keyspace and protect its data key separately. Test recovery of that key. A new data key cannot decrypt the existing database or recover its private mailbox indexes.
-2. Stop traffic, isolate the restored cluster and fence **all** writers, including workers. Discard old requests, cursors and cached versions. Reconcile post-snapshot changes from independent records, including deletions, field removals, retired identifiers, consent withdrawal, credentials, suspensions, policy and key changes. A bounded audit view or an earlier snapshot cannot establish continuity. Keep the issuer offline if evidence is incomplete.
+2. Stop traffic, isolate the restored cluster and fence **all** writers, including workers. Discard old requests, cursors and cached versions. Reconcile post-snapshot changes from independent records, including deletions, field removals, retired identifiers, connection and consent generations, recovery protection, credentials, suspensions, policy and key changes. A bounded audit view or an earlier snapshot cannot establish continuity. Keep the issuer offline if evidence is incomplete.
 3. Keep the issuer and data key unchanged. Set `FLINT_PREVIOUS_HISTORY` to the history in the reconciled database and `FLINT_HISTORY` to a fresh, never-used ID. Start one isolated replica to change the marker. Successful binding invalidates previous ephemeral authority and fences writers using the previous marker in this database. External fencing is still required for any separate database copy.
 4. Remove `FLINT_PREVIOUS_HISTORY`, keep the new ID on all replicas and restart. Verify readiness and rejection of old links, codes, sessions and tokens. Verify retained subjects, revocations and deleted data against independent evidence before admitting traffic. For uncertain requests, reconcile the receipt internally. Never replay an ambiguous grant or restore a prior history ID.
 

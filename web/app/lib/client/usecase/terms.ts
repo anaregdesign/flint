@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { object, text } from "../infrastructure/api/http";
 import { publication, readTerms, updateTerms, type Publication } from "../infrastructure/api/terms";
-import { changeFailure } from "./administration";
-import type { Feedback } from "./feedback";
+import { changeFailure, type Feedback } from "./feedback";
 import { reauthenticate } from "./settings";
 
 // Fetch independently of the signup form and the one-time fragment loader.

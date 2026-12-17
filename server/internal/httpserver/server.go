@@ -35,7 +35,7 @@ type server struct {
 	stats    *metrics.Counters
 }
 
-func New(s *identity.Service, protocol Protocol, webDir, operator string) (http.Handler, error) {
+func New(s *identity.Service, protocol Protocol, webDir, operator, collector string) (http.Handler, error) {
 	mux := http.NewServeMux()
 	host, err := url.Parse(s.Issuer)
 	if err != nil {
@@ -55,6 +55,7 @@ func New(s *identity.Service, protocol Protocol, webDir, operator string) (http.
 		return nil, err
 	}
 	h.registerAdmin(mux)
+	h.registerSelf(mux)
 	mux.HandleFunc("GET /api/appearance", func(w http.ResponseWriter, r *http.Request) {
 		tx := s.Begin(r.Context())
 		settings, err := s.Appearance(tx)
@@ -82,7 +83,7 @@ func New(s *identity.Service, protocol Protocol, webDir, operator string) (http.
 	mux.HandleFunc("GET /api/language", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]string{"language": identity.Language(r.Context())})
 	})
-	mux.Handle("GET /metrics", h.protect(stats))
+	mux.Handle("GET /metrics", protect(collector, stats))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		if e := s.Ready(r.Context()); e != nil {
@@ -149,7 +150,7 @@ func spa(mux *http.ServeMux, dir string) error {
 		w.Header().Set("Content-Security-Policy", rules)
 		_, _ = w.Write(data)
 	}
-	for _, route := range []string{"/{$}", "/login", "/signup", "/recovery", "/verify-email", "/consent", "/account", "/account/profile", "/account/passkeys", "/account/apps", "/logout", "/setup", "/admin", "/admin/users", "/admin/users/{id}", "/admin/clients", "/admin/sectors", "/admin/administrators", "/admin/audit", "/admin/system", "/admin/appearance", "/admin/mail", "/admin/smtp", "/admin/terms", "/admin/keys"} {
+	for _, route := range []string{"/{$}", "/login", "/signup", "/recovery", "/verify-email", "/consent", "/account", "/account/profile", "/account/passkeys", "/account/sessions", "/account/apps", "/logout", "/setup", "/admin", "/admin/users", "/admin/users/{id}", "/admin/clients", "/admin/sectors", "/admin/administrators", "/admin/audit", "/admin/system", "/admin/appearance", "/admin/mail", "/admin/smtp", "/admin/terms", "/admin/keys"} {
 		mux.HandleFunc("GET "+route, page)
 	}
 	file := func(w http.ResponseWriter, r *http.Request) {
@@ -179,9 +180,9 @@ func spa(mux *http.ServeMux, dir string) error {
 	mux.HandleFunc("GET /favicon.svg", file)
 	return nil
 }
-func (h *server) protect(next http.Handler) http.Handler {
+func protect(token string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h.operator == "" || len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare([]byte("Bearer "+h.operator), []byte(r.Header.Get("Authorization"))) != 1 {
+		if token == "" || len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare([]byte("Bearer "+token), []byte(r.Header.Get("Authorization"))) != 1 {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -212,6 +213,8 @@ func fail(w http.ResponseWriter, err error) {
 		status, code = 403, "forbidden"
 	case errors.Is(err, identity.ErrConflict):
 		status, code = 409, "conflict"
+	case errors.Is(err, identity.ErrSignupPaused):
+		status, code = 503, "signup_paused"
 	case errors.Is(err, identity.ErrLimited):
 		status, code = 429, "rate_limited"
 	}
@@ -231,7 +234,7 @@ func session(w http.ResponseWriter, raw string) {
 	http.SetCookie(w, c)
 }
 func (h *server) register(mux *http.ServeMux) {
-	mux.Handle("POST /operator", h.protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("POST /operator", protect(h.operator, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var input identity.OperatorRequest
 		if err := decode(r, &input); err != nil {
 			fail(w, err)
@@ -244,7 +247,7 @@ func (h *server) register(mux *http.ServeMux) {
 		}
 		if err != nil {
 			switch input.Action {
-			case "bootstrap", "recover-admin", "suspend", "reinstate", "delete":
+			case "bootstrap", "recover-admin", "recover-protected", "suspend", "reinstate", "delete":
 				h.recordFailure(r.Context(), "operator", "", input.Action, err)
 			}
 			fail(w, err)

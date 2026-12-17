@@ -10,11 +10,14 @@ import (
 const SessionCookie = "__Host-flint-session"
 
 type Service struct {
-	DefaultSMTP SMTPTransport
-	ClientIDsTx func(*Tx) ([]string, error)
-	OnDelivery  func(success bool)
-	OnLogin     func(success bool)
-	OnLimited   func()
+	SignupPaused               bool
+	SendLimit, RecoveryReserve int
+	SendCooldown               time.Duration
+	DefaultSMTP                SMTPTransport
+	ClientIDsTx                func(*Tx) ([]string, error)
+	OnDelivery                 func(success bool)
+	OnLogin                    func(success bool)
+	OnLimited                  func()
 
 	PrivacyKey                                                       []byte
 	bound                                                            time.Time
@@ -30,17 +33,20 @@ type Service struct {
 }
 
 type Account struct {
-	ID       string
-	Email    string       `json:",omitempty"`
-	Status   string       `json:",omitempty"`
-	Epoch    uint64       `json:",omitempty"`
-	Admin    bool         `json:",omitempty"`
-	Revision string       `json:",omitempty"`
-	Keys     []Credential `json:",omitempty"`
+	ID             string
+	Email          string       `json:",omitempty"`
+	Status         string       `json:",omitempty"`
+	Epoch          uint64       `json:",omitempty"`
+	Admin          bool         `json:",omitempty"`
+	RecoveryLocked bool         `json:",omitempty"`
+	Revision       string       `json:",omitempty"`
+	Keys           []Credential `json:",omitempty"`
 }
 type Credential struct {
-	ID   string
-	Data json.RawMessage
+	ID        string
+	Data      json.RawMessage
+	Label     string    `json:",omitempty"`
+	CreatedAt time.Time `json:",omitzero"`
 }
 type Session struct {
 	ID, AccountID, History string
@@ -176,7 +182,13 @@ func (s *Service) Limit(ctx context.Context, group, label string) (result error)
 
 // Validate deployment ownership once, then fence stale replicas on every
 // transaction using the durable marker. History changes require an operator.
-type deployment struct{ Issuer, History string }
+// The original history field must be absent after upgrade. A v0.5
+// writer then reads an empty history and cannot bind, even on restart.
+type deployment struct {
+	Issuer  string
+	History string `json:"HistoryV2"`
+	Legacy  string `json:"History,omitempty"`
+}
 
 func (s *Service) Bind(ctx context.Context) error {
 	return s.BindAfterRestore(ctx, "")
@@ -198,16 +210,31 @@ func (s *Service) BindAfterRestore(ctx context.Context, previous string) error {
 		if err != nil {
 			return err
 		}
-		current := deployment{s.Issuer, s.History}
+		current := deployment{Issuer: s.Issuer, History: s.History}
 		if found && d == current {
 			s.bound = tx.ops["deployment"].Version
 			return nil
 		}
-		if found && (d.Issuer != s.Issuer || previous == "" || d.History != previous) || !found && previous != "" {
+		if found && (d.Issuer != s.Issuer || (d.History == "") == (d.Legacy == "")) || !found && previous != "" {
 			return ErrUnavailable
 		}
-		if err = tx.Create(Key("history", current.History), true, time.Time{}); err != nil {
-			return err
+		if found && d.Legacy != "" {
+			var reserved bool
+			if _, err = tx.Get(Key("history", d.Legacy), &reserved); err != nil {
+				return err
+			}
+			if !reserved {
+				return ErrUnavailable
+			}
+			d.History = d.Legacy
+		}
+		if !found || d.History != s.History {
+			if found && d.History != previous {
+				return ErrUnavailable
+			}
+			if err = tx.Create(Key("history", current.History), true, time.Time{}); err != nil {
+				return err
+			}
 		}
 		if err = tx.Put("deployment", current, time.Time{}); err != nil {
 			return err

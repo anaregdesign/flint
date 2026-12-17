@@ -32,7 +32,7 @@ A client file for a local blog can look like this. Replace the placeholder with 
 
 - Use 1–128 ASCII letters, digits or `._~-` for identifiers and ownership labels. Choose the display name with care. It appears on the consent screen.
 - Register exact HTTPS callback URLs with ASCII hosts. Use A-labels for internationalized domains. Do not include a fragment, user information, or preexisting `code`, `state`, `error` or `iss` parameters. Only `pairwise` subjects are supported. Omitting `subject_type` selects `pairwise`.
-- The space-separated `scope` must include `openid`. Only `email` and `profile` may be added. List permitted [personal claims](external-specification.md#userinfo-disclosure) explicitly. Omitting `first_party` requires consent for personal claims. Omitting `enabled` disables access.
+- The space-separated `scope` must include `openid`. Only `email` and `profile` may be added. List permitted [personal claims](external-specification.md#userinfo-disclosure) explicitly. Every client needs explicit consent for personal claims. `first_party` describes ownership only. Omitting `enabled` disables access.
 - Set `sector_owner` to a stable operator-assigned label after verifying common administrative control. All clients in one sector must have the same owner. Without `sector_identifier_uri`, one client must use one callback host. Ports and paths do not create separate sectors.
 - To share subjects across callback hosts, register the same approved HTTPS `sector_identifier_uri` on each client. Serve a JSON array containing every callback URL exactly, for example `["https://blog.localhost:8444/callback","https://social.localhost:8445/callback"]`. Flint checks the document on creation, edits and re-enablement. Requests have a five-second timeout, a 64 KiB size limit and no redirect following. A manifest's extra entries grant no redirect permissions. Only approve endpoints the operator trusts Flint to contact.
 
@@ -75,6 +75,16 @@ The browser that completes first registration can supply a language tag and time
 
 Only a user-supplied HTTPS picture URL can populate the `picture` claim. Flint’s generated icon and its seed stay private to the issuer. Grouping the language choices in the editor leaves existing profile values and client approvals intact.
 
+## Application sessions
+
+Register the blog and social network separately. Start with `scope=openid`. Use the [shared sign-in rules](shared-issuer.md) for local membership and permissions. Ask the person to choose their public name when joining. Keep role changes and local restrictions separate from authentication.
+
+After validating the ID token, use the [Go example](../server/examples/relyingparty/session.go) as a reference for admission and revalidation. Keep the access token behind the application's own session cookie. Supply `Begin` with the configured issuer, validated principal and the earlier of the local deadline and a conservative access token deadline. Calculate the latter from the start of the exchange and `expires_in`, allowing for timestamp precision and clock uncertainty. Discard the session on logout, leave, expiry or failed validation.
+
+Call `Authorize(ctx, false)` before a protected read and `Authorize(ctx, true)` on every write. Reads may reuse a successful check for less than 60 seconds from its **start**. Deny access on failure. Check local membership, CSRF and permissions for the operation separately. Use fresh authentication with `max_age=0` and verify `auth_time` and the original principal for privileged changes. For a new login create a new transaction and local session. Public reading can continue independently.
+
+On [upgrading from v0.5.1](connections.md#upgrade-from-v051), discard all previous application sessions and unversioned authority. The following historical registry migrations describe only registry changes to otherwise current grants.
+
 ## Change registrations and signing keys
 
 Web changes take effect across replicas without a restart. Every change invalidates pending authorization flows and unspent codes for that client. **Disable** and **Revoke** also invalidate earlier UserInfo tokens permanently, including after re-enabling. Revoke leaves the client available for new sign-ins. Edits and secret rotation preserve existing tokens subject to the current approval, the original grant and any required consent. Applications manage their own sessions separately.
@@ -107,7 +117,7 @@ Before v0.3.0, check for clients that depend on `preferred_username`. Remove tha
 
 Follow the [administrator upgrade procedure](admin-storage.md) and fence all legacy writers first. Start the upgraded replicas with the existing files. The first successful startup tags the stored client fingerprint and records one migration audit event in a single guarded update. Running replicas that only understand the older fingerprint then fail their policy checks. Keep older binaries offline, including during a configuration rollback.
 
-The old registry retained only the file revision of each client's last change. For disabled clients and clients last changed after revision 1, a previous disablement cannot be ruled out. Flint invalidates their pending flows, codes and UserInfo tokens once during upgrade. Applications can start a fresh authorization. Pairwise subjects and issuer sessions remain intact. Enabled registrations unchanged since revision 1 keep their grants subject to the profile migration above.
+The old registry retained only the file revision of each client's last change. For disabled clients and clients last changed after revision 1, a previous disablement cannot be ruled out. Flint invalidates their pending flows, codes and UserInfo tokens once during upgrade. Applications can start a fresh authorization. Pairwise subjects and issuer sessions remain intact. Only current-format grants for enabled registrations unchanged since revision 1 survive this registry-only migration. The [v0.6.0 transition](operations.md#upgrade-to-v060) invalidates every earlier format.
 
 ## Verification
 

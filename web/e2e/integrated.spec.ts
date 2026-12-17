@@ -126,7 +126,12 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   const address = `city-${suffix}@example.net`;
   const updated = `lights-${suffix}@example.net`;
   const authorization = await startAuthorization(page, "openid email profile", "login consent");
+  await expect(page.getByText("Field notes", { exact: true })).toBeVisible();
+  // A second user agent cannot reuse the address bar's flow handle.
+  const flowID = new URL(page.url()).searchParams.get("flow");
+  expect((await request.get("/api/flow?flow=" + flowID)).status()).toBe(400);
   await follow("Create an account");
+  await expect(page.getByText("Field notes", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Create an account", exact: true })).toBeVisible();
   await page.getByLabel("Email address", { exact: true }).fill(address);
   await click("Send confirmation link");
@@ -157,6 +162,11 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
 
   await follow("Passkeys");
   await expect(page.getByRole("button", { name: "Remove passkey 1" })).toHaveCount(0);
+  await expect(page.locator("article time")).toHaveCount(1);
+  await page.locator("article summary").click();
+  await page.getByLabel("Private label").fill("Work key");
+  await click("Verify and save");
+  await expect(page.getByText("Work key", { exact: true })).toBeVisible();
   // Simulate choosing a second device only after verifying with the first.
   // The request and challenge still go to the real server unchanged.
   await page.route("**/api/passkeys/begin", async (route) => {
@@ -165,6 +175,13 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   });
   await click("Add passkey");
   await expect(page.getByRole("status")).toHaveText("Passkey added.");
+  await expect(page.getByText("Work key", { exact: true })).toBeVisible();
+  for (const [current, after] of [["off", "on"], ["on", "off"]]) {
+    await click(`Turn ${current} email recovery`);
+    await click("Verify and continue");
+    await expect(page.getByRole("button", { name: `Turn ${after} email recovery` })).toBeVisible();
+    expect((await (await page.request.get("/api/account")).json()).recovery_locked).toBe(current === "off");
+  }
   await click("Remove passkey 1");
   await click("Verify and remove");
   await expect(page.getByRole("status")).toHaveText("Passkey removed.");
@@ -188,7 +205,7 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
 
   await follow("Apps");
   await click("Withdraw access");
-  await expect(page.getByText(/haven’t shared/)).toBeVisible();
+  await expect(page.getByText("Account identifier only")).toBeVisible();
   await expect((await grant.info()).json()).resolves.toEqual({ sub: grant.sub });
 
   await follow("Account");
@@ -224,6 +241,58 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   const next = await redeem(page, request, silent);
   expect(next.sub).toBe(grant.sub);
   await expect((await next.info()).json()).resolves.toEqual({ sub: grant.sub });
+
+  await page.goto("/account/apps");
+  await expect(page.getByText("Account identifier only")).toBeVisible();
+  await click("Disconnect");
+  await expect(page.getByRole("dialog")).toContainText("Field notes");
+  await click("Verify and continue");
+  await expect(page.getByText("No connected apps.")).toBeVisible();
+  expect((await next.info()).status()).toBe(401);
+  await startAuthorization(page, "openid", "none");
+  expect(new URL(page.url()).searchParams.get("error")).toEqual("consent_required");
+  const reconnect = await startAuthorization(page, "openid", "login");
+  await click("Sign in with a passkey");
+  await expect(page.getByText(/Approval connects/)).toBeVisible();
+  await click("Allow and continue");
+  const connected = await redeem(page, request, reconnect);
+  expect(connected.sub).toBe(grant.sub);
+  expect((await next.info()).status()).toBe(401);
+
+  // Leave an independent session behind, then end it from the same account.
+  await page.context().clearCookies();
+  await page.goto("/login");
+  await click("Sign in with a passkey");
+  await follow("Sessions");
+  await expect(page.getByRole("heading", { name: "Sessions", exact: true })).toBeVisible();
+  const end = page.getByRole("button", { name: "End session", exact: true });
+  for (let i = 0; i < 10 && !await end.count(); i++) {
+    const more = page.getByRole("button", { name: "Next page" });
+    if (!await more.count()) break;
+    const old = await more.getAttribute("value");
+    await more.click();
+    await expect.poll(() => more.evaluateAll(nodes => nodes[0]?.getAttribute("value"))).not.toEqual(old);
+  }
+  await expect(end).toBeVisible();
+  await end.click();
+  await click("Verify and continue");
+  await expect(page.getByRole("status")).toHaveText("Session ended.");
+  expect((await connected.info()).status()).toBe(200);
+  await click("End all sessions");
+  await click("Verify and continue");
+  await expect(page).toHaveURL("/login");
+  expect((await connected.info()).status()).toBe(401);
+  await click("Sign in with a passkey");
+  await follow("Passkeys");
+  await click("Add passkey");
+  await expect(page.getByRole("status")).toHaveText("Passkey added.");
+  await page.getByRole("article").first().getByRole("button", { name: "Report lost passkey" }).click();
+  await click("Verify and continue");
+  await expect(page).toHaveURL("/login");
+  expect((await page.request.get("/api/account")).status()).toBe(401);
+  await click("Sign in with a passkey");
+  await expect(page.getByText(updated)).toBeVisible();
+  expect((await (await page.request.get("/api/account")).json()).passkeys).toHaveLength(1);
   await page.goto("/account");
   await follow("Sign out");
   await click("Sign out");

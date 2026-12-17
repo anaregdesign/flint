@@ -1,13 +1,13 @@
 import type { Language } from "../infrastructure/browser/language";
 
-// Edition 1. Review all translations against the same Japanese clauses.
+// Edition 2. Review all translations against the same Japanese clauses.
 // These are plain text, including the current issuer name when copied for editing.
 const standard = {
   ja: (service: string) => `1. 本規約とサービスの内容
 本規約は、${service}（以下「本サービス」）の利用条件を定めます。本サービスの運営者は、アカウントの登録・管理と、連携アプリへのログインに必要な認証機能を提供します。各アプリの利用には、そのアプリの規約も適用されます。
 
 2. 登録とアカウントの保護
-ご自身が管理するメールアドレスを確認し、パスキーを登録してください。管理者の初回登録は運営者が本人確認のうえ案内します。端末とメールアカウントを安全に管理し、確認リンクを他人に渡さないでください。パスキーは追加・削除できます。すべてのパスキーを失った場合、一般利用者は登録メールアドレスで復旧を申請できます。管理者の復旧には運営者による別の本人確認が必要です。
+ご自身が管理するメールアドレスを確認し、パスキーを登録してください。管理者の初回登録は運営者が本人確認のうえ案内します。端末とメールアカウントを安全に管理し、確認リンクを他人に渡さないでください。パスキーは追加・削除できます。すべてのパスキーを失った場合、メールでの復旧を有効にしている方は登録メールアドレスで復旧を申請できます。管理者とメールでの復旧を無効にした方には、運営者による別の本人確認が必要です。
 
 3. 利用しやすさと安全性のために使う情報
 運営者は、アカウントの作成、本人確認、ログインおよび復旧に、メールアドレスやパスキーの公開鍵などを使用します。端末の暗証番号や生体情報は受け取りません。登録メールアドレスは、メールアドレスの変更など安全に関わる操作の通知と、第7項の重要なお知らせにも使用します。
@@ -15,7 +15,7 @@ const standard = {
 不正利用の防止と問題の調査のため、短時間の繰り返し操作を制限し、アカウントの変更や管理操作の記録を確認します。
 
 4. 連携アプリへの情報提供
-連携アプリにはアカウントを識別するための識別子を渡します。同じ運営主体のアプリが識別子を共有する場合があります。許可された範囲で、メールアドレスと確認状態、ニックネーム、画像の URL、言語、タイムゾーンを提供する場合があります。第三者のアプリへのこれらの情報の提供には、アプリごとに別途同意を求めます。同意はアカウント画面で撤回できます。すでに提供した情報の取り扱いは各アプリにご確認ください。
+連携アプリにはアカウントを識別するための識別子を渡します。同じ運営主体のアプリが識別子を共有する場合があります。許可された範囲で、メールアドレスと確認状態、ニックネーム、画像の URL、言語、タイムゾーンを提供する場合があります。これらの情報の提供には、自社運営を含む各アプリについて個別に同意を求めます。アカウント画面で同意の撤回や連携の解除ができます。各アプリからの退会には別の手続きが必要です。すでに提供した情報の取り扱いは各アプリにご確認ください。
 
 5. 禁止行為と利用制限
 なりすまし、不正アクセス、他人の権利を侵害する行為、サービスを妨害する行為を禁止します。運営者は、規約違反や不正利用のおそれがある場合、調査やアカウントの利用制限を行うことがあります。
@@ -33,7 +33,7 @@ const standard = {
 These terms cover your use of ${service}. The service operator lets you register and manage an account and verifies your identity when you sign in to connected apps. Each app also has its own terms.
 
 2. Registration and account protection
-Verify an email address you control and register a passkey. The operator verifies the first administrator’s identity separately and provides setup instructions. Protect your devices and mailbox and keep verification links private. You can add and remove passkeys. If you lose all of them, you can request recovery through your registered email address. Administrators need separate identity verification by the operator for recovery.
+Verify an email address you control and register a passkey. The operator verifies the first administrator’s identity separately and provides setup instructions. Protect your devices and mailbox and keep verification links private. You can add and remove passkeys. If you lose all of them and email recovery is enabled, you can request recovery through your registered address. Administrators and people who disable email recovery require independent verification by the operator.
 
 3. Information used for convenience and security
 The operator uses your email address and passkey information, including public keys, to create your account, verify your identity, sign you in and help you recover access. The service never receives your device PIN or biometric data. Your registered address also receives security notifications such as email changes and the important notices described in section 7.
@@ -41,7 +41,7 @@ To save you time, the service uses the language and time zone available from you
 To prevent misuse and investigate problems, the operator limits repeated requests over short periods and reviews records of account changes and administrative actions.
 
 4. Sharing with connected apps
-Connected apps receive an identifier for your account. Apps under common management may share an identifier. Within their permissions, apps may also receive your email address and its verification status, nickname, picture URL, language and time zone. Each third-party app needs separate consent to receive these details. You can withdraw consent in your account. Contact the app about information it already received.
+Connected apps receive an identifier for your account. Apps under common management may share an identifier. Within their permissions, apps may also receive your email address and its verification status, nickname, picture URL, language and time zone. Each app, including those run by the operator, needs separate consent to receive these details. You can withdraw consent or disconnect an app in your account. Leaving the app is a separate step. Contact the app about information it already received.
 
 5. Prohibited conduct and restrictions
 Do not impersonate others, access accounts without permission, violate others’ rights or interfere with the service. The operator may investigate and restrict access if it suspects misuse or a breach of these terms.
@@ -59,7 +59,7 @@ The operator may revise these terms as needed and will announce the changes and 
 Estas condiciones regulan el uso de ${service}. El responsable del servicio le permite registrar y gestionar su cuenta y verifica su identidad al iniciar sesión en aplicaciones conectadas. Cada aplicación también tiene sus propias condiciones.
 
 2. Registro y protección de la cuenta
-Verifique una dirección de correo que controle y registre una llave de acceso. El responsable verifica por separado la identidad del primer administrador y le facilita instrucciones. Proteja sus dispositivos y su correo y no comparta enlaces de verificación. Puede añadir y eliminar llaves de acceso. Si las pierde todas, puede solicitar la recuperación mediante el correo registrado. Para recuperar su cuenta, los administradores necesitan una verificación de identidad independiente por parte del responsable.
+Verifique una dirección de correo que controle y registre una llave de acceso. El responsable verifica por separado la identidad del primer administrador y le facilita instrucciones. Proteja sus dispositivos y su correo y no comparta enlaces de verificación. Puede añadir y eliminar llaves de acceso. Si las pierde todas y la recuperación por correo está activa, puede solicitarla mediante el correo registrado. El responsable deberá verificar por separado la identidad de los administradores y de quienes desactiven la recuperación por correo.
 
 3. Información para facilitar el uso y mejorar la seguridad
 El responsable usa su correo y los datos de las llaves de acceso, incluidas las claves públicas, para crear la cuenta, verificar su identidad, iniciar sesión y recuperar el acceso. El servicio nunca recibe el PIN del dispositivo ni datos biométricos. También usa el correo registrado para avisar de operaciones de seguridad, como un cambio de correo, y enviar los avisos del apartado 7.
@@ -67,7 +67,7 @@ Para ahorrarle tiempo, al registrarse se usan el idioma y la zona horaria dispon
 Para evitar abusos e investigar problemas, el responsable limita las solicitudes repetidas en intervalos cortos y revisa los registros de cambios de cuenta y operaciones administrativas.
 
 4. Datos compartidos con aplicaciones conectadas
-Las aplicaciones conectadas reciben un identificador de cuenta. Las que tienen una gestión común pueden compartir identificador. Según sus permisos, también pueden recibir su correo y su estado de verificación, apodo, URL de imagen, idioma y zona horaria. Se solicita su consentimiento por separado para que cada aplicación de terceros reciba estos datos. Puede retirarlo desde su cuenta. Consulte a cada aplicación sobre los datos que ya recibió.
+Las aplicaciones conectadas reciben un identificador de cuenta. Las que tienen una gestión común pueden compartir identificador. Según sus permisos, también pueden recibir su correo y su estado de verificación, apodo, URL de imagen, idioma y zona horaria. Cada aplicación, incluidas las del responsable del servicio, necesita su consentimiento por separado para recibir estos datos. Puede retirar su consentimiento o desvincular una aplicación desde su cuenta. La baja en la aplicación se tramita por separado. Consulte a cada aplicación sobre los datos que ya recibió.
 
 5. Conductas prohibidas y restricciones
 Se prohíbe suplantar identidades, acceder sin autorización, vulnerar derechos de otras personas o interferir con el servicio. El responsable puede investigar y restringir el acceso si sospecha un abuso o incumplimiento de estas condiciones.
@@ -85,7 +85,7 @@ El responsable puede revisar estas condiciones cuando sea necesario. Comunicará
 Ces conditions régissent votre utilisation de ${service}. L’exploitant du service vous permet de créer et de gérer votre compte et vérifie votre identité lors de la connexion aux applications liées. Chaque application a également ses propres conditions.
 
 2. Inscription et protection du compte
-Vérifiez une adresse électronique que vous contrôlez et enregistrez une clé d’accès. L’exploitant vérifie séparément l’identité du premier administrateur et lui fournit les instructions nécessaires. Protégez vos appareils et votre messagerie et gardez les liens de vérification confidentiels. Vous pouvez ajouter et supprimer des clés d’accès. Si vous les perdez toutes, vous pouvez demander à récupérer votre compte via votre adresse enregistrée. Pour les administrateurs, l’exploitant doit vérifier leur identité séparément avant toute récupération.
+Vérifiez une adresse électronique que vous contrôlez et enregistrez une clé d’accès. L’exploitant vérifie séparément l’identité du premier administrateur et lui fournit les instructions nécessaires. Protégez vos appareils et votre messagerie et gardez les liens de vérification confidentiels. Vous pouvez ajouter et supprimer des clés d’accès. Si vous les perdez toutes et que la récupération par e-mail est activée, vous pouvez la demander via votre adresse enregistrée. Pour les administrateurs et les personnes qui désactivent la récupération par e-mail, l’exploitant doit vérifier leur identité séparément.
 
 3. Informations utilisées pour simplifier et sécuriser l’accès
 L’exploitant utilise votre adresse et les données des clés d’accès, dont les clés publiques, pour créer votre compte, vérifier votre identité, vous connecter et vous aider à récupérer votre compte. Le service ne reçoit jamais le code confidentiel de votre appareil ni vos données biométriques. Votre adresse enregistrée sert aussi à vous avertir des opérations liées à la sécurité, comme un changement d’adresse, et à envoyer les informations de l’article 7.
@@ -93,7 +93,7 @@ Pour vous faire gagner du temps, le service initialise votre profil avec la lang
 Pour prévenir les abus et analyser les incidents, l’exploitant limite les demandes répétées sur de courtes périodes et consulte les journaux des modifications de comptes et des opérations administratives.
 
 4. Informations transmises aux applications liées
-Les applications liées reçoivent un identifiant de compte. Des applications sous gestion commune peuvent partager un même identifiant. Selon leurs autorisations, elles peuvent aussi recevoir votre adresse et son état de vérification, votre pseudonyme, l’URL de votre image, votre langue et votre fuseau horaire. Votre consentement est demandé séparément pour chaque application tierce qui reçoit ces données. Vous pouvez le retirer depuis votre compte. Contactez chaque application au sujet des données déjà reçues.
+Les applications liées reçoivent un identifiant de compte. Des applications sous gestion commune peuvent partager un même identifiant. Selon leurs autorisations, elles peuvent aussi recevoir votre adresse et son état de vérification, votre pseudonyme, l’URL de votre image, votre langue et votre fuseau horaire. Votre consentement est demandé séparément pour chaque application qui reçoit ces données, y compris celles de l’exploitant. Vous pouvez retirer votre consentement ou dissocier une application depuis votre compte. La désinscription de l’application se fait séparément. Contactez chaque application au sujet des données déjà reçues.
 
 5. Interdictions et restrictions
 Il est interdit d’usurper une identité, d’accéder au service sans autorisation, de porter atteinte aux droits d’autrui ou de perturber le service. En cas de soupçon d’abus ou de manquement à ces conditions, l’exploitant peut enquêter et restreindre l’accès.

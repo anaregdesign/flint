@@ -33,11 +33,15 @@ All entries are required unless marked optional. Values in the [local fixture](.
 | `FLINT_FLASHLIGHT_CA_FILE`, `FLINT_FLASHLIGHT_CERT_FILE`, `FLINT_FLASHLIGHT_KEY_FILE` | PEM trust bundle, authorized Document client chain and private key for mTLS. |
 | `FLINT_CLIENTS_FILE`, `FLINT_SIGNING_KEYS_FILE` | Revisioned [client and signing JSON](integration.md). Keep client credentials and signing keys separate. |
 | `FLINT_DATA_KEY_FILE` | 32 random bytes encoded as unpadded base64url. Used for record encryption and to derive private address indexes and account icon seeds. Back up separately. |
+| `FLINT_METRICS_TOKEN_FILE` | Independent 32 random bytes encoded as unpadded base64url for private `GET /metrics`. Reuse of the data or operator secret fails startup. |
 | `FLINT_OPERATOR_TOKEN_FILE` | Independent 32 random bytes encoded as unpadded base64url. Use the encoded string as the [management bearer token](operations.md#account-administration). |
 | `FLINT_SMTP_ADDR`, `FLINT_SMTP_FROM` | SMTP host and port 1–65535 with STARTTLS, plus a single sender address without a display name. |
 | `FLINT_SMTP_CA_FILE` | Optional PEM trust bundle replacing system roots for SMTP. |
 | `FLINT_SMTP_USER`, `FLINT_SMTP_PASSWORD_FILE` | Optional pair for SMTP authentication over TLS. Omit both for a trusted relay. Trailing line endings are removed from the password file. |
-| `FLINT_RATE_LIMIT` | Integer requests per fixed window, 1–1000000. Each protected route and direct peer IP has a bucket. Sends also share a bucket per normalized address. Account for gateway and NAT sharing. |
+| `FLINT_RATE_LIMIT` | Integer requests per fixed window, 1–1000000. Each protected route and direct peer IP has a bucket. Link attempts also have an address bucket per pool. Account for gateway and NAT sharing. |
+| `FLINT_SIGNUP_PAUSED` | Exactly `true` or `false`. The example uses `false`. Pause new public signup link requests only. |
+| `FLINT_SEND_LIMIT` | Total link admission budget split across two fixed-window pools, integer 2–1000000. |
+| `FLINT_RECOVERY_RESERVE` | Recovery-only attempts, integer from 1 to one less than `FLINT_SEND_LIMIT`. |
 | `FLINT_MAX_KEYS` | Integer passkeys per account, 2–12. |
 
 ### SMTP defaults and overrides
@@ -74,7 +78,14 @@ Use the same syntax and bounds as the session settings. All are required. Set an
 | `FLINT_RECEIPT_TTL` | `24h` | Commit reconciliation records, minimum `1m` |
 | `FLINT_NOTIFICATION_TTL` | `24h` | Maximum notification delivery period, shortened by link expiry |
 | `FLINT_RETRY_INTERVAL` | `30s` | Mail delivery lease and retry delay |
+| `FLINT_SEND_COOLDOWN` | `30s` | Minimum interval per normalized address within each pool, including across window boundaries |
 | `FLINT_RATE_WINDOW` | `1m` | Fixed window for request and send limits |
+
+## Mail admission
+
+The example sets `FLINT_SEND_LIMIT=60`, `FLINT_RECOVERY_RESERVE=15` and `FLINT_RATE_WINDOW=1m`. Signup and email changes share 45 admissions. Recovery has 15. The two windows start independently on first admission and cannot borrow from each other. They span all replicas. A valid request for an ineligible address still consumes capacity. Security notifications and SMTP retries need separate relay capacity. See the [admission rules](shared-issuer.md#admission-and-observability).
+
+Set `FLINT_SIGNUP_PAUSED=true` across replicas in a coordinated restart to refuse new signup requests with HTTP 503 `signup_paused`. Issued links and grants retain their deadlines. Passkey login and recovery remain available. Use per-client limits at the trusted gateway, including when many users share the same backend peer address.
 
 ## Startup and deployment
 

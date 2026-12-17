@@ -320,6 +320,8 @@ func (srv *Server) Register(mux *http.ServeMux) {
 		"POST /token":                           srv.token,
 		"GET /userinfo":                         srv.userInfo,
 		"POST /userinfo":                        srv.userInfo,
+		"GET /api/flow":                         srv.requester,
+		"POST /api/disconnect":                  srv.disconnect,
 		"POST /api/resume":                      srv.resume,
 		"GET /api/consent":                      srv.consent,
 		"POST /api/consent":                     srv.consent,

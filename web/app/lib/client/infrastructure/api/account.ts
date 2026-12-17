@@ -16,12 +16,39 @@ export async function getAccount(signal: AbortSignal) {
     avatarSeed: text(data.avatar_seed),
     email: text(data.email),
     admin: data.admin === true,
+    recoveryLocked: data.recovery_locked === true,
     profile,
-    passkeys: list(data.passkeys).map((key) => text(object(key).id)),
+    passkeys: list(data.passkeys).map((key) => {
+      const row = object(key);
+      return {
+        id: text(row.id),
+        label: row.label ? text(row.label) : "",
+        createdAt: row.created_at ? text(row.created_at) : undefined,
+      };
+    }),
   };
 }
 
 export type Account = Awaited<ReturnType<typeof getAccount>>;
+
+export async function sessionPage(signal: AbortSignal, cursor?: string) {
+  const data = await api("security", signal, { action: "sessions", cursor });
+  return {
+    items: list(data.sessions).map((item) => {
+      const row = object(item);
+      return {
+        id: text(row.id), authTime: text(row.auth_time), lastActivity: text(row.last_activity),
+        expires: text(row.expires), current: row.current === true,
+      };
+    }),
+    cursor: data.next ? text(data.next) : undefined,
+  };
+}
+
+export async function requestingApp(flow: string, signal: AbortSignal) {
+  const data = await api("flow?" + new URLSearchParams({ flow }), signal);
+  return { id: text(data.client_id), name: text(data.client_name) };
+}
 
 function client(value: unknown) {
   const data = object(value);

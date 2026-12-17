@@ -33,6 +33,10 @@ FLINT_NOTIFICATION_TTL=24h
 FLINT_RETRY_INTERVAL=30s
 FLINT_RATE_WINDOW=1m
 FLINT_RATE_LIMIT=30
+FLINT_SIGNUP_PAUSED=false
+FLINT_SEND_COOLDOWN=30s
+FLINT_SEND_LIMIT=60
+FLINT_RECOVERY_RESERVE=15
 FLINT_MAX_KEYS=8
 FLINT_SMTP_ADDR=mailpit:1025
 FLINT_SMTP_FROM=no-reply@flint.example
@@ -45,7 +49,7 @@ EOF
  python3 - "$work" <<'PY'
 import base64, hashlib, json, pathlib, secrets, sys
 tmp=pathlib.Path(sys.argv[1])
-for file in ['operator-token','data-key']:
+for file in ['operator-token','data-key','metrics-token']:
     pathlib.Path(file).write_text(secrets.token_urlsafe(32))
 client_secret=secrets.token_urlsafe(32)
 (tmp/'blog-client-secret').write_text(client_secret)
@@ -60,7 +64,7 @@ pathlib.Path('signing-keys.json').write_text(json.dumps({'revision':1,'active_ki
 PY
  # The parent directory remains private. Only this fixture mounts these files.
  chmod 755 .
- chmod 444 tls.crt tls.key clients.json signing-keys.json operator-token data-key
+ chmod 444 tls.crt tls.key clients.json signing-keys.json operator-token data-key metrics-token
 )
 export FLINT_TEST_CLIENT_SECRET_FILE="$work/blog-client-secret"
 echo "Disposable client secret file: $FLINT_TEST_CLIENT_SECRET_FILE" >&2

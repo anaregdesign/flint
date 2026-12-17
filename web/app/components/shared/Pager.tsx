@@ -10,7 +10,7 @@ export function Pager({ cursor, first, filters }: Props) {
   const { t } = useLanguage();
   if (!cursor && first) return null;
   return (
-    <Form method="post" className="admin-actions">
+    <Form method="post" className="admin-actions pager">
       {Object.entries(filters ?? {}).map(([key, value]) =>
         value && <input key={key} type="hidden" name={key} value={value} />)}
       {!first && <Submit className="plain" name="cursor" value="" pending="Loading…">{t("First page")}</Submit>}
