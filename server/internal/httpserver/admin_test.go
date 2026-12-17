@@ -24,7 +24,7 @@ func adminApp(t *testing.T, s *identity.Service) http.Handler {
 	}
 	provider := browserProvider(t, s)
 	s.ClientIDsTx = provider.ClientIDsTx
-	h, err := httpserver.New(s, provider, dir, "only-on-the-operator-channel")
+	h, err := httpserver.New(s, provider, dir, "only-on-the-operator-channel", "read-metrics")
 	if err != nil {
 		t.Fatal(err)
 	}

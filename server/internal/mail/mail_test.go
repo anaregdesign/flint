@@ -16,9 +16,10 @@ import (
 func TestTranslatedMessage(t *testing.T) {
 	smtp := &SMTP{issuer: "https://id.example", from: "flint@example.org", defaultDisplayName: "Example ID"}
 	expires := time.Date(2030, 1, 1, 17, 0, 0, 0, time.FixedZone("JST", 9*60*60))
-	for _, purpose := range []string{"signup", "email", "recovery", "changed", "replaced"} {
+	for _, purpose := range []string{"signup", "email", "recovery", "changed", "replaced",
+		"key-added", "key-removed", "recovery-locked", "recovery-unlocked"} {
 		m := identity.Message{Purpose: purpose, Address: "user@example.net", Deadline: expires}
-		link := purpose != "changed" && purpose != "replaced"
+		link := purpose == "signup" || purpose == "email" || purpose == "recovery"
 		if link {
 			m.Token = identity.Random()
 		}
@@ -51,6 +52,9 @@ func TestTranslatedMessage(t *testing.T) {
 				t.Fatal(err)
 			}
 			body := string(b)
+			if !link && tc.language != "" && !strings.Contains(body, translations[tc.language].alert) {
+				t.Fatal("security notice missing localized contact instructions")
+			}
 			if !strings.Contains(body, subject) || strings.Contains(body, "https://") != link {
 				t.Fatal("incorrect message content")
 			}

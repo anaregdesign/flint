@@ -24,7 +24,7 @@ func (s *Service) issue(tx *Tx, kind string, g grant) (string, error) {
 		return "", err
 	}
 	g.History = s.History
-	if g.Purpose == "recovery" || g.Purpose == "admin" {
+	if g.Purpose == "recovery" || g.Purpose == "admin" || g.Purpose == "protected" {
 		if err := s.rememberRecovery(tx, g); err != nil {
 			return "", err
 		}
@@ -96,10 +96,18 @@ func (s *Service) RequestLink(ctx context.Context, purpose, email, raw, proof st
 	if err != nil {
 		return err
 	}
-	if err = s.Limit(ctx, "send", s.privateKey("addr", email)); err != nil {
+	tx := s.Begin(ctx)
+	var a *Account
+	if purpose == "email" {
+		// Check session and proof before charging the shared pool.
+		_, a, err = s.authorizeEdit(tx, raw, proof)
+		if err != nil {
+			return err
+		}
+	}
+	if err = s.admitLink(ctx, purpose, email); err != nil {
 		return err
 	}
-	tx := s.Begin(ctx)
 	now := s.Now().UTC()
 	expires := now.Add(s.LinkTTL)
 	var owner string
@@ -107,7 +115,6 @@ func (s *Service) RequestLink(ctx context.Context, purpose, email, raw, proof st
 	if err != nil {
 		return err
 	}
-	var a *Account
 	var proposed string
 	switch purpose {
 	case "signup":
@@ -124,13 +131,12 @@ func (s *Service) RequestLink(ctx context.Context, purpose, email, raw, proof st
 		if e != nil {
 			return e
 		}
-		if !found || old.ID != owner || old.Email != email || old.Status != "active" || old.Admin {
+		if !found || old.ID != owner || old.Email != email || old.Status != "active" || old.recoveryPurpose() != "recovery" {
 			return nil
 		}
 		a = &old
 	case "email":
-		_, a, err = s.authorizeEdit(tx, raw, proof)
-		if err == nil && held {
+		if held {
 			return ErrConflict
 		}
 		proposed = email
@@ -180,7 +186,7 @@ func (s *Service) Verify(ctx context.Context, purpose, token string) (string, er
 			return "", err
 		}
 	case "signup", "recovery":
-		if (purpose == "signup" && a.Status != "pending") || (purpose == "recovery" && (a.Status != "active" || a.Admin)) {
+		if (purpose == "signup" && a.Status != "pending") || (purpose == "recovery" && (a.Status != "active" || a.recoveryPurpose() != "recovery")) {
 			return "", ErrUnauthorized
 		}
 		g.Expires = s.Now().Add(s.GrantTTL)
@@ -325,15 +331,13 @@ func (s *Service) enrollment(tx *Tx, k, mode string) (*grant, *Account, error) {
 		return nil, nil, err
 	}
 	expected := mode
-	if a.Admin {
-		if mode == "signup" {
-			if err := setupOpen(tx); err != nil {
-				return nil, nil, err
-			}
-			expected = "bootstrap"
-		} else {
-			expected = "admin"
+	if mode == "recovery" {
+		expected = a.recoveryPurpose()
+	} else if a.Admin {
+		if err := setupOpen(tx); err != nil {
+			return nil, nil, err
 		}
+		expected = "bootstrap"
 	}
 	if g.Purpose != expected || (mode == "signup" && a.Status != "pending") || (mode == "recovery" && a.Status != "active") {
 		return nil, nil, ErrUnauthorized
@@ -406,7 +410,8 @@ func (s *Service) FinishPasskey(ctx context.Context, raw, challenge string, resp
 		matched := false
 		for i, key := range a.Keys {
 			if key.ID == cred.ID {
-				a.Keys[i] = cred
+				// The authenticator updates its own record only.
+				a.Keys[i].Data = cred.Data
 				matched = true
 				break
 			}
@@ -458,16 +463,20 @@ func (s *Service) register(tx *Tx, a *Account, mode string, cred Credential) err
 		}
 		a.Keys = nil
 		a.Epoch++
-		if err := s.enqueue(tx, a.ID, a.Email, "replaced", "", s.Now().Add(s.NotificationTTL)); err != nil {
+		if err := s.notifySecurity(tx, a, "replaced"); err != nil {
 			return err
 		}
 	case "add":
+		if err := s.notifySecurity(tx, a, "key-added"); err != nil {
+			return err
+		}
 	default:
 		return ErrInvalid
 	}
 	if len(a.Keys) >= s.MaxKeys {
 		return ErrInvalid
 	}
+	cred.CreatedAt, cred.Label = s.Now().UTC(), ""
 	a.Keys = append(a.Keys, cred)
 	return s.save(tx, a, mode)
 }

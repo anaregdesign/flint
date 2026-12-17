@@ -1,6 +1,6 @@
 import type { Client } from "~/lib/client/infrastructure/api/clients";
 import { useLanguage } from "~/lib/client/usecase/localization";
-import { ConfirmAction } from "./ConfirmAction";
+import { ConfirmAction } from "../shared/ConfirmAction";
 import { Registration } from "./Registration";
 
 export function ClientEntry({ client }: { client: Client }) {

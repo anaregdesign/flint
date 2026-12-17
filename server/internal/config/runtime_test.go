@@ -61,8 +61,9 @@ func runtimeEnv(t *testing.T) map[string]string {
 		"FLINT_FLASHLIGHT_CA_FILE": "/client/ca", "FLINT_FLASHLIGHT_CERT_FILE": "/client/cert",
 		"FLINT_FLASHLIGHT_KEY_FILE": "/client/key", "FLINT_CLIENTS_FILE": "/clients.json",
 		"FLINT_SIGNING_KEYS_FILE": "/keys.json", "FLINT_DATA_KEY_FILE": secret(1),
-		"FLINT_OPERATOR_TOKEN_FILE": secret(2),
-		"FLINT_SMTP_ADDR":           "smtp.example.test:587", "FLINT_SMTP_FROM": "noreply@example.test",
+		"FLINT_OPERATOR_TOKEN_FILE": secret(2), "FLINT_METRICS_TOKEN_FILE": secret(3),
+		"FLINT_SIGNUP_PAUSED": "false", "FLINT_SEND_COOLDOWN": "30s", "FLINT_SEND_LIMIT": "60", "FLINT_RECOVERY_RESERVE": "15",
+		"FLINT_SMTP_ADDR": "smtp.example.test:587", "FLINT_SMTP_FROM": "noreply@example.test",
 		"FLINT_SESSION_IDLE_TIMEOUT": "15m", "FLINT_SESSION_MAX_LIFETIME": "8h",
 		"FLINT_CODE_TTL": "60s", "FLINT_FLOW_TTL": "10m", "FLINT_ID_TOKEN_TTL": "5m",
 		"FLINT_ACCESS_TOKEN_TTL": "12m", "FLINT_LINK_TTL": "15m", "FLINT_GRANT_TTL": "6m",
@@ -198,5 +199,31 @@ func TestRuntimeRejectsWrongIssuerCertificate(t *testing.T) {
 	for _, delta := range []time.Duration{-2 * time.Hour, 2 * time.Hour} {
 		env["FLINT_TLS_CERT_FILE"], env["FLINT_TLS_KEY_FILE"] = runtimeTLS(t, time.Now().Add(delta))
 		load()
+	}
+}
+
+func TestAdmissionAndCollectorSettings(t *testing.T) {
+	env := runtimeEnv(t)
+	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+	env["FLINT_SIGNUP_PAUSED"] = "true"
+	c, err := runtimeSettings(nil, lookup)
+	if err != nil || !c.SignupPaused || c.SendLimit != 60 || c.RecoveryReserve != 15 || c.SendCooldown != 30*time.Second || c.MetricsToken == "" || c.MetricsToken == c.OperatorToken {
+		t.Fatalf("invalid admission configuration: %v", err)
+	}
+	for k, vals := range map[string][]string{
+		"FLINT_SIGNUP_PAUSED":      {"TRUE", "", "0", "off", "false "},
+		"FLINT_SEND_LIMIT":         {"1", "15", "1000001"},
+		"FLINT_RECOVERY_RESERVE":   {"0", "60", "61"},
+		"FLINT_SEND_COOLDOWN":      {"0s", "-1m", "1.1s", "20"},
+		"FLINT_METRICS_TOKEN_FILE": {env["FLINT_DATA_KEY_FILE"], env["FLINT_OPERATOR_TOKEN_FILE"], runtimeFile(t, "not-a-key")},
+	} {
+		old := env[k]
+		for _, value := range vals {
+			env[k] = value
+			if got, err := runtimeSettings(nil, lookup); err == nil || !strings.Contains(err.Error(), k) || !reflect.ValueOf(got).IsZero() {
+				t.Errorf("invalid %s accepted or misreported: %v", k, err)
+			}
+		}
+		env[k] = old
 	}
 }

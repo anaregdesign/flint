@@ -1,11 +1,15 @@
 export class UnsupportedBrowser extends Error {}
 
-export function checkSupport() {
-  if (!window.isSecureContext || !window.PublicKeyCredential ||
-      !PublicKeyCredential.parseCreationOptionsFromJSON ||
-      !PublicKeyCredential.parseRequestOptionsFromJSON || !PublicKeyCredential.prototype.toJSON) {
-    throw new UnsupportedBrowser();
-  }
+export function supportsPasskeys(enroll: boolean) {
+  return window.isSecureContext && typeof window.PublicKeyCredential === "function" &&
+    typeof PublicKeyCredential.prototype.toJSON === "function" &&
+    (enroll
+      ? typeof PublicKeyCredential.parseCreationOptionsFromJSON === "function" && typeof navigator.credentials?.create === "function"
+      : typeof PublicKeyCredential.parseRequestOptionsFromJSON === "function" && typeof navigator.credentials?.get === "function");
+}
+
+export function checkSupport(enroll: boolean) {
+  if (!supportsPasskeys(enroll)) throw new UnsupportedBrowser();
 }
 
 // Use the browser's WebAuthn JSON codecs for binary fields and extensions.

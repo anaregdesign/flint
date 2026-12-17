@@ -14,6 +14,7 @@ data:
   FLINT_CLIENTS_FILE: "/keys/clients.json"
   FLINT_SIGNING_KEYS_FILE: "/keys/signing-keys.json"
   FLINT_DATA_KEY_FILE: "/keys/data-key"
+  FLINT_METRICS_TOKEN_FILE: "/keys/metrics-token"
   FLINT_OPERATOR_TOKEN_FILE: "/keys/operator-token"
   FLINT_FLASHLIGHT_URL: "https://flashlight.storage.svc:8080"
   # Optional override for the Database registered on every Flashlight Server.
@@ -41,6 +42,10 @@ data:
   FLINT_RETRY_INTERVAL: "30s"
   FLINT_RATE_WINDOW: "1m"
   FLINT_RATE_LIMIT: "30"
+  FLINT_SIGNUP_PAUSED: "false"
+  FLINT_SEND_COOLDOWN: "30s"
+  FLINT_SEND_LIMIT: "60"
+  FLINT_RECOVERY_RESERVE: "15"
   FLINT_MAX_KEYS: "8"
 ---
 apiVersion: apps/v1

@@ -2,7 +2,7 @@
 
 Use a private development machine. The fixture exposes the issuer and an unauthenticated test mailbox only on loopback. Anyone with local access to the mailbox can read the test links. Use synthetic addresses and leave production credentials out of this setup.
 
-Install Python 3, Docker with Compose v2 and the [Flashlight fixture prerequisites](../../docs/flashlight.md#disposable-development-cluster). Free ports 8443 and 8025. Run from the repository root.
+Install Python 3, Docker with Compose v2 or later and the [Flashlight fixture prerequisites](../../docs/flashlight.md#disposable-development-cluster). The interactive command needs free ports 8443 and 8025. The [smoke test](#smoke-test) uses separate ports. Run from the repository root.
 
 ```sh
 docker build -t ghcr.io/anaregdesign/flint:local .
@@ -34,15 +34,15 @@ Open the file in your private test browser and follow its `/setup` link. Registe
 
 ## Smoke test
 
-After building the image, run this instead of the interactive command.
+After building the image, run this with a Compose version that supports `!override`. You can leave an interactive fixture running.
 
 ```sh
 scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
 ```
 
-The script verifies TLS, readiness, the web UI and Discovery. It submits a signup, reads its message through Mailpit, redeems the verification link once and checks that replay fails. It also checks the private administrator setup link and file permissions, then removes that file. The test never prints a link or grant.
+The script verifies TLS, readiness, the web UI and Discovery. It checks that only the monitoring credential reads `/metrics` and that it cannot call `/operator`. It submits a signup, reads its message through Mailpit, redeems the verification link once and checks that replay fails. It also checks the private administrator setup link and file permissions, then removes that file. The test never prints a link or grant.
 
-The smoke test enables the `failover` profile. Both replicas share the issuer, keys and database. It reaches the second replica on a random loopback port while preserving the original TLS name, `Host` and `Origin`.
+The smoke test enables the `failover` profile. Both replicas share the test issuer, keys and database. A temporary Compose override lets Docker assign separate loopback ports for both replicas and Mailpit. The script discovers those ports while preserving the original TLS name, `Host` and browser `Origin`. Only the smoke test passes `FLINT_TEST_SMOKE_PORT` to the setup helper.
 
 1. Submit a second signup to the first replica. Stop it after the confirmation message arrives.
 2. Check the second replica's readiness and exchange the link for an enrollment grant.

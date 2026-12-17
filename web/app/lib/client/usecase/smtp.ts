@@ -1,8 +1,8 @@
 import { updateSMTP } from "../infrastructure/api/smtp";
 import { RequestError, text } from "../infrastructure/api/http";
-import { changeFailure, field } from "./administration";
+import { field } from "./administration";
+import { changeFailure, type Feedback } from "./feedback";
 import { normalizeDisplayName } from "./appearance";
-import type { Feedback } from "./feedback";
 import { reauthenticate } from "./settings";
 
 export const maxPEMBytes = 32 * 1024;

@@ -16,3 +16,7 @@ import Flint.Localization
 import Flint.MailSettings
 import Flint.Appearance
 import Flint.Terms
+import Flint.SharedIssuer
+import Flint.Admission
+import Flint.Connection
+import Flint.SelfService

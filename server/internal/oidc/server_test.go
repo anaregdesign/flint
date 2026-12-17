@@ -217,7 +217,7 @@ func TestAuthorizationAndReplay(t *testing.T) {
 	}
 	var keys keySet
 	must(t, json.Unmarshal(f.do("GET", "/jwks", "", nil).Body.Bytes(), &keys))
-	code := f.code("blog", "openid email profile")
+	code := f.approveCode(f.params("blog"))
 	if data(t, f.redeem("blog", code, "z"+verifier, ""), 400)["error"] != "invalid_grant" {
 		t.Fatal("PKCE")
 	}
@@ -299,12 +299,7 @@ func TestInteractivePromptsAndConsent(t *testing.T) {
 	if len(data(t, f.do("GET", "/api/consents", "next", nil), 200)["clients"].([]any)) != 1 {
 		t.Fatal("missing consent")
 	}
-	tx := f.s.Begin(t.Context())
-	key := identity.Key("consent", "a", "social")
-	_, err = tx.Get(key, nil)
-	must(t, err)
-	must(t, tx.Delete(key))
-	must(t, tx.Commit())
+	must(t, f.s.Withdraw(t.Context(), "next", "social"))
 	if len(data(t, f.info(raw), 200)) != 1 {
 		t.Fatal("withdrawal was ignored")
 	}
@@ -355,7 +350,9 @@ func TestPrivateKeyJWT(t *testing.T) {
 
 func TestClientRevisionsAndKeyRotation(t *testing.T) {
 	f := setup(t)
-	access := data(t, f.redeem("blog", f.code("blog", "openid email"), verifier, ""), 200)["access_token"].(string)
+	q := f.params("blog")
+	q.Set("scope", "openid email")
+	access := data(t, f.redeem("blog", f.approveCode(q), verifier, ""), 200)["access_token"].(string)
 	before := f.handler
 	pending := f.code("blog", "openid")
 	f.doc.Revision++
@@ -363,8 +360,8 @@ func TestClientRevisionsAndKeyRotation(t *testing.T) {
 	after := f.open()
 	data(t, f.info(access), 503)
 	f.handler = after
-	if len(data(t, f.info(access), 200)) != 1 {
-		t.Fatal("old grant bypassed new consent requirement")
+	if len(data(t, f.info(access), 200)) != 3 {
+		t.Fatal("reclassification changed an explicitly approved grant")
 	}
 	data(t, f.redeem("blog", pending, verifier, ""), 400)
 	f.doc.Revision++
@@ -451,6 +448,7 @@ func TestSessionAndGrantDeadlines(t *testing.T) {
 	q := f.params("blog")
 	q.Set("prompt", "none")
 	q.Set("max_age", "5")
+	q.Set("scope", "openid")
 	f.now = f.now.Add(5 * time.Second)
 	u := location(t, f.do("GET", "/authorize?"+q.Encode(), "first", nil))
 	code := u.Query().Get("code")

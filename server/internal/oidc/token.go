@@ -162,14 +162,8 @@ func (srv *Server) exchange(tx *identity.Tx, c *client, q url.Values) (map[strin
 	if err = g.checkSubject(tx); err != nil {
 		return nil, err
 	}
-	if g.ConsentRequired || !c.FirstParty {
-		var approved []string
-		if _, err = tx.Get(identity.Key("consent", g.Account, g.Client), &approved); err != nil {
-			return nil, err
-		}
-		if !subset(g.Claims, approved) {
-			return nil, identity.ErrUnauthorized
-		}
+	if err = tx.Connect(g.Account, c.ID, g.Generation, g.Claims, code.Confirmed); err != nil {
+		return nil, err
 	}
 	raw, err := tx.Handle("token")
 	if err != nil {
@@ -300,16 +294,16 @@ func (srv *Server) disclose(tx *identity.Tx, live registry, raw string) (map[str
 	if err = g.checkSubject(tx); err != nil {
 		return nil, err
 	}
-	result := map[string]any{"sub": g.Subject}
-	if len(g.Claims) == 0 {
-		return result, nil
+	connection, err := tx.Connection(g.Account, c.ID)
+	if err != nil {
+		return nil, err
 	}
-	var consent []string
-	requires := g.ConsentRequired || !c.FirstParty
-	if requires {
-		if _, err = tx.Get(identity.Key("consent", g.Account, c.ID), &consent); err != nil {
-			return nil, err
-		}
+	if !connection.Connected || connection.GrantGeneration != g.Generation.Grant || g.Generation.Consent == 0 {
+		return nil, identity.ErrUnauthorized
+	}
+	result := map[string]any{"sub": g.Subject}
+	if len(g.Claims) == 0 || g.Generation.Consent != connection.ConsentGeneration {
+		return result, nil
 	}
 	var profile map[string]string
 	if slices.Contains(g.Scopes, "profile") && slices.Contains(c.scopes, "profile") {
@@ -320,7 +314,7 @@ func (srv *Server) disclose(tx *identity.Tx, live registry, raw string) (map[str
 	for _, name := range g.Claims {
 		scope := claimScope(name)
 		if scope == "" || !slices.Contains(c.scopes, scope) || !slices.Contains(g.Scopes, scope) || !slices.Contains(c.Claims, name) ||
-			requires && !slices.Contains(consent, name) {
+			!slices.Contains(connection.Claims, name) {
 			continue
 		}
 		switch name {

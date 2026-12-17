@@ -96,11 +96,12 @@ func (s *Service) Operator(ctx context.Context, r OperatorRequest) (OperatorResu
 	out.ID = a.ID
 	switch r.Action {
 	case "bootstrap", "lookup":
-	case "recover-admin":
-		if !a.Admin || a.Status != "active" {
+	case "recover-admin", "recover-protected":
+		purpose := a.recoveryPurpose()
+		if r.Action != "recover-"+purpose || a.Status != "active" {
 			return out, ErrUnauthorized
 		}
-		out.Grant, err = s.issue(tx, "grant", grant{Purpose: "admin", Account: a.ID, Revision: a.Revision, Expires: s.Now().Add(s.GrantTTL)})
+		out.Grant, err = s.issue(tx, "grant", grant{Purpose: purpose, Account: a.ID, Revision: a.Revision, Expires: s.Now().Add(s.GrantTTL)})
 	case "suspend", "reinstate", "delete":
 		err = s.changeStatus(tx, &a, r.Action)
 	default:

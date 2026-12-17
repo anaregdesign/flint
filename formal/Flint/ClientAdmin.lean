@@ -182,8 +182,7 @@ theorem frozen_disclosure {epoch : Nat} {v : UserInfo.View} {t : UserInfo.Token}
     claim.scope ∈ t.grant.scopes ∧ claim.name ∈ t.grant.personal ∧
     claim.scope ∈ (UserInfo.policy v t).approvedScopes ∧
     claim.name ∈ (UserInfo.policy v t).approvedClaims ∧
-    (t.consentRequired = true ∨ (v.approval t.issuer t.client).thirdParty = true →
-      claim.name ∈ v.consents t.issuer t.binding.id t.client) := by
+    claim.name ∈ Connection.granted (v.connections t.issuer t.binding.id t.client) t.generation := by
   unfold extra at ok
   split at ok
   · rename_i valid

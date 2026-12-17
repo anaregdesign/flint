@@ -4,6 +4,8 @@ Flint is a self-hosted OpenID Connect Provider for server-side Web applications.
 
 The Go server and React Router UI run together on one HTTPS origin. Flint uses Flashlight for shared state. The initial implementation is for local development. [Production enrollment](docs/operations.md#before-launch) has separate acceptance checks. `id.anareg.design` is a provisional choice for Anareg.
 
+For [shared sign-in](docs/shared-issuer.md), start each application with its own client and `scope=openid`. Sign-in leaves membership, publication rights and public names to the application. Users can [review connected apps](docs/connections.md), withdraw claim sharing, disconnect one service and [manage sessions and lost passkeys](docs/self-service.md). The [Go application example](server/examples/relyingparty/) illustrates the revalidation needed for revocation to reach local sessions.
+
 ## Try it locally
 
 Follow the [Compose prerequisites and certificate instructions](deploy/compose/README.md). From the repository root, run the following commands with a local Docker daemon.
@@ -32,11 +34,11 @@ Review the [registration terms](docs/operations.md#publish-registration-terms) i
 The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. Pull an exact version with Docker.
 
 ```sh
-docker pull ghcr.io/anaregdesign/flint:v0.5.1
-docker buildx imagetools inspect ghcr.io/anaregdesign/flint:v0.5.1
+docker pull ghcr.io/anaregdesign/flint:v0.6.0
+docker buildx imagetools inspect ghcr.io/anaregdesign/flint:v0.6.0
 ```
 
-Read the [v0.5.1 upgrade notes](docs/operations.md#upgrade-to-v051) before updating an existing issuer. Use the index digest from the inspection output for a [Kubernetes deployment](deploy/kubernetes/README.md). The disposable Compose fixture uses a separate `:local` image. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.
+Read the [v0.6.0 upgrade notes](docs/operations.md#upgrade-to-v060) before updating an existing issuer. Use the index digest from the inspection output for a [Kubernetes deployment](deploy/kubernetes/README.md). The disposable Compose fixture uses a separate `:local` image. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.
 
 ## Guides
 

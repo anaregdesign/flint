@@ -81,19 +81,19 @@ the opaque account ID. The separate permanent reservations never grant access. -
 inductive Stored where
   | pending (id email : Nat) (admin : Bool)
   | enrolled (id email : Nat) (admin suspended : Bool) (keys : List Nat)
-      (epoch : Nat) (profile : Option Profile)
+      (epoch : Nat) (recoveryLocked : Bool) (profile : Option Profile)
   | retired (id : Nat)
 
 def store (a : Account.State) (p : Profile) : Stored :=
   match a.status with
   | .pending => .pending a.id a.email a.admin
   | .active | .suspended =>
-    .enrolled a.id a.email a.admin (a.status == .suspended) a.keys a.epoch (sparse p)
+    .enrolled a.id a.email a.admin (a.status == .suspended) a.keys a.epoch a.recoveryLocked (sparse p)
   | .deleted => .retired a.id
 
 theorem activation_minimum {a b : Account.State} {mail key : Option Nat}
     (ok : Account.step a (.activate mail key) = some b) :
-    store b empty = .enrolled b.id b.email b.admin false b.keys b.epoch none := by
+    store b empty = .enrolled b.id b.email b.admin false b.keys b.epoch b.recoveryLocked none := by
   obtain ⟨_, _, _, _, signed⟩ := Account.activation_requires_both ok
   simp [Account.canSignIn] at signed
   simp [store, signed.1, sparse, empty]
@@ -201,7 +201,7 @@ def disclose (subject : Option String) (a : Account.State) (p : Profile)
      "openid" ∈ grant.scopes ∧ "openid" ∈ policy.approvedScopes ∧
      c.scope ∈ grant.scopes ∧ c.scope ∈ policy.approvedScopes ∧
      c.name ∈ grant.personal ∧ c.name ∈ policy.approvedClaims ∧
-     (policy.thirdParty = true → c.name ∈ policy.consented) then
+     c.name ∈ policy.consented then
     match c with
     | .email => some (.mailbox a.email)
     | .emailVerified => some .verified
@@ -216,7 +216,7 @@ theorem disclosure_requires_grant (ok : disclose subject a p g policy c = some v
     "openid" ∈ g.scopes ∧ "openid" ∈ policy.approvedScopes ∧
     c.scope ∈ g.scopes ∧ c.scope ∈ policy.approvedScopes ∧
     c.name ∈ g.personal ∧ c.name ∈ policy.approvedClaims ∧
-    (policy.thirdParty = true → c.name ∈ policy.consented) := by
+    c.name ∈ policy.consented := by
   unfold disclose at ok
   split at ok <;> simp_all
 
@@ -243,10 +243,10 @@ theorem absent_omitted (f : Field) (h : p f = none) :
   simp [disclose, h]
 
 theorem profile_example :
-    let a : Account.State := ⟨7, 3, false, .active, [77], 0⟩
+    let a : Account.State := ⟨7, 3, false, .active, [77], 0, false⟩
     let p := edit empty .nickname (some "Mika")
     let grant : Session.Request := { scopes := ["openid", "profile"], personal := ["nickname"] }
-    let client : Session.Policy := ⟨grant.scopes, grant.personal, true, ["nickname"]⟩
+    let client : Session.Policy := ⟨grant.scopes, grant.personal, false, ["nickname"]⟩
     let read := disclose (some "X7") a p grant
     read client (.profile .nickname) = some (.text "Mika") ∧
     read { client with consented := [] } (.profile .nickname) = none ∧
@@ -254,10 +254,10 @@ theorem profile_example :
     disclose none a p grant client (.profile .nickname) = none := by decide
 
 theorem email_example :
-    let a : Account.State := ⟨7, 3, false, .active, [77], 0⟩
+    let a : Account.State := ⟨7, 3, false, .active, [77], 0, false⟩
     let grant : Session.Request :=
       { scopes := ["openid", "email"], personal := ["email", "email_verified"] }
-    let client : Session.Policy := ⟨grant.scopes, grant.personal, true, grant.personal⟩
+    let client : Session.Policy := ⟨grant.scopes, grant.personal, false, grant.personal⟩
     let read := disclose (some "X7") a empty grant
     read client .email = some (.mailbox 3) ∧
     read client .emailVerified = some .verified ∧

@@ -13,6 +13,7 @@ inductive Key where
   | account (id : Nat)
   | profile (id : Nat)
   | client (id : Nat)
+  | connection (account client : Nat)
   | grant (id : Nat)
   | spent (id : Nat)
   | token (id : Nat)

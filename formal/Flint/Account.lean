@@ -23,10 +23,11 @@ structure State where
   status : Status
   keys : List Nat
   epoch : Nat
+  recoveryLocked : Bool
   deriving DecidableEq
 
 def signup (id email : Nat) (admin : Bool := false) : State :=
-  ⟨id, email, admin, .pending, [], 0⟩
+  ⟨id, email, admin, .pending, [], 0, false⟩
 
 /-- Account-side check for a session or UserInfo token. Expiry is checked separately. -/
 def accepts (s : State) (id epoch : Nat) : Bool :=
@@ -42,12 +43,14 @@ def reauthenticated (s : State) (proof : Option Nat) : Bool :=
 inductive RecoveryProof where
   | mail (verifiedEmail : Nat)
   | independentAdmin
+  | independentProtected
 
 def canRecover (s : State) (proof : RecoveryProof) : Bool :=
   decide (s.status = .active) &&
     match proof with
-    | .mail email => !s.admin && email == s.email
+    | .mail email => !s.admin && !s.recoveryLocked && email == s.email
     | .independentAdmin => s.admin
+    | .independentProtected => !s.admin && s.recoveryLocked
 
 inductive Event where
   | activate (confirmed firstKey : Option Nat)
@@ -193,9 +196,17 @@ theorem suspended_cannot_recover (h : s.status = .suspended)
 
 theorem recovery_policy (s : State) (proof : RecoveryProof) :
     canRecover s proof = true ↔ s.status = .active ∧
-      ((s.admin = false ∧ proof = .mail s.email) ∨
+      ((s.admin = false ∧ s.recoveryLocked = false ∧ proof = .mail s.email) ∨
+       (s.admin = false ∧ s.recoveryLocked = true ∧ proof = .independentProtected) ∨
        (s.admin = true ∧ proof = .independentAdmin)) := by
-  cases proof <;> simp [canRecover]
+  cases proof <;> simp [canRecover, and_assoc]
+
+theorem replacement_keeps_lock {proof : RecoveryProof} {key : Nat}
+    (ok : step s (.recover proof (some key)) = some t) :
+    t.recoveryLocked = s.recoveryLocked := by
+  simp only [step, Option.bind_some, commit_iff] at ok
+  obtain ⟨_, rfl⟩ := ok
+  rfl
 
 theorem deleted_terminal (h : s.status = .deleted) (event : Event) : step s event = none := by
   have blocked (proof : Option Nat) : reauthenticated s proof = false := by
@@ -246,7 +257,7 @@ theorem recovery_keys_stay_retired {reserved : List Nat} {proof : RecoveryProof}
 theorem signup_recovery (id email key replacement : Nat) (fresh : replacement ≠ key) :
     run (signup id email) [.activate (some email) (some key),
       .recover (.mail email) (some replacement)] =
-      some ⟨id, email, false, .active, [replacement], 1⟩ := by
+      some ⟨id, email, false, .active, [replacement], 1, false⟩ := by
   simp [run, runWithReservations, signup, step, commit, canRecover, fresh]
 
 theorem retired_examples :
@@ -261,7 +272,7 @@ theorem admin_lifecycle :
     run (signup 1 5 true) [.activate (some 5) (some 7), .add (some 7) 8,
       .remove (some 8) 7, .changeEmail (some 8) (some 6), .suspend, .reinstate,
       .recover .independentAdmin (some 9)] =
-      some ⟨1, 6, true, .active, [9], 2⟩ := by decide
+      some ⟨1, 6, true, .active, [9], 2, false⟩ := by decide
 
 theorem rejected_examples :
     let a := signup 1 5

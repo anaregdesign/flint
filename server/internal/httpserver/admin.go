@@ -327,7 +327,9 @@ func safeSettings(s *identity.Service) map[string]string {
 		}
 	}
 	settings := map[string]string{"issuer": s.Issuer, "rp_id": u.Hostname(), "version": version,
-		"max_keys": strconv.Itoa(s.MaxKeys), "rate_limit": strconv.Itoa(s.RateLimit)}
+		"max_keys": strconv.Itoa(s.MaxKeys), "rate_limit": strconv.Itoa(s.RateLimit),
+		"signup_paused": strconv.FormatBool(s.SignupPaused), "send_limit": strconv.Itoa(s.SendLimit),
+		"recovery_reserve": strconv.Itoa(s.RecoveryReserve), "send_cooldown": s.SendCooldown.String()}
 	for k, d := range map[string]time.Duration{
 		"session_idle_timeout": s.Idle, "session_max_lifetime": s.Lifetime, "code_ttl": s.CodeTTL, "flow_ttl": s.FlowTTL,
 		"id_token_ttl": s.IDTokenTTL, "access_token_ttl": s.AccessTokenTTL, "link_ttl": s.LinkTTL, "grant_ttl": s.GrantTTL,

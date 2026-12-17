@@ -2,7 +2,7 @@
 
 [flint.yaml](flint.yaml) supplies a ConfigMap, a two-replica Deployment and a private ClusterIP Service. Replace the example image with a [Flint release](../../README.md#container-releases) pinned by its multi-platform index digest (`ghcr.io/anaregdesign/flint@sha256:<digest>`) or a digest from your own build. The manifest assumes a dedicated namespace and an existing [Flashlight deployment](../../docs/flashlight.md#provision-an-issuer).
 
-For Flint v0.5.1, use Flashlight Server v0.11.0 and Hitch Store v0.16.0. Review the [upgrade notes](../../docs/operations.md#upgrade-to-v051) before changing replicas. The [local integration fixture](../../scripts/flashlight-test.sh) records the tested backend image digests.
+For Flint v0.6.0, use Flashlight Server v0.11.0 and Hitch Store v0.16.0. Review the [upgrade notes](../../docs/operations.md#upgrade-to-v060) before changing replicas. The [local integration fixture](../../scripts/flashlight-test.sh) records the tested backend image digests.
 
 ## Prepare the issuer
 
@@ -15,7 +15,7 @@ For Flint v0.5.1, use Flashlight Server v0.11.0 and Hitch Store v0.16.0. Review 
 | `tls.crt`, `tls.key` | PEM certificate chain for the issuer hostname and matching private key |
 | `flashlight-ca.pem`, `flashlight-cert.pem`, `flashlight-key.pem` | Flashlight server CA, authorized Document client chain and matching key |
 | `clients.json`, `signing-keys.json` | Approved client registrations and OIDC signing keys per [configuration](../../docs/configuration.md) |
-| `data-key`, `operator-token` | Two independently generated 32-byte secrets, each encoded as unpadded base64url |
+| `data-key`, `operator-token`, `metrics-token` | Three independently generated 32-byte secrets, each encoded as unpadded base64url |
 | `smtp-password` | Password for `FLINT_SMTP_USER`. The example requires a STARTTLS relay trusted by the image's system roots |
 
 ```sh
@@ -28,6 +28,7 @@ The local checks cover wiring, pod permissions, probes and consistency with the 
 ## Route traffic and roll out changes
 
 - Forward HTTPS from the trusted gateway to Service port 443. Validate the backend certificate against the issuer name and preserve the issuer `Host`. Keep `/operator`, `/metrics` and the probes off the public route. Restrict backend access to intended callers. Permit egress to DNS, Flashlight and the mail relay. Sessions need no affinity.
+- Supply the collector with `metrics-token` only. Issue a private operator credential separately. Choose the [two mail budgets](../../docs/configuration.md#mail-admission) for the entire issuer. Drain every replica and worker before the v0.6.0 upgrade.
 - Check which peer address reaches the pods. Flint counts requests by the connection's source IP. A gateway that originates every connection can share one budget across many users. Enforce client limits at the trusted edge and size the backend limit for the observed traffic.
 - Readiness checks the database binding. Startup and liveness use `/healthz` to avoid restarting every pod during a backend outage. The probes are availability checks. Verify the certificate separately through the actual gateway.
 - Use new versioned ConfigMap and Secret names for changes. Roll image-only changes with compatible state. For incompatible registration, signing or policy changes, drain traffic and coordinate all replicas to prevent mixed decisions. Retain old verification keys through token expiry. Preserve the data key independently of the database.

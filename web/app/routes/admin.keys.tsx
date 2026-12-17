@@ -1,4 +1,4 @@
-import { Time } from "~/components/administration/Time";
+import { Time } from "~/components/shared/Time";
 import { inventory } from "~/lib/client/infrastructure/api/clients";
 import { readAdmin } from "~/lib/client/usecase/administration";
 import { useLanguage } from "~/lib/client/usecase/localization";

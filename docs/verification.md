@@ -9,7 +9,7 @@ lake env lean -DwarningAsError=true Verify.lean
 lake env leanchecker -v Flint
 ```
 
-The [CI workflow](../.github/workflows/verify.yml) runs these checks for pull requests and pushes to main. The second command audits the imported modules and theorem dependencies, resolves the theorem references below and checks the reviewed Git blob IDs of the [external specification](external-specification.md) and its four normative administration and language sections. The third command replays each Flint module's compiled declarations in the Lean kernel using its imports.
+The [CI workflow](../.github/workflows/verify.yml) runs these checks for pull requests and pushes to main. The second command audits the imported modules and theorem dependencies, resolves the theorem references below and checks the reviewed Git blob IDs of the [external specification](external-specification.md) and all eight normative sections. The third command replays each Flint module's compiled declarations in the Lean kernel using its imports.
 
 When changing the contract, first try to reproduce the ambiguous or conflicting case in the model. Check both successful and rejected paths. Review the model, examples and table together, then update the ID in [Verify.lean](../formal/Verify.lean) with `git hash-object ../docs/external-specification.md` from `formal/`. Run `lake clean` and repeat the checks above. A matching hash records the reviewed text. Neither the hash nor kernel replay can establish that a natural-language requirement was translated correctly.
 
@@ -50,7 +50,7 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 | Only locale and time zone may be initialized at successful activation. Recovery preserves the profile | `UserData.browser_fields`, `UserData.guarded_initialization`, `UserData.recovery_preserves` |
 | The four-field projection ignores every legacy `preferred_username` value. A document containing only that field projects to an absent profile | `UserData.legacy_ignored`, `UserData.legacy_only_removed` |
 | The retired account projection retains only its ID. An initial profile write and a concurrent deletion prepared against the same empty profile cannot both commit | `UserData.deletion_minimum`, `UserData.deletion_race` |
-| Extra claims require current authority, granted scopes, client approval and applicable consent. Omit missing fields and all extra claims for openid alone | `UserData.current_authority`, `UserData.disclosure_requires_grant`, `UserData.absent_omitted`, `UserData.openid_only` |
+| Extra claims require current authority, granted scopes, client approval and current consent. Omit missing fields and all extra claims for openid alone | `UserData.current_authority`, `UserData.disclosure_requires_grant`, `UserData.absent_omitted`, `UserData.openid_only` |
 | Examples of both independent writes being possible, consent withdrawal, and separate email and profile permissions | `UserData.retirement_example`, `UserData.profile_example`, `UserData.email_example` |
 
 ### [Runtime configuration](external-specification.md#runtime-configuration) · [Startup.lean](../formal/Flint/Startup.lean)
@@ -79,9 +79,9 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 | Obligation | Lean theorems |
 | --- | --- |
 | Subject delivery requires the live token, exact issuer, registration sector, current account authority and matching ledger entry. Successful replay revocation blocks the subject and all claims | `UserInfo.subject_authority`, `UserInfo.replay_blocks_userInfo` |
-| Session and UserInfo agree on claim scopes. A consent requirement at grant time or access time requires current consent for the exact issuer, account and client. Other records have no effect | `UserInfo.claim_mapping`, `UserInfo.exact_consent`, `UserInfo.other_consents_irrelevant` |
+| Session and UserInfo agree on claim scopes. All personal claims require current consent for the exact issuer, account, client and generation. Other records have no effect | `UserInfo.claim_mapping`, `UserInfo.exact_consent`, `UserInfo.other_consents_irrelevant` |
 | A session cannot be reused with `preferred_username` in the resolved request. No UserInfo claim can have the retired name, even under a legacy grant | `Session.retired_claim_excluded`, `UserInfo.retired_name_excluded` |
-| Examples of policy changes in both directions and successful disclosure followed by replay revocation | `UserInfo.Scenarios.changed_policy`, `UserInfo.Scenarios.exchange_then_replay` |
+| Examples of withdrawal, reapproval, disconnect and pre-upgrade grant rejection and successful disclosure followed by replay revocation | `UserInfo.Scenarios.changed_policy`, `UserInfo.Scenarios.exchange_then_replay` |
 | Examples with two clients in one sector, withdrawal, disabled registration, wrong issuer or sector, case mismatch, expiry and stale history | `UserInfo.Scenarios.shared_sector_permissions`, `UserInfo.Scenarios.invalid_contexts` |
 
 ### [Flashlight and single-use grants](external-specification.md#flashlight-persistence-contract) · [Apply.lean](../formal/Flint/Apply.lean) and [Exchange.lean](../formal/Flint/Exchange.lean)
@@ -147,10 +147,50 @@ The roster proof assumes correct classification of each guarded account transiti
 
 [Issue #43](https://github.com/anaregdesign/flint/issues/43) models normalized fields, validated PEM inputs and typed credential actions in Lean. A fresh revision models an independently generated nonce. The guarded save represents one committed transaction. The transport model takes certificate verification, client certificate presentation, negotiated mode and TLS level, and advertised mechanisms as inputs. Test the actual AUTH exchange separately. Test input validation, version encoding, encryption at rest, secret redaction in HTTP responses and logs, network destination checks, actual TLS handshakes, and the attachment of transport settings at lease time separately. Snapshot proofs apply to newly enqueued messages. Legacy message decoding is an implementation check.
 
+### [Shared issuer](shared-issuer.md) · [SharedIssuer.lean](../formal/Flint/SharedIssuer.lean) and [Admission.lean](../formal/Flint/Admission.lean)
+
+| Obligation | Lean theorems |
+| --- | --- |
+| Sign-in preserves membership. Only an explicit join enters membership. Local restrictions survive the user actions and a change at one service preserves others | `SharedIssuer.login_preserves`, `SharedIssuer.only_explicit_join`, `SharedIssuer.restricted_stays`, `SharedIssuer.service_isolation` |
+| Match the validated principal. Require fresh evidence for writes. Reject absent, expired and delayed evidence at the 60-second boundary | `SharedIssuer.exact_evidence`, `SharedIssuer.cutoff`, `SharedIssuer.unavailable`, `SharedIssuer.boundary_examples` |
+| An application continuation requires authenticated, live browser-bound authorization | `SharedIssuer.browser_binding` |
+| Admission bounds each counter. Signup pause leaves recovery unchanged. Reserve separate capacity and reject early resends even at a new window | `Admission.quotas`, `Admission.pause`, `Admission.reserved`, `Admission.no_early_retry`, `Admission.boundaries` |
+| Upgrading the marker preserves the issuer and reserved history and leaves no bindable legacy history | `SharedIssuer.upgrade_fence` |
+| Collector and operator credentials cannot authorize one another's endpoints | `Admission.separation` |
+
+The RP model starts with validated UserInfo evidence for one token. Its clock is measured in seconds. The last old success must have started no later than revocation. Network delays consume the same budget. Verify clocks, actual token validation, browser capability detection, application membership storage and write authorization in the implementation. Admission models a guarded lane for one purpose and address. Verify normalization, channel selection, gateway configuration, counter serialization and SMTP delivery separately.
+
+The first review separated SSO from membership and the consent generation from the grant generation. A second pass checked withdrawal followed by new approval, disconnection followed by reconnection, demotion with protected recovery, a cooldown crossing a window, and a delayed RP reply at exact expiry. These cases rule out silently restoring previously retired authority.
+
+### [Connections](connections.md) · [Connection.lean](../formal/Flint/Connection.lean)
+
+| Obligation | Lean theorems |
+| --- | --- |
+| Reconnection blocks silent reuse. Reconnection and new personal claims need explicit approval | `Session.reconnect_requires_consent`, `Connection.approval_required` |
+| Generations never decrease. Withdrawal preserves subject eligibility while retiring all earlier personal permissions. Disconnect retires all earlier grants even after reconnecting | `Connection.monotone_history`, `Connection.withdrawal_final`, `Connection.disconnect_final` |
+| The guarded connection write and token issuance commit together. Stale connection generations or record versions prevent exchange | `Exchange.connection_commit`, `Exchange.stale_connection` |
+| Examples of identifier-only SSO, consent, explicit reconnection and rejected legacy generations | `Connection.examples` |
+
+The model assumes one decoded connection per issuer, account and client, accurate generation snapshots on paused consent, codes and tokens, and a correctly validated affirmative browser decision. Check browser and session binding, proof consumption, bounded counter increments, legacy decoding, concurrent writes and deletion cleanup separately.
+
+### [Personal security](self-service.md) · [SelfService.lean](../formal/Flint/SelfService.lean)
+
+| Guarantee | Lean theorems |
+| --- | --- |
+| A fresh proof binds the session, owner, history, revision and deadline. A page returns at most 20 matching sessions. Individual revocation leaves all other sessions intact | `SelfService.proof_binding`, `SelfService.bounded_page`, `SelfService.revoke_exact` |
+| Revoking all keeps the key set. Loss removes the selected key while preserving the others. Old epochs stay invalid across account events | `SelfService.revoke_all`, `SelfService.loss_exact`, `SelfService.all_prior_revoked` |
+| Protection requires another passkey at opt-in. A locked ordinary account needs independent verification. Demotion and replacement preserve protection | `SelfService.protection_policy`, `SelfService.locked_recovery`, `SelfService.demotion_keeps_lock`, `Account.replacement_keeps_lock` |
+| The passkey change projection binds account and evidence versions and commits notification, audit and receipt together. A consumed proof cannot be reused | `SelfService.key_change_atomic`, `SelfService.reused_proof_rejected` |
+
+The model assumes validated WebAuthn, eligibility of operator evidence, a guarded account snapshot and correctly computed session deadlines. Check private key labels and dates, protected recovery issuance and delivery, session cursor scope, stale races, overflow and actual storage budgets separately.
+
 ## Implementation checks
 
 [Issue #12](https://github.com/anaregdesign/flint/issues/12) links the implementation order and acceptance criteria. [Local checks](../README.md#local-checks) mirror the two CI workflows. Lean checks the model. The following tests exercise selected implementation paths.
 
+- **Shared issuer** · [Two HTTPS applications](../server/internal/identity/shared_issuer_test.go) use separate clients, local records and a real authorization code exchange against a test issuer. The driver validates the callback and signed ID token. It checks separate names, explicit joining, local restrictions, leaving, recovery, loss, suspension, deletion with an offline endpoint, non-reassignment and disconnect. [RP tests](../server/examples/relyingparty/session_test.go) inject delayed, stale and malformed evidence. The tests use simulated WebAuthn, mail and storage. An endpoint restart with retained state models an unavailable service.
+- **Connections and personal security** · [OIDC tests](../server/internal/oidc/connections_test.go) cover first-party consent, withdrawal, reconnection, stale authority, unversioned tokens and browser binding. [Session and key tests](../server/internal/identity/security_test.go) and [HTTP tests](../server/internal/httpserver/self_test.go) exercise session pages, proof binding, locked recovery, notifications and revocation. [Browser journeys](../web/e2e/integrated.spec.ts) cover passkeys, protection, sessions and app disconnect with the running issuer.
+- **Operational boundaries** · [Admission tests](../server/internal/identity/admission_test.go) exercise pause, contention, cooldown, independent budgets and ambiguous commits. [Upgrade](../server/internal/identity/upgrade_test.go) and [restore](../server/internal/identity/restore_test.go) use an in-memory store. Restore assumes complete independent evidence and tests reconciliation of selected changes. Real backup custody, evidence completeness, cluster isolation and storage recovery are operator checks.
 - **Go** · [Configuration](../server/internal/config/runtime_test.go), [lifecycle](../server/internal/identity/lifecycle_test.go), [transactions](../server/internal/identity/store_test.go), [HTTP boundary](../server/internal/httpserver/server_test.go) and [OIDC](../server/internal/oidc/server_test.go) Fake clocks, isolated state and injected uncertain outcomes cover exact expiry, contention, history fencing, revocation and key policy.
 - **Administration** · [Issue #23](https://github.com/anaregdesign/flint/issues/23) covers [activation and role races](../server/internal/identity/administration_test.go), [inventory and retry](../server/internal/identity/list_test.go), [HTTP disclosure and language negotiation](../server/internal/httpserver/admin_test.go), [client policy and revocation](../server/internal/oidc/admin_test.go) and [localized MIME content](../server/internal/mail/mail_test.go).
 - **Profile and delivery settings** · [Profile tests](../server/internal/identity/lifecycle_test.go) and [legacy client and token tests](../server/internal/oidc/admin_test.go) check retirement of the username suggestion. [Mail settings tests](../server/internal/identity/smtp_test.go) check rejected writes, password rotation, redaction and sender snapshots across transport changes.

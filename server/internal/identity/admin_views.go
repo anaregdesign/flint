@@ -154,14 +154,12 @@ func (a *Admin) Consents(id, cursor string) ([]AdminConsent, string, error) {
 	}
 	rows := []AdminConsent{}
 	for _, client := range ids {
-		var claims []string
-		ok, err := a.tx.Get(Key("consent", id, client), &claims)
+		connection, err := a.tx.Connection(id, client)
 		if err != nil {
 			return nil, "", err
 		}
-		claims = WithoutRetiredClaim(claims)
-		if ok && len(claims) != 0 {
-			rows = append(rows, AdminConsent{client, claims})
+		if connection.Connected && len(connection.Claims) > 0 {
+			rows = append(rows, AdminConsent{client, connection.Claims})
 		}
 	}
 	return rows, next, nil

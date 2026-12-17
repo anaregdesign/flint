@@ -53,6 +53,16 @@
 }
 .panel h1 + p { margin-bottom: 1.1rem; }
 .panel form { display: grid; }
+.caller {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  padding-bottom: .9rem;
+  border-bottom: 1px solid var(--stroke);
+}
+.caller svg { color: var(--accent); }
+.caller strong { display: block; }
+.caller + :global(.back) { margin-bottom: 0; }
 .panel :global(.back) { align-self: start; margin-bottom: 1.35rem; }
 .foot {
   display: flex;

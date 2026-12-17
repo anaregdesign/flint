@@ -1,7 +1,7 @@
 import type { ShouldRevalidateFunctionArgs } from "react-router";
-import { ConfirmAction } from "~/components/administration/ConfirmAction";
-import { Pager } from "~/components/administration/Pager";
-import { Time } from "~/components/administration/Time";
+import { ConfirmAction } from "~/components/shared/ConfirmAction";
+import { Pager } from "~/components/shared/Pager";
+import { Time } from "~/components/shared/Time";
 import { Notice } from "~/components/shared/Notice";
 import { mail } from "~/lib/client/infrastructure/api/administration";
 import { field, readAdmin, change } from "~/lib/client/usecase/administration";

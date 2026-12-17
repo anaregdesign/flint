@@ -1,7 +1,7 @@
 // Keep all requests on the issuer origin. Redirects are explicit OIDC responses,
 // never an implicit fetch to another host with a credential in the body.
 export class RequestError extends Error {
-  constructor(readonly status: number) {
+  constructor(readonly status: number, readonly signupPaused = false) {
     super("Request failed.");
   }
 }
@@ -35,7 +35,11 @@ export async function api(path: string, signal: AbortSignal, body?: object) {
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body && JSON.stringify(body),
   });
-  if (!response.ok) throw new RequestError(response.status);
+  if (!response.ok) {
+    const paused = path === "signup" && response.status === 503 &&
+      (await response.json().catch(() => null))?.error === "signup_paused";
+    throw new RequestError(response.status, paused);
+  }
   if (response.status === 204) return {};
   return object(await response.json());
 }

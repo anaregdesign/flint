@@ -4,25 +4,26 @@ import { ArrowUpRight, Fingerprint } from "lucide-react";
 import { Notice } from "~/components/shared/Notice";
 import { Submit } from "~/components/shared/Submit";
 import { clearLegacyLoginEmails } from "~/lib/client/infrastructure/browser/loginEmails";
-import { signIn, pathWithFlow } from "~/lib/client/usecase/authentication";
+import { appContext, signIn, pathWithFlow } from "~/lib/client/usecase/authentication";
+import { AppContext } from "~/components/authentication/AppContext";
 import type { Route } from "./+types/_auth.login";
 
-export function clientLoader() {
+export function clientLoader(args: Route.ClientLoaderArgs) {
   clearLegacyLoginEmails();
-  return null;
+  return appContext(args);
 }
 
 export function clientAction({ request, url }: Route.ClientActionArgs) {
   return signIn(request, url.searchParams.get("flow"));
 }
 
-export default function Login({ actionData }: Route.ComponentProps) {
+export default function Login({ loaderData, actionData }: Route.ComponentProps) {
   const { t, pageTitle } = useLanguage();
   const [query] = useSearchParams();
   const flow = query.get("flow");
   const select = query.get("select") === "1";
   return (
-    <>
+    <AppContext app={loaderData}>
       <title>{pageTitle(t("Sign in"))}</title>
       <h1>{t(select ? "Choose an account" : "Welcome back")}</h1>
       <p>{t(select ? "Select the passkey for the account you want to use." :
@@ -35,6 +36,6 @@ export default function Login({ actionData }: Route.ComponentProps) {
         {t("Create an account")} <ArrowUpRight size={18} />
       </Link>
       <p className="after">{t("Lost your passkey?")} <Link to={pathWithFlow("/recovery", flow)}>{t("Recover access")}</Link></p>
-    </>
+    </AppContext>
   );
 }

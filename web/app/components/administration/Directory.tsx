@@ -3,7 +3,7 @@ import { ArrowUpRight, Search } from "lucide-react";
 import { Submit } from "~/components/shared/Submit";
 import { useLanguage } from "~/lib/client/usecase/localization";
 import type { directory } from "~/lib/client/usecase/administration";
-import { Pager } from "./Pager";
+import { Pager } from "../shared/Pager";
 
 type Props = { data: Awaited<ReturnType<typeof directory>>; administrators?: boolean };
 

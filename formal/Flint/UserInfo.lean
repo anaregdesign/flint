@@ -19,9 +19,9 @@ structure Token where
   expiry : Nat
   idSub : String
   grant : Session.Request
-  consentRequired : Bool
+  generation : Connection.Generation
 
-abbrev Consents := String → Nat → Nat → List String -- issuer, account, client
+abbrev Connections := String → Nat → Nat → Connection.State -- issuer, account, client
 
 structure Approval where
   scopes : List String
@@ -38,17 +38,18 @@ structure View where
   account : Account.State
   profile : Profile
   approval : String → Nat → Approval
-  consents : Consents
+  connections : Connections
 
 /-- An approval describes the client. Only the user's own consent record for
 this client can supply consent, even for two clients in the same sector. -/
 def policy (v : View) (t : Token) : Session.Policy :=
   let a := v.approval v.issuer t.client
-  ⟨a.scopes, a.claims, t.consentRequired || a.thirdParty,
-    v.consents v.issuer t.binding.id t.client⟩
+  let connection := v.connections v.issuer t.binding.id t.client
+  ⟨a.scopes, a.claims, Connection.reconnect connection, Connection.granted connection t.generation⟩
 
 def subject (v : View) (t : Token) : Option String :=
   if v.issuer = t.issuer ∧ v.db (.token t.handle) = some t.version ∧
+      Connection.active (v.connections v.issuer t.binding.id t.client) t.generation ∧
       Identity.activeSector v.registry v.issuer t.client = some t.sector ∧
       "openid" ∈ t.grant.scopes ∧ "openid" ∈ (policy v t).approvedScopes ∧
       Flow.userInfo v.ledger v.issuer t.sector v.account v.history v.now t.expiry t.binding =
@@ -62,6 +63,7 @@ variable {v : View} {t : Token} {c : Claim} {value : Value} {sub : String}
 
 theorem subject_authority (ok : subject v t = some sub) :
     sub = t.idSub ∧ v.issuer = t.issuer ∧ v.db (.token t.handle) = some t.version ∧
+    Connection.active (v.connections v.issuer t.binding.id t.client) t.generation ∧
     Identity.activeSector v.registry v.issuer t.client = some t.sector ∧
     "openid" ∈ t.grant.scopes ∧ "openid" ∈ (policy v t).approvedScopes ∧
     v.history = t.binding.history ∧ v.now < t.expiry ∧
@@ -70,10 +72,10 @@ theorem subject_authority (ok : subject v t = some sub) :
   unfold subject at ok
   split at ok
   · rename_i h
-    obtain ⟨issuer, live, client, grant, scope, reply⟩ := h
+    obtain ⟨issuer, live, connected, client, grant, scope, reply⟩ := h
     cases ok
     simp [Flow.userInfo, Flow.current] at reply
-    exact ⟨rfl, issuer, live, client, grant, scope, reply.1.1.1, reply.1.2,
+    exact ⟨rfl, issuer, live, connected, client, grant, scope, reply.1.1.1, reply.1.2,
       reply.1.1.2, reply.2⟩
   · contradiction
 
@@ -91,8 +93,7 @@ theorem retired_name_excluded (claim : Claim) : claim.name ≠ "preferred_userna
 
 theorem exact_consent (ok : extra v t c = some value) :
     subject v t = some t.idSub ∧ c.scope ∈ t.grant.scopes ∧ c.name ∈ t.grant.personal ∧
-    (t.consentRequired = true ∨ (v.approval t.issuer t.client).thirdParty = true →
-      c.name ∈ v.consents t.issuer t.binding.id t.client) := by
+    c.name ∈ Connection.granted (v.connections t.issuer t.binding.id t.client) t.generation := by
   obtain ⟨present, _, _, _, scope, _, name, _, permission⟩ :=
     disclosure_requires_grant ok
   obtain ⟨s, found⟩ := Option.isSome_iff_exists.mp present
@@ -101,11 +102,11 @@ theorem exact_consent (ok : extra v t c = some value) :
   rw [← issuer]
   simpa [policy] using permission
 
-theorem other_consents_irrelevant (other : Consents)
-    (same : other v.issuer t.binding.id t.client = v.consents v.issuer t.binding.id t.client) :
-    extra { v with consents := other } t c = extra v t c := by
-  have unchanged : subject { v with consents := other } t = subject v t := rfl
-  simp [extra, unchanged, policy, same]
+theorem other_consents_irrelevant (other : Connections)
+    (same : other v.issuer t.binding.id t.client = v.connections v.issuer t.binding.id t.client) :
+    extra { v with connections := other } t c = extra v t c := by
+  simp [extra, subject, policy, same]
+  congr 2
 
 theorem replay_blocks_userInfo {before : Apply.DB} {s : Exchange.Spent}
     {version : Nat} {r : Exchange.AttemptContext}
@@ -119,7 +120,7 @@ namespace Scenarios
 
 private def issued : Token :=
   ⟨88, 30, "https://id.example", 2, "group.example", ⟨1, 7, 0⟩, 300, "X7",
-    { scopes := ["openid", "email"], personal := ["email"] }, true⟩
+    { scopes := ["openid", "email"], personal := ["email"] }, ⟨1, 1⟩⟩
 
 private def current : View where
   issuer := issued.issuer
@@ -138,21 +139,27 @@ private def current : View where
   account := Flow.Scenarios.active
   profile := empty
   approval := fun _ _ => ⟨["openid", "email"], ["email"], true⟩
-  consents := fun i a client => if i = issued.issuer ∧ a = 7 ∧ client = 2 then ["email"] else []
+  connections := fun i a client => Connection.connect Connection.initial
+    (if i = issued.issuer ∧ a = 7 ∧ client = 2 then ["email"] else [])
 
 theorem shared_sector_permissions :
     let second := { issued with handle := 89, version := 31, client := 3 }
     subject current issued = some "X7" ∧ subject current second = some "X7" ∧
     extra current issued .email = some (.mailbox 3) ∧ extra current second .email = none ∧
-    extra { current with consents := fun _ _ _ => [] } issued .email = none := by decide
+    extra { current with connections := fun _ _ _ => Connection.initial } issued .email = none := by decide
 
 theorem changed_policy :
-    let withdrawn := { current with consents := fun _ _ _ => [] }
+    let original := current.connections issued.issuer 7 2
+    let withdrawn := { current with connections := fun _ _ _ => Connection.withdraw original }
     let trusted := { withdrawn with
       approval := fun _ _ => ⟨["openid", "email"], ["email"], false⟩ }
-    extra trusted issued .email = none ∧
-    extra withdrawn { issued with consentRequired := false } .email = none ∧
-    extra trusted { issued with consentRequired := false } .email = some (.mailbox 3) := by decide
+    let connected := Connection.connect (Connection.withdraw original) ["email"]
+    let renewed := { trusted with connections := fun _ _ _ => connected }
+    let disconnected := { current with connections := fun _ _ _ => Connection.disconnect original }
+    subject trusted issued = some "X7" ∧ extra trusted issued .email = none ∧
+    extra withdrawn issued .email = none ∧ extra renewed issued .email = none ∧
+    extra renewed { issued with generation := ⟨1, 2⟩ } .email = some (.mailbox 3) ∧
+    subject disconnected issued = none ∧ subject current { issued with generation := ⟨0, 0⟩ } = none := by decide
 
 /-- The decoded token payload is supplied by the adapter. Its presence and
 version come from the exchange and replay commits in this trace. -/

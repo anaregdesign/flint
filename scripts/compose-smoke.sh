@@ -5,7 +5,17 @@ if [[ ! ${FLINT_TEST_FLASHLIGHT_NETWORK:-} =~ ^flint-test-[0-9a-f]{16}$ || -z ${
     echo 'Run scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh' >&2
     exit 1
 fi
-compose=(docker compose --project-name "$FLINT_TEST_FLASHLIGHT_NETWORK" -f deploy/compose/compose.yaml --profile failover)
+# Leave an interactive fixture's loopback ports alone. local.sh owns and
+# removes the private directory containing the override, outside the mounts.
+override=$(mktemp "$FLINT_TEST_SECRETS_DIR/../smoke.XXXXXXXX")
+cat > "$override" <<'EOF'
+services:
+  flint:
+    ports: !override ["127.0.0.1::8443"]
+  mailpit:
+    ports: !override ["127.0.0.1::8025"]
+EOF
+compose=(docker compose --project-name "$FLINT_TEST_FLASHLIGHT_NETWORK" -f deploy/compose/compose.yaml -f "$override" --profile failover)
 "${compose[@]}" config --quiet
 cleanup() {
     "${compose[@]}" down --timeout 30
@@ -15,6 +25,7 @@ trap cleanup EXIT
 python3 - "$FLINT_TEST_SECRETS_DIR/tls.crt" "${compose[@]}" <<'PY'
 import http.client
 import json
+import os
 from pathlib import Path
 import re
 import ssl
@@ -27,20 +38,40 @@ tls = ssl.create_default_context(cafile=sys.argv[1])
 compose = sys.argv[2:]
 
 
-def request(path, payload=None, *, mailbox=False, port=8443):
+def published(service, target):
+    binding = subprocess.check_output([*compose, "port", service, str(target)], text=True).strip()
+    match = re.fullmatch(r"127\.0\.0\.1:([0-9]+)", binding)
+    if not match or not 1 <= int(match.group(1)) <= 65535:
+        sys.exit(f"Expected a loopback port for {service}")
+    return int(match.group(1))
+
+
+primary = published("flint", 8443)
+peer = published("flint-peer", 8443)
+mailpit = published("mailpit", 8025)
+if len({primary, peer, mailpit}) != 3:
+    sys.exit("Expected three independent loopback ports")
+
+
+def request(path, payload=None, *, mailbox=False, port=None, bearer=None):
     # Route directly to one loopback socket while keeping the single public
     # issuer, Host, TLS name and Origin across both processes.
     headers = {}
     if mailbox:
-        conn = http.client.HTTPConnection("localhost", 8025, timeout=3)
+        conn = http.client.HTTPConnection("127.0.0.1", mailpit, timeout=3)
+        headers["Host"] = "localhost:8025"
     else:
-        conn = http.client.HTTPSConnection("localhost", port, context=tls, timeout=3)
+        conn = http.client.HTTPSConnection("localhost", port or primary, context=tls, timeout=3)
         headers["Host"] = "localhost:8443"
+        if bearer:
+            headers["Authorization"] = "Bearer " + bearer
     try:
         if payload is None:
             conn.request("GET", path, headers=headers)
         else:
-            headers.update({"Content-Type": "application/json", "Origin": issuer})
+            headers["Content-Type"] = "application/json"
+            if not bearer:
+                headers["Origin"] = issuer
             conn.request("POST", path, json.dumps(payload), headers)
         res = conn.getresponse()
         return res.status, res.read()
@@ -62,6 +93,16 @@ def wait_for(check, name):
 
 
 wait_for(lambda: request("/readyz")[0] == 204, "Flint readiness")
+secrets = Path(sys.argv[1]).parent
+metrics = (secrets / "metrics-token").read_text().strip()
+operator = (secrets / "operator-token").read_text().strip()
+status, data = request("/metrics", bearer=metrics)
+if status != 200 or b"flint_http_requests_total " not in data:
+    sys.exit("Unable to read process counters with the monitoring credential")
+if (request("/metrics")[0] != 403 or request("/metrics", bearer=operator)[0] != 403 or
+        request("/operator", {"action": "audit"}, bearer=metrics)[0] != 403):
+    sys.exit("Monitoring and operator credentials must be separate")
+print("Read-only monitoring credential and operator separation passed")
 if request("/healthz")[0] != 204 or request("/")[0] != 200:
     sys.exit("Liveness or web UI check failed")
 status, data = request("/.well-known/openid-configuration")
@@ -113,12 +154,15 @@ def stop(service):
 
 
 verification = signup("smoke@example.test")
-verify(verification, 8443)
+verify(verification, primary)
 if request("/api/verify", verification)[0] != 401:
     sys.exit("Verification link replay was not rejected")
 print("HTTPS, Discovery, signup, STARTTLS delivery and single-use verification passed")
 
-link = Path(subprocess.check_output([sys.executable, "scripts/local-setup.py"], text=True).strip())
+link = Path(subprocess.check_output(
+    [sys.executable, "scripts/local-setup.py"], text=True,
+    env={**os.environ, "FLINT_TEST_SMOKE_PORT": str(primary)},
+).strip())
 if link.parent != Path(sys.argv[1]).resolve().parent.parent or link.stat().st_mode & 0o077:
     sys.exit("Setup handoff was not private")
 if not re.search(r'https://localhost:8443/setup#grant=[a-zA-Z0-9_-]{43}"', link.read_text()):
@@ -127,11 +171,6 @@ link.unlink()
 
 # Issue a fresh link on A, redeem it with only B alive, and present B's
 # enrollment grant to a restarted A after B has shut down.
-binding = subprocess.check_output([*compose, "port", "flint-peer", "8443"], text=True).strip()
-match = re.fullmatch(r"127\.0\.0\.1:([0-9]+)", binding)
-if not match or int(match.group(1)) == 8443:
-    sys.exit("Expected a distinct loopback port for the second replica")
-peer = int(match.group(1))
 wait_for(lambda: request("/readyz", port=peer)[0] == 204, "peer readiness")
 address = "failover@example.test"
 verification = signup(address)
@@ -139,6 +178,7 @@ stop("flint")
 wait_for(lambda: request("/readyz", port=peer)[0] == 204, "independent peer readiness")
 grant = verify(verification, peer)
 subprocess.run([*compose, "start", "flint"], check=True)
+primary = published("flint", 8443)
 wait_for(lambda: request("/readyz")[0] == 204, "primary recovery")
 stop("flint-peer")
 if request("/readyz")[0] != 204 or request("/api/verify", verification)[0] != 401:

@@ -55,7 +55,7 @@ export function Registration({ client }: { client?: Client }) {
           </fieldset>)}
         <div className="admin-checks">
           <label><input type="checkbox" name="firstParty" defaultChecked={client?.firstParty} />{t("First-party client")}</label>
-          <small>{t("Allow this client to request approved claims without third-party consent.")}</small>
+          <small>{t("This identifies an app run by your organization. Sharing personal details still requires consent.")}</small>
         </div>
       </fieldset>
       <label>{t("Client authentication")}

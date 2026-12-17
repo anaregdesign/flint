@@ -39,7 +39,17 @@ bun run e2e:integrated --browser=webkit --grep @issuer-origin
 
 React Router `clientLoader` and `clientAction` exports delegate to client use cases. Browser adapters use the native WebAuthn JSON codecs in a secure context. The issuer validates every operation and supplies the permitted callback after sign-in or consent. The UI loads no third-party scripts. The SPA's Content Security Policy permits HTTPS images for the optional profile preview.
 
-Confirmation and recovery links carry their secret in the fragment. The verification page removes it from the address bar and waits for an explicit action. Reopen the original link after refreshing the page. A tab can remember its pending application flow in session storage. The server checks its browser binding. When email opens elsewhere, complete enrollment there and return to the original tab to sign in.
+Confirmation and recovery links carry their secret in the fragment. The verification page removes it from the address bar and waits for an explicit action. Before exchanging a signup or recovery link the browser checks WebAuthn support. If an in-app browser cannot create a passkey, open the original link in a current browser outside the mail app. Reopen the original link after refreshing the page.
+
+For app-initiated requests, the issuer supplies the registered app name and client ID on sign-in, signup and recovery pages. A tab can remember its pending application flow in session storage. The server checks its browser binding. When email opens elsewhere, complete enrollment there and return to the original tab to sign in. If the app request has expired, start again at the app with the passkey you just created.
+
+## Shared account controls
+
+[Issue #52](https://github.com/anaregdesign/flint/issues/52) defines the [browser journeys](../docs/browser-journeys.md) for a shared issuer.
+
+- **Account → Apps** includes connections that share only an identifier. Withdraw permission to share personal details or disconnect one app after passkey verification. Disconnected apps require explicit approval to reconnect. Manage membership, content and public names in each app. Before asking the operator to delete your shared ID, review older and disconnected apps too.
+- **Account → Sessions** lists sign-in times and expiry, marks the current session and offers individual and global sign-out. A partial page can be empty. Follow **Next page** to continue. [Participating applications](../docs/shared-issuer.md#revocation-deadline) enforce their own access deadlines.
+- **Account → Passkeys** lets you name a key privately, see its registration date when known, remove it or report it lost. Loss also ends all issuer sessions. Keep a second key with an independent provider. Review [operator-assisted recovery](../docs/self-service.md#recovery-protection) before turning off email recovery.
 
 ## Passkey sign-in
 
