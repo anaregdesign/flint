@@ -1,6 +1,7 @@
 import Flint.Apply
 import Flint.Account
 import Flint.Identity
+import Flint.Connection
 
 /-!
 A linearization point in the shared database, independent of replica.
@@ -95,6 +96,9 @@ structure Code where
   challenge : Nat
   account : Nat
   epoch : Nat
+  generation : Connection.Generation
+  claims : List String
+  confirmed : Bool
 
 def Code.grant (c : Code) : Grant :=
   ⟨c.id, c.version, c.history, c.expires, .code c.id c.client c.redirect c.challenge⟩
@@ -104,14 +108,18 @@ structure Evidence where
   accountVersion : Nat
   clientEnabled : Bool
   token : Nat
+  connection : Connection.State
+  connectionVersion : Option Nat
 
 def writes (c : Code) (e : Evidence) : List Op :=
   [⟨.account c.account, some e.accountVersion, .check⟩,
    ⟨.client c.client, some c.clientVersion, .check⟩,
+   ⟨.connection c.account c.client, e.connectionVersion, .put⟩,
    ⟨.spent c.id, none, .put⟩, ⟨.token e.token, none, .put⟩]
 
 def exchange (db : DB) (c : Code) (r : AttemptContext) (e : Evidence) : Option DB :=
-  if e.clientEnabled && Account.accepts e.account c.account c.epoch
+  if e.clientEnabled && Account.accepts e.account c.account c.epoch &&
+      Connection.allowed e.connection c.generation c.claims c.confirmed
   then consume db c.grant r (writes c e)
   else none
 
@@ -127,7 +135,7 @@ theorem valid_exchange (ok : exchange db c r e = some next) :
   unfold exchange at ok
   split at ok
   · rename_i h
-    obtain ⟨enabled, active⟩ := Bool.and_eq_true _ _ |>.mp h
+    obtain ⟨⟨enabled, active⟩, _⟩ := by simpa only [Bool.and_eq_true] using h
     obtain ⟨_, _, action, applied⟩ := authorized ok
     have guarded := (committed applied).2.2.2.2.1
     exact ⟨enabled, active, action,
@@ -135,6 +143,36 @@ theorem valid_exchange (ok : exchange db c r e = some next) :
       guarded ⟨.client c.client, some c.clientVersion, .check⟩ (by simp [batch, writes]),
       effect (op := ⟨.token e.token, none, .put⟩) applied (by simp [batch, writes]), ok⟩
   · contradiction
+
+/-- Connection approval takes effect in the same committed write as the
+token. Its decoded payload is modeled by Connection.connect. -/
+theorem connection_commit (ok : exchange db c r e = some next) :
+    Connection.allowed e.connection c.generation c.claims c.confirmed ∧
+    db (.connection c.account c.client) = e.connectionVersion ∧
+    next (.connection c.account c.client) = some r.stamp ∧
+    next (.token e.token) = some r.stamp := by
+  obtain ⟨_, _, _, _, _, token, used⟩ := valid_exchange ok
+  have applied := (authorized used).2.2.2
+  have allowed : Connection.allowed e.connection c.generation c.claims c.confirmed := by
+    unfold exchange at ok
+    split at ok
+    · rename_i valid
+      exact (Bool.and_eq_true _ _ |>.mp valid).2
+    · contradiction
+  exact ⟨allowed, (committed applied).2.2.2.2.1
+      ⟨.connection c.account c.client, e.connectionVersion, .put⟩ (by simp [batch, writes]),
+    effect (op := ⟨.connection c.account c.client, e.connectionVersion, .put⟩)
+      applied (by simp [batch, writes]), token⟩
+
+theorem stale_connection (h : Connection.current e.connection c.generation = false ∨
+    db (.connection c.account c.client) ≠ e.connectionVersion) :
+    exchange db c r e = none := by
+  cases ok : exchange db c r e with
+  | none => rfl
+  | some _ =>
+    obtain ⟨allowed, guarded, _⟩ := connection_commit ok
+    have := (Connection.approval_required allowed).1
+    grind
 
 theorem stale_exchange (h : db (.account c.account) ≠ some e.accountVersion ∨
     db (.client c.client) ≠ some c.clientVersion) : exchange db c r e = none := by
@@ -291,7 +329,7 @@ theorem recovery_stages :
       | .account 7 => some 10
       | .grant 41 => some 15
       | _ => none
-    let active : Account.State := ⟨7, 3, false, .active, [77], 0⟩
+    let active : Account.State := ⟨7, 3, false, .active, [77], 0, false⟩
     let link : RecoveryLink := ⟨41, 15, 1, 200, 7, 10, 3⟩
     let click : AttemptContext :=
       ⟨1, 100, some (.recoveryLink 41 3), 23, 20, ⟨2048, 8192, 24, 512⟩⟩

@@ -63,11 +63,11 @@ def start : Apply.DB
   | .grant 41 => some 18
   | _ => none
 
-def code : Code := ⟨40, 15, 1, 200, 2, 5, "https://blog.example/cb", 42, 7, 0⟩
+def code : Code := ⟨40, 15, 1, 200, 2, 5, "https://blog.example/cb", 42, 7, 0, ⟨1, 1⟩, ["email"], true⟩
 def req : AttemptContext :=
   ⟨1, 100, some (.code 40 2 "https://blog.example/cb" 42), 23, 30, ⟨2048, 8192, 24, 512⟩⟩
-def active : Account.State := ⟨7, 3, false, .active, [77], 0⟩
-def evidence : Evidence := ⟨active, 10, true, 88⟩
+def active : Account.State := ⟨7, 3, false, .active, [77], 0, false⟩
+def evidence : Evidence := ⟨active, 10, true, 88, Connection.initial, none⟩
 def mail : Recovery := ⟨41, 18, 1, 240, 7, 10, 3⟩
 def confirm : AttemptContext :=
   { req with action := some (.recover 41 3), now := 180, operation := 24, stamp := 31 }

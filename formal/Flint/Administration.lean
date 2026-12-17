@@ -117,7 +117,7 @@ def setRole (r : Request) (p : Option Proof) (target : Account.State) (admin : B
     Option Account.State := do
   let _ ← consume r p
   if target.id ≠ r.user.id ∧ target.status = .active ∧ target.admin ≠ admin then
-    some {target with admin, epoch := target.epoch + 1}
+    some {target with admin, epoch := target.epoch + 1, recoveryLocked := true}
   else none
 
 theorem role_boundary {a b : Account.State} {role : Bool} (h : setRole r p a role = some b) :
@@ -155,7 +155,7 @@ theorem role_and_roster {a b : Account.State} {role : Bool}
   split at change
   · rename_i valid
     cases change
-    have changed : counted a ≠ counted { a with admin := role, epoch := a.epoch + 1 } := by
+    have changed : counted a ≠ counted { a with admin := role, epoch := a.epoch + 1, recoveryLocked := true } := by
       simp [counted, valid.2.1, valid.2.2]
     simp only [changeMembership, beq_iff_eq, ite_eq_right changed] at roster
     obtain ⟨closed, pos, seen, inc⟩ := transition_safe roster

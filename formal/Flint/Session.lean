@@ -46,7 +46,7 @@ def inScope (scopes : List String) (claim : String) : Bool :=
 structure Policy where
   approvedScopes : List String
   approvedClaims : List String
-  thirdParty : Bool
+  reconnect : Bool
   consented : List String
 
 inductive Challenge where
@@ -101,7 +101,7 @@ def evaluate (now : Nat) (p : Policy) (r : Request)
     | some s =>
       if r.prompts.contains .login || !fresh now s r.maxAge then login
       else if r.prompts.contains .selectAccount then .interact .selectAccount
-      else if r.prompts.contains .consent || (p.thirdParty && !r.personal.all p.consented.contains) then
+      else if r.prompts.contains .consent || p.reconnect || !r.personal.all p.consented.contains then
         if silent then .reject .consent_required else .interact .consent
       else .reuse s.authTime
 
@@ -116,13 +116,19 @@ theorem silent_no_ui (h : Prompt.silent ∈ r.prompts) (c : Challenge) :
 theorem reuse_policy (ok : evaluate now p r b = .reuse t) :
     "openid" ∈ r.scopes ∧ (∀ s ∈ r.scopes, s ∈ p.approvedScopes) ∧
     (∀ c ∈ r.personal, c ∈ p.approvedClaims) ∧
-    (p.thirdParty = true → ∀ c ∈ r.personal, c ∈ p.consented) ∧
+    (p.reconnect = false ∧ ∀ c ∈ r.personal, c ∈ p.consented) ∧
     Prompt.login ∉ r.prompts ∧ Prompt.selectAccount ∉ r.prompts ∧
     Prompt.consent ∉ r.prompts ∧
     ∃ session, b = some session ∧ session.authTime = t ∧ fresh now session r.maxAge := by
   cases b <;> simp [evaluate] at ok ⊢
   all_goals repeat' split at ok
   all_goals simp_all
+
+theorem reconnect_requires_consent (ended : p.reconnect = true) :
+    evaluate now p r b ≠ .reuse t := by
+  intro ok
+  have := (reuse_policy ok).2.2.2.1.1
+  simp_all
 
 theorem reuse_deadlines (ok : evaluate now p r b = .reuse t) :
     (∀ s, b = some s → now < t + s.limits.lifetime ∧ now < s.lastActivity + s.limits.idle) ∧
@@ -196,12 +202,16 @@ theorem rotation_keeps_live_key {old : Key} {published : List Key} {expiry : Nat
 
 section Scenarios
 
-private def client : Policy := ⟨["openid", "email"], ["email"], true, []⟩
+private def client : Policy := ⟨["openid", "email"], ["email"], false, []⟩
 private def request : Request :=
   { prompts := [.silent], scopes := ["openid", "email"], personal := ["email"] }
 private def active : Option Browser := some ⟨100, 115, ⟨10, 100⟩⟩
 
--- A new third-party client needs consent even when a fresh browser session exists.
+-- Every client needs consent for personal details, including with a fresh session.
+example : evaluate 120 { client with reconnect := true } { prompts := [.silent] } active =
+    .reject .consent_required := by decide
+example : evaluate 120 { client with reconnect := true } {} active =
+    .interact .consent := by decide
 example : evaluate 120 client request active = .reject .consent_required := by decide
 example : evaluate 120 client { request with prompts := [] } active =
     .interact .consent := by decide
@@ -224,7 +234,7 @@ example : evaluate 120 client {} (some ⟨100, 115, ⟨10, 20⟩⟩) = .interact
 
 theorem scope_examples :
     let approved : Policy := ⟨["openid", "email", "phone"], ["email", "phone_number"],
-      true, ["email", "phone_number"]⟩
+      false, ["email", "phone_number"]⟩
     evaluate 120 approved {personal := ["email"]} active = .reject .access_denied ∧
     evaluate 120 approved {scopes := ["openid","phone"]} active = .reject .invalid_scope ∧
     evaluate 120 approved {request with personal := ["phone_number"]} active =
