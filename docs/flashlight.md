@@ -14,7 +14,7 @@ Run from the repository root with Bash, a local Docker daemon on a Unix socket, 
 scripts/flashlight-test.sh
 ```
 
-The [fixture helper](../server/integration/fixturedb/main.go) resolves the name through the same Go configuration code as Flint. The script starts three Hitch Stores on an isolated Docker network, initializes the selected database once, starts two Flashlight servers serving that same database and waits for authenticated readiness. The Go integration tests use different servers for concurrent decisions. Normal `go test` skips live tests outside the fixture. The fixture removes its containers, anonymous volumes, network and temporary credentials on exit.
+The [fixture helper](../server/integration/fixturedb/main.go) resolves the name through the same Go configuration code as Flint. The script starts three Hitch Stores on an isolated Docker network. It grants the Flashlight coordinator access only to the provisioned Keyspaces. The initializer and both Flashlight servers use Direct mode. The script initializes the selected database once, starts both servers and waits for authenticated readiness. The Go integration tests use different servers for concurrent decisions. Normal `go test` skips live tests outside the fixture. The fixture removes its containers, anonymous volumes, network and temporary credentials on exit.
 
 For the optional isolation test only, run `FLINT_TEST_FLASHLIGHT_OTHER_DATABASE=isolation-test scripts/flashlight-test.sh`. This adds a second temporary database for testing identical keys, guards and continuation tokens across databases. The script ignores this test setting when starting a local issuer or any other foreground command.
 
@@ -36,8 +36,10 @@ Host processes inherit the endpoint and three credential paths below, any explic
 
 ## Provision an issuer
 
-1. For a new issuer, reserve an empty Keyspace in a private Hitch cluster. Set `FLASHLIGHT_DATABASE` to the selected name for the initializer. Configure `FLASHLIGHT_HITCH_SEEDS`, the Store CA and the coordinator certificate and key on the Flashlight side as in the [Flashlight service setup](https://github.com/anaregdesign/flashlight/blob/0d151f471a8f81a5e575d563d9aaa03939a9300c/docs/service-client-release.md).
-2. With these settings and the coordinator files mounted, run the matching image's `/usr/local/bin/flashlight-init` **once**. Pass the following JSON as `FLASHLIGHT_INDEXES`. The catalog is established at initialization. A failed or uncertain initialization requires inspecting that Keyspace before doing anything else.
+1. For a new issuer, reserve an empty Keyspace in a private Hitch cluster. Set `FLASHLIGHT_DATABASE` to the selected name for the initializer. Grant the Flashlight coordinator access on every Store. For example, include `coordinator/issuer=flint` in `HITCH_STORE_KEYSPACE_GRANTS` for principal `issuer` and database `flint`. Select the same Hitch connection settings for the initializer and servers. Keep Hitch credentials out of Flint.
+   - For Direct mode set `FLASHLIGHT_HITCH_MODE=direct`, provide `FLASHLIGHT_HITCH_SEEDS` and mount the Store CA, a coordinator certificate (for example `hitch://coordinator/issuer`) and its key. All advertised Store origins must be reachable.
+   - For Gateway mode set `FLASHLIGHT_HITCH_MODE=gateway` and `FLASHLIGHT_HITCH_ENDPOINT` to the Gateway HTTPS origin. Omit the seeds. Mount the Gateway CA, a client certificate (for example `hitch://client/issuer`) and its key. Authorize that client for the selected Keyspace on every Gateway and map it to the same coordinator ID. Mount the coordinator key only on the Gateways.
+2. With the selected Hitch settings and credentials, run the matching image's `/usr/local/bin/flashlight-init` **once**. Pass the following JSON as `FLASHLIGHT_INDEXES`. The catalog is established at initialization. A failed or uncertain initialization requires inspecting that Keyspace before doing anything else.
 
 ```json
 [
@@ -46,7 +48,7 @@ Host processes inherit the endpoint and three credential paths below, any explic
 ]
 ```
 
-3. Set `FLASHLIGHT_DATABASES` on every Flashlight server to the same JSON array of registered names. For the default setup use `FLASHLIGHT_DATABASES='["flint"]'`. For the example override use `FLASHLIGHT_DATABASES='["identity-prod"]'`. Configure [mTLS](https://github.com/anaregdesign/flashlight/blob/0d151f471a8f81a5e575d563d9aaa03939a9300c/docs/mutual-tls.md) using a server certificate covering the private endpoint name, the Document client CA and an exact URI SAN allowlist such as `FLASHLIGHT_TLS_DOCUMENT_CLIENT_URIS='["spiffe://example.internal/flint"]'`. Keep the Hitch coordinator key exclusively on the Flashlight side.
+3. Set `FLASHLIGHT_DATABASES` on every Flashlight server to the same JSON array of registered names. For the default setup use `FLASHLIGHT_DATABASES='["flint"]'`. For the example override use `FLASHLIGHT_DATABASES='["identity-prod"]'`. Configure [mTLS](https://github.com/anaregdesign/flashlight/blob/0d151f471a8f81a5e575d563d9aaa03939a9300c/docs/mutual-tls.md) using a server certificate covering the private endpoint name, the Document client CA and an exact URI SAN allowlist such as `FLASHLIGHT_TLS_DOCUMENT_CLIENT_URIS='["spiffe://example.internal/flint"]'`.
 4. Give every Flint replica the same logical endpoint, database setting and authorized Document identity. Startup probes both named indexes in the selected database. Verify their definitions separately against the initialization manifest. Every authorized Document client can access **all** databases registered on that endpoint. Use a dedicated endpoint and distinct credentials for separate trust boundaries.
 
 | Flint variable | Value |

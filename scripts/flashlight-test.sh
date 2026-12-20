@@ -23,6 +23,9 @@ fi
 # Canonical Keyspace names contain no quotes or JSON escapes.
 databases=$(printf '"%s",' "${provision[@]}")
 databases="[${databases%,}]"
+# Only the Flashlight coordinator needs access to the provisioned Keyspaces.
+grants=$(printf 'coordinator/flint-fixture=%s,' "${provision[@]}")
+grants=${grants%,}
 host=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
 if [[ "$host" != unix://* ]]; then
     echo 'The test fixture requires a local Docker daemon.' >&2
@@ -95,6 +98,7 @@ for id in 1 2 3; do
         --mount type=volume,target=/var/lib/hitch \
         --mount "type=bind,source=$work/store-$id,target=/tls,readonly" \
         --env HITCH_STORE_ID="$id" --env HITCH_STORE_DATA_DIR=/var/lib/hitch \
+        --env HITCH_STORE_KEYSPACE_GRANTS="$grants" \
         --env HITCH_STORE_SEEDS="$seeds" --env HITCH_STORE_BOOTSTRAP=true \
         --env HITCH_CLUSTER_INCARNATION="$incarnation" --env HITCH_STORE_SPLITS="$selected:03" \
         --env HITCH_TLS_CA_FILE=/tls/ca.pem --env HITCH_TLS_CERT_FILE=/tls/cert.pem \
@@ -102,7 +106,7 @@ for id in 1 2 3; do
 done
 
 database=("${run[@]}" --mount "type=bind,source=$work/coordinator,target=/hitch,readonly"
-    --env FLASHLIGHT_HITCH_SEEDS="$seeds"
+    --env FLASHLIGHT_HITCH_MODE=direct --env FLASHLIGHT_HITCH_SEEDS="$seeds"
     --env FLASHLIGHT_HITCH_CA_FILE=/hitch/ca.pem --env FLASHLIGHT_HITCH_CERT_FILE=/hitch/cert.pem
     --env FLASHLIGHT_HITCH_KEY_FILE=/hitch/key.pem)
 
