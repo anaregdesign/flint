@@ -32,9 +32,9 @@ if [[ "$host" != unix://* ]]; then
     exit 1
 fi
 
-# Multi-platform indexes from the Flashlight v0.11.0 / Hitch Store v0.16.0 release.
-flashlight=ghcr.io/anaregdesign/flashlight@sha256:0af05b25dc85a955f25fa3ef9bd946d88cdb811e6225d6c238e2e3c869d0fec0
-store=ghcr.io/anaregdesign/hitch-store@sha256:d3cb3b51d1c17b857cdba26c062d15dbbcd80b4121ca3661240a10cedfb24306
+# Multi-platform indexes from the Flashlight v0.12.0 / Hitch Store v0.17.0 release.
+flashlight=ghcr.io/anaregdesign/flashlight@sha256:146933be9014af6debfa5d5a7a5a4df3f11d7dca9464a8c5a49aefe7013d71f8
+store=ghcr.io/anaregdesign/hitch-store@sha256:9af1616d5a366f1915c548eb8eab54d7c9136f3f5b8c13456670278eee96f87b
 seeds=1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
 name="flint-test-$(openssl rand -hex 8)"
 work=$(mktemp -d "${TMPDIR:-/tmp}/flint-test.XXXXXXXX")
@@ -90,7 +90,11 @@ EOF
 }
 
 certificates
-network=$(docker network create "$name")
+network_args=(network create)
+if [[ -n ${HITCH_FIXTURE_SUBNET:-} ]]; then
+    network_args+=(--subnet "$HITCH_FIXTURE_SUBNET")
+fi
+network=$(docker "${network_args[@]}" "$name")
 run=(docker run --network "$name" --label "flint.fixture=$name")
 incarnation=$(openssl rand -hex 16)
 for id in 1 2 3; do

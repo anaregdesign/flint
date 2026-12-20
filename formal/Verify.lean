@@ -3,7 +3,7 @@ import Flint
 
 open Lean Elab Command System
 
-private def reviewedSpec := "9ea8ace63df488f01825ebd3faf0dffec60d6605"
+private def reviewedSpec := "e18f87ca70025e9b6cf0c818b631237938e63d99"
 
 private partial def sourceModules (dir : FilePath) (parent : Name) : IO (Array Name) := do
   let mut result := #[]
