@@ -44,7 +44,7 @@ export default function Mail({ loaderData, actionData }: Route.ComponentProps) {
             <div><dt>{t("Next attempt")}</dt><dd><Time value={item.next} /></dd></div>
             <div><dt>{t("Deadline")}</dt><dd><Time value={item.deadline} /></dd></div>
           </dl>
-          {item.failed && <ConfirmAction action="retry-mail" label="Retry delivery" fields={{ id: item.id }}
+          {item.retryable && <ConfirmAction action="retry-mail" label="Retry delivery" fields={{ id: item.id }}
             target={item.id} explanation="The worker will recheck eligibility. The original deadline stays in effect." />}
         </article>)}</div>
       <Pager first={!actionData?.page} cursor={data.cursor} />

@@ -246,7 +246,7 @@ The model assumes an authentic session, validated role and proof inputs, accurat
 - **Storage** · [Integration tests](../server/integration/) run through two Flashlight servers backed by three Hitch Stores, including concurrent code redemption and replay revocation. [Database isolation tests](../server/integration/flashlight_test.go) exercise identical keys in separate databases, scoped continuation tokens and an unregistered database. The OIDC test starts at an authenticated session. Store node failover and point-in-time recovery require separate qualification.
 - **Image** · [Compose smoke](../scripts/compose-smoke.sh) checks TLS, Discovery, STARTTLS, email verification, private setup handoff, replay rejection, shutdown and continuing an enrollment on another replica. Temporary credentials, loopback routing and Mailpit. [Kubernetes checks](../deploy/kubernetes/manifest.test.ts) validate manifest wiring only.
 
-Repeat the [pre-launch checks](operations.md#before-launch) with the chosen operational infrastructure and physical devices. Pull requests and pushes to `main` run validation only. A separate [release workflow](operations.md#publish-a-container-image) publishes and verifies the multi-platform image for new version tags. Deployment is an independent step.
+Repeat the [pre-launch checks](operations.md#before-launch) with the chosen operational infrastructure and physical devices. Pull requests and pushes to `main` run validation only. A separate [release workflow](operations.md#publish-a-container-image) publishes and verifies both multi-platform images for new version tags. Deployment is an independent step.
 
 ## Assumptions and remaining tests
 
@@ -272,6 +272,17 @@ Repeat the [pre-launch checks](operations.md#before-launch) with the chosen oper
 | Only a confirmed, live attempt can start I/O. Generation, lease, role, expiry and terminal checks across traces. | `Jobs.claim_guard`, `Jobs.unknown_claim`, `Jobs.lease_bound`, `Jobs.leased_generation_immutable`, `Jobs.stale_completion`, `Jobs.recovery`, `Jobs.retry_bound`, `Jobs.cancel_fences`, `Jobs.trace_safe`, `Jobs.old_generation`, `Jobs.expired_never_sends` |
 | Late admission replies cannot recreate or alter a claimed job. Fixed dedup boundary and guarded continuation, including empty pages. | `Outbox.no_resurrection`, `Outbox.stale_reply`, `Outbox.receipt_stable`, `Outbox.publish_fence`, `Outbox.exact_boundary`, `Outbox.no_early_recovery`, `Outbox.competing_progress`, `Outbox.no_skipped_suffix`, `Outbox.empty_page`, `Outbox.finish_walk`, `Outbox.claim_wins`, `Outbox.recovery_fence` |
 | Route scope, inward time rounding, send and reply budgets, and durable evidence before HTTP success. | `Push.exact_scope`, `Push.inward`, `Push.empty_window`, `Push.untimed`, `Push.request_budget`, `Push.send_budget`, `Push.no_send_on_reconcile`, `Push.ack_iff`, `Push.no_early_ack` |
+
+[Reconciliation tests](../core/identity/reconcile_test.go) exercise a lost
+Publish response, the seven-day fence, unchanged suffixes, a backlog of 230
+records, DLQ holds and conflicting identities. [Execution tests](../core/identity/jobs_test.go)
+cover generation races, lease loss, uncertain claims and bounded fan-out.
+[Compose](../scripts/compose-smoke.sh) stops Whistle during signup and both
+Servers during delivery and [cleanup](../server/integration/cleanup_test.go).
+It also exercises [pause, retry, redrive and discard](../scripts/whistle-smoke.py)
+with a deliberately invalid event in a disposable Keyspace. The SDK
+[comparison](../worker/check-sdk.sh) builds the reference decoder in a
+separate Go process outside Flint's module graph.
 
 The first review identified two conflicting writes. A claim changing the due
 time would change a Message already in flight. Saving a late publication

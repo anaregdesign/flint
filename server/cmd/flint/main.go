@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
 	"errors"
@@ -15,14 +14,13 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/anaregdesign/flint/core/flashlightstore"
+	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/core/oidc"
+	"github.com/anaregdesign/flint/core/webauthn"
 	"github.com/anaregdesign/flint/server/internal/config"
 	"github.com/anaregdesign/flint/server/internal/externaloidc"
-	"github.com/anaregdesign/flint/server/internal/flashlightstore"
 	"github.com/anaregdesign/flint/server/internal/httpserver"
-	"github.com/anaregdesign/flint/server/internal/identity"
-	"github.com/anaregdesign/flint/server/internal/mail"
-	"github.com/anaregdesign/flint/server/internal/oidc"
-	"github.com/anaregdesign/flint/server/internal/webauthn"
 )
 
 func main() {
@@ -44,7 +42,7 @@ func run() error {
 			return errors.New("invalid FLINT_EXTERNAL_OIDC_FILE")
 		}
 	}
-	sender, err := mail.New(c)
+	defaults, err := c.SMTPDefaults()
 	if err != nil {
 		return err
 	}
@@ -74,7 +72,7 @@ func run() error {
 	}
 	privacy := sha256.Sum256(append([]byte("flint:mailbox:"), c.DataKey...))
 	s := &identity.Service{
-		DefaultSMTP: sender.Defaults(),
+		DefaultSMTP: defaults,
 		SupportURL:  c.SupportURL, ExternalOIDC: provider, ManagementToken: c.ManagementToken,
 		InvitationOnly: c.InvitationOnly, LoginAlerts: c.LoginAlerts,
 		SignupPaused: c.SignupPaused, SendLimit: c.SendLimit, RecoveryReserve: c.RecoveryReserve, SendCooldown: c.SendCooldown,
@@ -85,23 +83,10 @@ func run() error {
 		NotificationTTL: c.NotificationTTL, RetryInterval: c.RetryInterval, RateWindow: c.RateWindow,
 		RateLimit: c.RateLimit, MaxKeys: c.MaxKeys,
 	}
-	if c.RestoreCheckpoint != "" {
-		observed, e := identity.Checkpoint(ctx, sealed, c.DataKey)
-		if e != nil || !hmac.Equal([]byte(c.RestoreCheckpoint), []byte(observed)) {
-			return errors.New("restore checkpoint mismatch")
-		}
-		cancel()
-		var stopSetup context.CancelFunc
-		setup, stopSetup = context.WithTimeout(ctx, 30*time.Second)
-		defer stopSetup()
+	if err = s.OpenReplica(setup); err != nil {
+		return errors.New("issuer not initialized or history mismatch")
 	}
-	if err = s.BindAfterRestore(setup, c.PreviousHistory); err != nil {
-		return errors.New("issuer or history binding failed")
-	}
-	if err = s.InitAdminCount(ctx); err != nil {
-		return errors.New("administrator census failed")
-	}
-	protocol, err := oidc.New(s, c.ClientsFile, c.KeysFile)
+	protocol, err := oidc.OpenReplica(setup, s, c.ClientsFile, c.KeysFile)
 	if err != nil {
 		return errors.New("OIDC registration or signing key validation failed")
 	}
@@ -115,34 +100,12 @@ func run() error {
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{c.TLS}, MinVersion: tls.VersionTLS12}}
 	done := make(chan error, 1)
 	go func() { done <- server.ListenAndServeTLS("", "") }()
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	workerDone := make(chan struct{})
-	go func() {
-		defer close(workerDone)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				batch, finish := context.WithTimeout(ctx, 30*time.Second)
-				if e := s.Sweep(batch, sender); e != nil && ctx.Err() == nil {
-					log.Print("background work deferred")
-				}
-				finish()
-			}
-		}
-	}()
 	select {
 	case <-ctx.Done():
 	case <-done:
-		stop()
-		<-workerDone
 		return errors.New("HTTPS listener failed")
 	}
 	drain, finish := context.WithTimeout(context.Background(), 20*time.Second)
 	defer finish()
-	err = server.Shutdown(drain)
-	<-workerDone
-	return err
+	return server.Shutdown(drain)
 }

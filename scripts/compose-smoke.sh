@@ -12,13 +12,18 @@ cat > "$override" <<'EOF'
 services:
   flint:
     ports: !override ["127.0.0.1::8443"]
+  whistle:
+    ports: !override ["127.0.0.1::8443"]
   mailpit:
     ports: !override ["127.0.0.1::8025"]
 EOF
 compose=(docker compose --project-name "$FLINT_TEST_FLASHLIGHT_NETWORK" -f deploy/compose/compose.yaml -f "$override" --profile failover)
 "${compose[@]}" config --quiet
 cleanup() {
-    "${compose[@]}" down --timeout 30
+    if (( $? )); then
+        "${compose[@]}" logs --tail 20 flint-init flint worker whistle >&2
+    fi
+    "${compose[@]}" down --timeout 30 --volumes
 }
 trap cleanup EXIT
 "${compose[@]}" up -d
@@ -80,7 +85,7 @@ def request(path, payload=None, *, mailbox=False, port=None, bearer=None):
 
 
 def wait_for(check, name):
-    deadline = time.monotonic() + 40
+    deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         try:
             result = check()
@@ -114,10 +119,11 @@ if status != 200 or appearance["display_name"] != "Anareg ID" or appearance["the
     sys.exit("Unexpected default appearance")
 
 
-def signup(address):
+def request_signup(address):
     if request("/api/signup", {"email": address})[0] != 200:
         sys.exit("Signup failed")
 
+def confirmation_link(address):
     def confirmation():
         status, data = request("/api/v1/messages", mailbox=True)
         if status == 200:
@@ -153,11 +159,52 @@ def stop(service):
         sys.exit(f"{service} shutdown failed")
 
 
+def start(service):
+    # Restart this exact container. The offline initializer must never rerun.
+    container = subprocess.check_output([*compose, "ps", "-aq", service], text=True).strip()
+    subprocess.run(["docker", "start", container], check=True, stdout=subprocess.DEVNULL)
+
+
+def signup(address):
+    request_signup(address)
+    return confirmation_link(address)
+
+
+begin = time.monotonic()
 verification = signup("smoke@example.test")
+print(f"First signup to mailbox {time.monotonic()-begin:.2f}s")
 verify(verification, primary)
 if request("/api/verify", verification)[0] != 401:
     sys.exit("Verification link replay was not rejected")
 print("HTTPS, Discovery, signup, STARTTLS delivery and single-use verification passed")
+
+# Make Whistle unavailable during API processing. No issuer replica or
+# in-process task may be needed to drain the sealed jobs after recovery.
+stop("whistle")
+batch = [f"queued-{i}@example.test" for i in range(5)]
+for address in batch:
+    request_signup(address)
+stop("flint")
+stop("flint-peer")
+begin = time.monotonic()
+start("whistle")
+queued = [confirmation_link(address) for address in batch]
+print(f"Whistle restart to {len(batch)} deliveries with both Servers stopped {time.monotonic()-begin:.2f}s")
+
+subprocess.run(["go", "test", "-mod=readonly", "-count=1", "-v", "-run", "^TestIndependentCleanup$", "./integration"],
+               cwd="server", check=True)
+stop("worker")
+start("flint")
+start("flint-peer")
+primary = published("flint", 8443)
+peer = published("flint-peer", 8443)
+wait_for(lambda: request("/readyz")[0] == 204, "primary restart")
+wait_for(lambda: request("/readyz", port=peer)[0] == 204, "peer restart")
+verify(queued[0], primary)
+if request("/api/verify", queued[0], port=peer)[0] != 401:
+    sys.exit("Link reuse succeeded with Worker stopped")
+print("Link consumption and cross-replica replay rejection with Worker stopped passed")
+start("worker")
 
 link = Path(subprocess.check_output(
     [sys.executable, "scripts/local-setup.py"], text=True,
@@ -177,7 +224,7 @@ verification = signup(address)
 stop("flint")
 wait_for(lambda: request("/readyz", port=peer)[0] == 204, "independent peer readiness")
 grant = verify(verification, peer)
-subprocess.run([*compose, "start", "flint"], check=True)
+start("flint")
 primary = published("flint", 8443)
 wait_for(lambda: request("/readyz")[0] == 204, "primary recovery")
 stop("flint-peer")
@@ -193,10 +240,15 @@ if pk["rp"]["name"] != appearance["display_name"]:
 if not options["challenge"] or not pk["challenge"] or pk["rp"]["id"] != "localhost" or pk["user"]["name"] != address:
     sys.exit("Unexpected WebAuthn challenge after failover")
 stop("flint")
+binding = subprocess.check_output([*compose, "port", "whistle", "8443"], text=True).strip()
+subprocess.run([sys.executable, "scripts/whistle-smoke.py", binding], check=True)
+stop("worker")
 print("Cross-replica link, replay rejection, WebAuthn begin and graceful shutdown passed")
 PY
 
-# Both writers are stopped. Read the entire fenced store twice, with no
+"${compose[@]}" logs worker | grep -E 'worker push route=' | tail -10 || true
+
+# All issuer writers are stopped. Read the entire fenced store twice, with no
 # writes in between. Never print a checkpoint or store it in the fixture.
 checkpoint() {
     "${compose[@]}" run --rm --no-deps -T --entrypoint /flint-checkpoint flint

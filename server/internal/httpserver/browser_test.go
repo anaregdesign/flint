@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/core/oidc"
+	"github.com/anaregdesign/flint/core/teststore"
+	"github.com/anaregdesign/flint/core/webauthn"
 	"github.com/anaregdesign/flint/server/internal/httpserver"
-	"github.com/anaregdesign/flint/server/internal/identity"
-	"github.com/anaregdesign/flint/server/internal/oidc"
-	"github.com/anaregdesign/flint/server/internal/teststore"
-	"github.com/anaregdesign/flint/server/internal/webauthn"
 )
 
 type mailbox struct{ messages sync.Map }
@@ -45,7 +45,7 @@ func service(t *testing.T) *identity.Service {
 		FlowTTL: 10 * time.Minute, CodeTTL: time.Minute, IDTokenTTL: 5 * time.Minute, AccessTokenTTL: 5 * time.Minute,
 		LinkTTL: time.Minute * 10, GrantTTL: time.Minute * 5, ChallengeTTL: time.Minute, ProofTTL: time.Minute, AuditTTL: time.Hour, ReceiptTTL: time.Hour,
 		NotificationTTL: time.Hour, RetryInterval: time.Minute, RateWindow: time.Minute, RateLimit: 100, MaxKeys: 8, SendLimit: 200, RecoveryReserve: 100, SendCooldown: time.Millisecond}
-	if err = s.Bind(t.Context()); err != nil {
+	if err = s.BeginBootstrap(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.InitAdminCount(t.Context()); err != nil {
@@ -98,6 +98,12 @@ func browserProvider(t *testing.T, s *identity.Service) *oidc.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.MigrateJobs(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishBootstrap(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	return provider
 }
 
@@ -141,7 +147,7 @@ func TestBrowserServer(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		if err := s.Sweep(r.Context(), box); err != nil {
+		if err := teststore.Sweep(r.Context(), s, box); err != nil {
 			t.Error(err)
 		}
 		token, ok := box.messages.LoadAndDelete(r.PathValue("purpose"))

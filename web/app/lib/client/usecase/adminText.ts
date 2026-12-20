@@ -59,7 +59,6 @@ export const adminText = {
   "Successful sign-ins": "ログイン成功",
   "Failed sign-ins": "ログイン失敗",
   "Rate limited": "レート制限",
-  "Mail failures": "メール送信失敗",
   "Ready": "利用可能",
   "Unavailable": "利用不可",
   "Unknown": "未確認",

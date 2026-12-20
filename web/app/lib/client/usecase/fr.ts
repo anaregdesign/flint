@@ -249,7 +249,6 @@ export const fr = {
   "Successful sign-ins": "Connexions réussies",
   "Failed sign-ins": "Échecs de connexion",
   "Rate limited": "Requêtes limitées",
-  "Mail failures": "Échecs d’envoi d’e-mails",
   "Ready": "Disponible",
   "Unavailable": "Indisponible",
   "Unknown": "Inconnu",

@@ -8,7 +8,7 @@ The [Go client](../core/client/client.go) and [TypeScript client](../sdk/typescr
 
 Administrators can [register clients in the Web UI](client-administration.md) after verifying ownership and approving the requested permissions. Each write requires a fresh passkey proof. Use an exact client ID and a stable owner label. For local development, register a single callback host without a sector manifest. The Web UI accepts manifests only from public HTTPS destinations.
 
-Operators still set `FLINT_CLIENTS_FILE` and `FLINT_SIGNING_KEYS_FILE` to protected JSON files. Flint checks both files before opening network connections. It revalidates them against the issuer's stored policy at startup. To start with no file registrations, use `{"revision":1,"clients":[]}`. Flint rejects command-line arguments.
+Operators still set `FLINT_CLIENTS_FILE` and `FLINT_SIGNING_KEYS_FILE` to protected JSON files. The offline initializer validates both files before publishing their revisions. It revalidates them against the issuer's stored policy at startup. To start with no file registrations, use `{"revision":1,"clients":[]}`. Flint rejects command-line arguments.
 
 A client file for a local blog can look like this. Replace the placeholder with the digest of a new, high-entropy secret. The [local fixture](../scripts/local.sh) generates a disposable secret and equivalent registration for testing consent.
 
@@ -113,7 +113,7 @@ For `FLINT_SIGNING_KEYS_FILE`, use a separate issuer key. Store one active PKCS 
 
 For routine rotation, publish the next public key under a fresh `kid`. After clients can discover it, switch `active_kid` to that key, install its private PEM and replace the old private PEM with the matching public PEM. Keep the old public key through the last possible ID token expiry. Increment the signing revision at each step. Flint rejects early removal of the previous key, key ID reassignment and activation of retired keys.
 
-Coordinate restarts across replicas. A stale revision or different content at the same revision fails startup. A new revision fences old instances from OIDC decisions until they load the approved files. Use a new revision for a configuration rollback. Each file is limited to 1 MiB and the signing set to 16 keys. Keep changes within the [atomic operation budget](external-specification.md#atomic-changes). A startup changing both files can write up to 28 client audit events in that batch.
+Fence all writers and run `/flint-init` once with the new files before restarting replicas. A stale revision or different content at the same revision fails startup. A new revision fences old instances from OIDC decisions until they load the approved files. Use a new revision for a configuration rollback. Each file is limited to 1 MiB and the signing set to 16 keys. Keep changes within the [atomic operation budget](external-specification.md#atomic-changes). An initialization changing both files can write up to 28 client audit events in that batch.
 
 ### Upgrading the profile contract
 
@@ -121,10 +121,10 @@ Before v0.3.0, check for clients that depend on `preferred_username`. Remove tha
 
 ### Upgrade from a file-only registry
 
-Follow the [administrator upgrade procedure](admin-storage.md) and fence all legacy writers first. Start the upgraded replicas with the existing files. The first successful startup tags the stored client fingerprint and records one migration audit event in a single guarded update. Running replicas that only understand the older fingerprint then fail their policy checks. Keep older binaries offline, including during a configuration rollback.
+Follow the [administrator upgrade procedure](admin-storage.md) and fence all legacy writers first. Run `/flint-init` offline with the existing files. A successful initialization tags the stored client fingerprint and records one migration audit event in a single guarded update. Running replicas that only understand the older fingerprint then fail their policy checks. Keep older binaries offline, including during a configuration rollback.
 
 The old registry retained only the file revision of each client's last change. For disabled clients and clients last changed after revision 1, a previous disablement cannot be ruled out. Flint invalidates their pending flows, codes and UserInfo tokens once during upgrade. Applications can start a fresh authorization. Pairwise subjects and issuer sessions remain intact. Only current-format grants for enabled registrations unchanged since revision 1 survive this registry-only migration. The [v0.6.0 transition](operations.md#upgrade-to-v060) invalidates every earlier format.
 
 ## Verification
 
-Run `go test -race ./internal/oidc` from `server/` for the protocol and client administration tests. Run `scripts/flashlight-test.sh` from the repository root with local Docker for [the cross-replica test](../server/integration/oidc_test.go). It starts with a seeded authenticated session, then checks authorization, exchange, UserInfo, concurrent redemption, replay revocation, disablement, re-enablement and explicit revocation through separate Flashlight servers.
+Run `go test -race ./oidc` from `core/` for the protocol and client administration tests. Run `scripts/flashlight-test.sh` from the repository root with local Docker for [the cross-replica test](../server/integration/oidc_test.go). It starts with a seeded authenticated session, then checks authorization, exchange, UserInfo, concurrent redemption, replay revocation, disablement, re-enablement and explicit revocation through separate Flashlight servers.

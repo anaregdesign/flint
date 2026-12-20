@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anaregdesign/flint/core/flashlightstore"
+	"github.com/anaregdesign/flint/core/identity"
 	"github.com/anaregdesign/flint/server/internal/config"
-	"github.com/anaregdesign/flint/server/internal/flashlightstore"
-	"github.com/anaregdesign/flint/server/internal/identity"
 )
 
 func openFlashlight(t *testing.T, endpoint, database string) (*flashlightstore.Store, error) {
@@ -265,7 +265,7 @@ func TestFlashlightExpiryIndex(t *testing.T) {
 	cutoff := time.Unix(1_000_000, 0)
 	deadline := cutoff.Add(-time.Nanosecond)
 	prefix := identity.Random()
-	keys := make([]string, 105)
+	keys := make([]string, 145)
 	for i := range keys {
 		keys[i] = fmt.Sprintf("cleanup-%s-%03d", prefix, i)
 	}
@@ -285,7 +285,18 @@ func TestFlashlightExpiryIndex(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := second.Expired(ctx, cutoff, 120)
+	page, token, err := first.DuePage(ctx, cutoff, "", 100)
+	if err != nil || token == "" || !slices.Equal(page, keys[:100]) {
+		t.Fatalf("due page of %d: %v", len(page), err)
+	}
+	if _, _, err := second.DuePage(ctx, cutoff.Add(time.Second), token, 100); !errors.Is(err, identity.ErrContinuation) {
+		t.Fatalf("unscoped continuation: %v", err)
+	}
+	rest, next, err := second.DuePage(ctx, cutoff, token, 100)
+	if err != nil || next != "" || !slices.Equal(rest, keys[100:]) {
+		t.Fatalf("continuation %d: %v", len(rest), err)
+	}
+	got, err := second.Expired(ctx, cutoff, 150)
 	if err != nil || !slices.Equal(got, keys) {
 		t.Fatalf("exclusive cutoff with multiple pages returned %d results: %v", len(got), err)
 	}

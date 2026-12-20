@@ -6,6 +6,7 @@ Install Python 3, Docker with Compose v2 or later and the [Flashlight fixture pr
 
 ```sh
 docker build -t ghcr.io/anaregdesign/flint:local .
+docker build -f worker/Dockerfile -t ghcr.io/anaregdesign/flint-worker:local .
 scripts/flashlight-test.sh scripts/local.sh docker compose -f deploy/compose/compose.yaml up
 ```
 
@@ -13,7 +14,7 @@ If your network requires a private npm mirror, add `--secret id=npmrc,src=/path/
 
 By default, the fixture provisions only the `flint` database. To choose a different name, prefix the entire startup command with `FLINT_FLASHLIGHT_DATABASE=identity-dev`. Both Flashlight servers and the issuer use that single database. Leave the variable unset for the default. An explicitly empty value is invalid.
 
-1. The outer script creates a replicated Hitch cluster, initializes the selected database and starts two Flashlight servers. The local script prepares disposable issuer configuration, keys and certificates. Compose uses the local Flint image and connects to Flashlight with the fixture's Document client certificate.
+1. The outer script creates a replicated Hitch cluster, initializes the selected database and starts two Flashlight servers. The local script prepares disposable issuer configuration, keys and certificates. Compose runs /flint-init before the two independent Flint services. The Server and Worker connect to Flashlight using mTLS. A separate Hitch v0.18.0 cluster serves Whistle v0.3.0. The [local provisioning script](../../scripts/local-whistle.sh) prepares its policy and distinct credentials. No Worker, Whistle or Store port is published. The fixture uses a five-second Tick. Allow time for election, Push and mail delivery.
 2. Open [Flint](https://localhost:8443) using the generated certificate in a private test profile. The script prints its path and the file path for the `blog` client's secret. Keep the hostname `localhost` and port `8443` for the OIDC issuer and WebAuthn origin. The RP ID is `localhost`.
 3. Use [Mailpit](http://localhost:8025) to read the signup or recovery link. [Mailpit requires STARTTLS](https://mailpit.axllent.org/docs/configuration/runtime-options/#smtp-server) in this setup. Only the mailbox UI and API are published. The SMTP listener stays inside the fixture network.
 4. Stop the foreground command with Ctrl+C. The fixture removes its labeled containers and test storage. Do not use `up -d` alone because teardown begins when the wrapped command exits. Every run starts a fresh database. Test passkeys saved on your device can outlive that database.
@@ -34,7 +35,7 @@ Open the file in your private test browser and follow its `/setup` link. Registe
 
 ## Smoke test
 
-After building the image, run this with a Compose version that supports `!override`. You can leave an interactive fixture running.
+After building both images, run this with a Compose version that supports `!override`. You can leave an interactive fixture running. This test publishes a temporary Whistle port on loopback only, stops and restarts services, drains 145 expired records and exercises retry and redrive with an invalid event.
 
 ```sh
 scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh

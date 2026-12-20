@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anaregdesign/flint/server/internal/identity"
+	"github.com/anaregdesign/flint/core/identity"
 	jose "github.com/go-jose/go-jose/v4"
 )
 

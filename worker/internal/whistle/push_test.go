@@ -1,0 +1,226 @@
+package whistle
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/worker/internal/config"
+	pb "github.com/anaregdesign/flint/worker/internal/pb/whistle/v1"
+	"google.golang.org/protobuf/proto"
+)
+
+func client(url string) *Client {
+	cfg := config.Whistle{URL: url, Routes: make(map[string]config.Credentials)}
+	for _, name := range []string{"mail", "events", "purge", "reconcile"} {
+		cfg.Routes[name] = config.Credentials{Push: name + "-push", Publish: name + "-publish"}
+	}
+	return New(cfg, make([]byte, 32), "https://issuer.example", "history-one")
+}
+
+func job(kind string) identity.JobRef {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	ref := identity.JobRef{Key: identity.Key(kind, "sensitive@example.com"), History: "history-one", Generation: 2, DueAt: now.Add(-time.Minute)}
+	if kind == "mail" || kind == "event" {
+		ref.Deadline = now.Add(2 * time.Minute)
+	}
+	return ref
+}
+
+func TestImmutableReference(t *testing.T) {
+	c := client("")
+	for kind, name := range map[string]string{"mail": "mail", "event": "events", "purge": "purge", "termspurge": "purge"} {
+		t.Run(kind, func(t *testing.T) {
+			ref := job(kind)
+			ref.DueAt = ref.DueAt.Add(time.Nanosecond)
+			if !ref.Deadline.IsZero() {
+				ref.Deadline = ref.Deadline.Add(time.Nanosecond)
+			}
+			m, err := c.message(ref)
+			if err != nil || m.Topic != topic(name) || !resource.MatchString(m.Id) || bytes.Contains(m.Data, []byte("@")) || bytes.Contains(m.Data, []byte(ref.History)) {
+				t.Fatalf("invalid publication: %v, %v", m, err)
+			}
+			copy, err := c.message(ref)
+			if err != nil || !proto.Equal(copy, m) {
+				t.Fatal("non-deterministic retry")
+			}
+			want := ref
+			want.DueAt = want.DueAt.Truncate(time.Millisecond).Add(time.Millisecond)
+			want.Deadline = want.Deadline.Truncate(time.Millisecond)
+			got, current, err := c.parseJob(m)
+			if got != want || !current || err != nil {
+				t.Fatalf("projection %+v %v %v, want %+v", got, current, err, want)
+			}
+			ref.Generation++
+			next, err := c.message(ref)
+			if err != nil || next.Id == m.Id {
+				t.Fatal("generation reused producer key")
+			}
+		})
+	}
+	for _, mutate := range []func(*identity.JobRef){
+		func(r *identity.JobRef) { r.Key = "purge-secret" },
+		func(r *identity.JobRef) { r.Key = identity.Key("arbitrary", "key") },
+		func(r *identity.JobRef) { r.History = "other" },
+		func(r *identity.JobRef) { r.Generation = 0 },
+		func(r *identity.JobRef) { r.DueAt = r.Deadline.Add(-time.Nanosecond) },
+		func(r *identity.JobRef) { r.Deadline = time.Time{} },
+		func(r *identity.JobRef) { r.Key = identity.Key("purge", "key") },
+	} {
+		ref := job("mail")
+		mutate(&ref)
+		if _, err := c.message(ref); err == nil {
+			t.Fatalf("invalid ref %+v", ref)
+		}
+	}
+}
+
+type fakeRunner struct {
+	jobs, scans int
+	ref         identity.JobRef
+	end         time.Time
+	more        bool
+	err         error
+}
+
+func (f *fakeRunner) RunJob(ctx context.Context, ref identity.JobRef, _ identity.Sender) error {
+	f.jobs++
+	f.ref = ref
+	f.end, _ = ctx.Deadline()
+	return f.err
+}
+func (f *fakeRunner) Reconcile(ctx context.Context, _ identity.Publisher) (bool, error) {
+	f.scans++
+	f.end, _ = ctx.Deadline()
+	return f.more, f.err
+}
+
+func request(t *testing.T, name string, d *pb.Delivery) *http.Request {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), "POST", "/push/"+name, bytes.NewReader(wire(t, d)))
+	r.Header.Set("Authorization", "Bearer "+name+"-push")
+	r.Header.Set("Content-Type", "application/json")
+	return r
+}
+
+func serve(t *testing.T, h http.Handler, r *http.Request, want int) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != want || w.Body.Len() != 0 {
+		t.Fatalf("response %d, body %q, expected %d", w.Code, w.Body.String(), want)
+	}
+}
+
+type forbiddenBody struct{}
+
+func (forbiddenBody) Read([]byte) (int, error) { panic("read before authorization") }
+func (forbiddenBody) Close() error             { return nil }
+
+func TestPushAuthenticationBeforeRead(t *testing.T) {
+	c := client("")
+	h := c.Handler(nil, nil)
+	for _, test := range []struct {
+		want int
+		edit func(*http.Request)
+	}{
+		{404, func(r *http.Request) { r.URL.Path = "/push/unknown" }},
+		{404, func(r *http.Request) { r.URL.RawPath = "/push/%6dail" }},
+		{404, func(r *http.Request) { r.URL.RawQuery = "token=secret" }},
+		{405, func(r *http.Request) { r.Method = "GET" }},
+		{401, func(r *http.Request) { r.Header.Del("Authorization"); r.Header.Set("X-Forwarded-User", "trusted") }},
+		{401, func(r *http.Request) { r.Header.Set("Authorization", "Bearer events-push") }},
+		{401, func(r *http.Request) { r.Header.Set("Authorization", "Bearer mail-publish") }},
+		{401, func(r *http.Request) { r.Header.Add("Authorization", "Bearer mail-push") }},
+		{415, func(r *http.Request) { r.Header.Add("Content-Type", "application/json") }},
+		{415, func(r *http.Request) { r.Header.Del("Content-Type") }},
+	} {
+		r := request(t, "mail", &pb.Delivery{})
+		r.Body = forbiddenBody{}
+		test.edit(r)
+		serve(t, h, r, test.want)
+	}
+}
+
+func TestPushOutcomeAndDeadline(t *testing.T) {
+	c := client("")
+	ref := job("mail")
+	m, err := c.message(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := envelope(m)
+	f := &fakeRunner{}
+	h := c.Handler(f, nil)
+	serve(t, h, request(t, "mail", d), 204)
+	if f.jobs != 1 || f.ref != ref || !f.end.Equal(time.UnixMilli(d.PushDeadline).Add(-250*time.Millisecond)) {
+		t.Fatalf("job %+v", f)
+	}
+	redrive(d)
+	parent := time.Now().Add(6 * time.Second)
+	ctx, cancel := context.WithDeadline(t.Context(), parent)
+	defer cancel()
+	serve(t, h, request(t, "mail", d).WithContext(ctx), 204)
+	if f.jobs != 2 || f.ref != ref || !f.end.Equal(parent.Add(-250*time.Millisecond)) {
+		t.Fatal("redrive or parent deadline")
+	}
+	cancel()
+	serve(t, h, request(t, "mail", d).WithContext(ctx), 503)
+	if f.jobs != 2 {
+		t.Fatal("canceled request reached storage")
+	}
+	f.err = identity.ErrInvalid
+	serve(t, h, request(t, "mail", d), 400)
+	f.err = identity.ErrUnknown
+	serve(t, h, request(t, "mail", d), 503)
+	f.err = nil
+	c.config.TrustedIngress = true
+	d.PushDeadline = d.Deadline
+	r := request(t, "mail", d)
+	r.Header.Del("Authorization")
+	before := time.Now()
+	serve(t, h, r, 204)
+	if !f.end.After(before.Add(19749*time.Millisecond)) || f.end.After(time.Now().Add(19750*time.Millisecond)) {
+		t.Fatal("request limit")
+	}
+}
+
+func TestPushRejectsForgedJobsAndSkipsOldHistory(t *testing.T) {
+	c := client("")
+	h := c.Handler(nil, nil)
+	ref := job("mail")
+	m, _ := c.message(ref)
+	serve(t, h, request(t, "events", envelope(m)), 400)
+	serve(t, h, request(t, "mail", &pb.Delivery{}), 400)
+	for _, edit := range []func(*pb.Delivery){
+		func(d *pb.Delivery) { d.Subscription = "flint.purge.worker" },
+		func(d *pb.Delivery) { d.Message.Id = "unknown" },
+		func(d *pb.Delivery) { d.Message.NotBefore-- },
+		func(d *pb.Delivery) { d.Message.ExpiresAt++ },
+		func(d *pb.Delivery) { d.Message.ContentType = "text/plain" },
+		func(d *pb.Delivery) {
+			d.Message.Data = bytes.ReplaceAll(d.Message.Data, []byte(ref.Key), []byte(identity.Key("mail", "other")))
+		},
+		func(d *pb.Delivery) { d.Message.Data = append(d.Message.Data, ' ') },
+		func(d *pb.Delivery) {
+			d.Message.Data = bytes.ReplaceAll(d.Message.Data, []byte(c.scope), []byte(identity.Digest(nil)))
+		},
+	} {
+		d := envelope(proto.CloneOf(m))
+		edit(d)
+		serve(t, h, request(t, "mail", d), 400)
+	}
+	d := envelope(m)
+	d.PushDeadline = time.Now().Add(-time.Second).UnixMilli()
+	serve(t, h, request(t, "mail", d), 503)
+	ref.DueAt = time.Now().Add(5 * time.Second)
+	early, _ := c.message(ref)
+	serve(t, h, request(t, "mail", envelope(early)), 503)
+	restored := newCodec(c.key, "https://issuer.example", "history-two")
+	c.codec = restored
+	serve(t, h, request(t, "mail", envelope(m)), 204)
+}

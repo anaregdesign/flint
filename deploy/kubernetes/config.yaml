@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flint-issuer-v1
+immutable: true
+data:
+  FLINT_ISSUER: "https://id.example.org"
+  FLINT_HISTORY: "replace-with-a-unique-history"
+  FLINT_CLIENTS_FILE: "/issuer/clients.json"
+  FLINT_SIGNING_KEYS_FILE: "/issuer/signing-keys.json"
+  FLINT_DATA_KEY_FILE: "/issuer/data-key"
+  FLINT_FLASHLIGHT_URL: "https://flashlight.storage.svc:8080"
+  # FLINT_FLASHLIGHT_DATABASE: "identity-prod"
+  FLINT_FLASHLIGHT_CA_FILE: "/issuer/flashlight-ca.pem"
+  FLINT_FLASHLIGHT_CERT_FILE: "/issuer/flashlight-cert.pem"
+  FLINT_FLASHLIGHT_KEY_FILE: "/issuer/flashlight-key.pem"
+  FLINT_ID_TOKEN_TTL: "5m"
+  FLINT_AUDIT_TTL: "168h"
+  FLINT_RECEIPT_TTL: "24h"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flint-replicas-v1
+immutable: true
+data:
+  FLINT_RP_NAME: "Example"
+  FLINT_LISTEN: ":8443"
+  FLINT_TLS_CERT_FILE: "/keys/tls.crt"
+  FLINT_TLS_KEY_FILE: "/keys/tls.key"
+  FLINT_SMTP_ADDR: "smtp.example.org:587"
+  FLINT_SMTP_FROM: "no-reply@example.org"
+  FLINT_SMTP_USER: "flint"
+  FLINT_NOTIFICATION_TTL: "24h"
+  FLINT_RETRY_INTERVAL: "30s"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flint-server-v1
+immutable: true
+data:
+  FLINT_WEB_DIR: "/web"
+  FLINT_METRICS_TOKEN_FILE: "/keys/metrics-token"
+  FLINT_OPERATOR_TOKEN_FILE: "/keys/operator-token"
+  FLINT_SESSION_IDLE_TIMEOUT: "15m"
+  FLINT_SESSION_MAX_LIFETIME: "8h"
+  FLINT_CODE_TTL: "60s"
+  FLINT_FLOW_TTL: "10m"
+  FLINT_ACCESS_TOKEN_TTL: "10m"
+  FLINT_LINK_TTL: "15m"
+  FLINT_GRANT_TTL: "5m"
+  FLINT_CHALLENGE_TTL: "2m"
+  FLINT_PROOF_TTL: "2m"
+  FLINT_RATE_WINDOW: "1m"
+  FLINT_RATE_LIMIT: "30"
+  FLINT_SIGNUP_PAUSED: "false"
+  FLINT_SEND_COOLDOWN: "30s"
+  FLINT_SEND_LIMIT: "60"
+  FLINT_RECOVERY_RESERVE: "15"
+  FLINT_MAX_KEYS: "8"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flint-worker-v1
+immutable: true
+data:
+  FLINT_SMTP_PASSWORD_FILE: "/keys/smtp-password"
+  FLINT_PUSH_AUTH: "bearer"
+  FLINT_WHISTLE_URL: "https://whistle.messaging.svc:8443"
+  FLINT_WHISTLE_CA_FILE: "/keys/whistle-ca.pem"
+  FLINT_WHISTLE_CREDENTIAL_DIR: "/credentials"

@@ -1,35 +1,105 @@
-# Replicated Flint on Kubernetes
+# Flint on Kubernetes
 
-[flint.yaml](flint.yaml) supplies a ConfigMap, a two-replica Deployment and a private ClusterIP Service. Replace the example image with a [Flint release](../../README.md#container-releases) pinned by its multi-platform index digest (`ghcr.io/anaregdesign/flint@sha256:<digest>`) or a digest from your own build. The manifest assumes a dedicated namespace and an existing [Flashlight deployment](../../docs/flashlight.md#provision-an-issuer).
-
-Use Flashlight Server v0.12.0 and Hitch Store v0.17.0. Configure the Hitch connection and credentials on the [Flashlight side](../../docs/flashlight.md#provision-an-issuer). Review the [upgrade notes](../../docs/operations.md#upgrade-to-v060) before changing replicas. The [local integration fixture](../../scripts/flashlight-test.sh) records the tested backend image digests.
+Use a dedicated namespace, an existing [Flashlight database](../../docs/flashlight.md#provision-an-issuer)
+and a [Whistle deployment](../../docs/worker.md). The examples run two Server
+replicas and two Worker replicas. Each has a private ClusterIP Service.
+[Initialization](init.yaml) is an offline operator Job. **Run it once before
+opening traffic.** Applying every manifest in this directory together can
+start the Job while another process is writing.
 
 ## Prepare the issuer
 
-1. Choose the stable HTTPS issuer, RP name and a fresh high-entropy `FLINT_HISTORY` for this database. Keep that history across restarts. Leave `FLINT_FLASHLIGHT_DATABASE` unset for the default `flint` database. To select a different registered database, set that variable in the shared ConfigMap before deployment. Replace all example origins and SMTP settings. Review the [runtime policy](../../docs/configuration.md), resource budgets, network policy and retention intervals before rollout.
-2. Create a versioned [Secret](https://kubernetes.io/docs/concepts/configuration/secret/#immutable-secrets) named `flint-secrets-v1` in the same namespace using your secret manager. Keep all credentials outside the manifest. Use exactly the file keys below. Restrict access to the Secret and to pod creation.
-3. Run the checks below. After the server-side dry run passes, apply your reviewed manifest in the intended namespace and wait for both replicas to become ready. Confirm HTTPS Discovery through the public origin before enrolling users.
+1. In [config.yaml](config.yaml), set the stable HTTPS issuer, RP name, SMTP
+   relay and internal Flashlight and Whistle origins. Choose a fresh random
+   history for an empty database and preserve it across restarts. Set
+   `FLINT_FLASHLIGHT_DATABASE` only for a registered non-default database.
+   Review [limits and settings](../../docs/configuration.md). Keep the shared
+   settings consistent for both Deployments.
+2. Pin the same Server image digest in [flint.yaml](flint.yaml) and
+   [init.yaml](init.yaml). In [worker.yaml](worker.yaml), pin the corresponding
+   Worker image digest. The examples use placeholders. Build from the same
+   revision or use the matching [published images](../../README.md#container-releases).
+3. Create these versioned, immutable Secrets with a secret manager. Mount
+   only the listed files. Restrict Secret access and pod creation in the
+   namespace. The manifests use read-only volumes and UID/GID 65532.
 
-| Secret keys | Contents |
+| Secret | Files |
 | --- | --- |
-| `tls.crt`, `tls.key` | PEM certificate chain for the issuer hostname and matching private key |
-| `flashlight-ca.pem`, `flashlight-cert.pem`, `flashlight-key.pem` | Flashlight server CA, authorized Document client chain and matching key |
-| `clients.json`, `signing-keys.json` | Approved client registrations and OIDC signing keys per [configuration](../../docs/configuration.md) |
-| `data-key`, `operator-token`, `metrics-token` | Three independently generated 32-byte secrets, each encoded as unpadded base64url |
-| `smtp-password` | Password for `FLINT_SMTP_USER`. The example requires a STARTTLS relay trusted by the image's system roots |
+| `flint-issuer-keys-v1` | `flashlight-ca.pem`, `flashlight-cert.pem`, `flashlight-key.pem` for Flashlight mTLS, `clients.json`, `signing-keys.json` and `data-key` |
+| `flint-server-keys-v1` | Issuer `tls.crt` and `tls.key`, `operator-token` and `metrics-token` |
+| `flint-worker-keys-v1` | Separate Worker `tls.crt` and `tls.key` for its internal DNS name, `smtp-password` and `whistle-ca.pem` |
+| `flint-whistle-keys-v1` | Eight distinct bearer files, one `.publish` and one `.push` for each of `reconcile`, `mail`, `events` and `purge` |
+
+Generate independent 32-byte secrets encoded as unpadded base64url for
+`data-key`, `operator-token` and `metrics-token`. Store a protected copy of the
+data key separately from backups. The example assumes a STARTTLS relay
+trusted by the Worker image's system roots. The Worker requires a password
+for the configured username.
+
+Configure Whistle with the same per-route credentials and trust the Worker
+certificate chain. For each route `NAME`, bind Topic `flint.NAME` to
+Subscription `flint.NAME.worker` with a dedicated redrive topic. Push to
+`https://flint-worker.<namespace>.svc/push/NAME` with a 20-second timeout.
+Set `tick_interval` on `flint.reconcile` only. See the
+[local example](../../scripts/local-whistle.sh) for the route layout. Keep
+operator credentials outside the Worker.
+
+## Initialize and start
+
+Run the local manifest tests at the repository root. Use the reviewed
+manifests and a namespace with the required Secrets for a server-side dry
+run. Check cluster admission policies, resource budgets and network rules.
 
 ```sh
 bun test deploy/kubernetes/manifest.test.ts
-kubectl --namespace "$NAMESPACE" apply --dry-run=server -f "$REVIEWED_MANIFEST"
+cd deploy/kubernetes
+kubectl --namespace "$NAMESPACE" apply --dry-run=server \
+  -f config.yaml -f init.yaml -f flint.yaml -f worker.yaml
 ```
 
-The local checks cover wiring, pod permissions, probes and consistency with the Compose example. Run the dry run against your own cluster to check its API schema and admission policies.
+For an existing issuer, pause Push reservations, drain in-flight attempts
+and stop **all** writers including any old Server and Worker replicas.
+Follow the [upgrade or restore procedure](../../docs/operations.md) before
+running the Job. Reconcile restore evidence in isolation and set the previous
+history and optional checkpoint only on the Job.
 
-## Route traffic and roll out changes
+```sh
+kubectl --namespace "$NAMESPACE" apply -f config.yaml
+kubectl --namespace "$NAMESPACE" create -f init.yaml
+kubectl --namespace "$NAMESPACE" wait --for=condition=complete job/flint-init --timeout=30m
+```
 
-- Forward HTTPS from the trusted gateway to Service port 443. Validate the backend certificate against the issuer name and preserve the issuer `Host`. Keep `/operator`, `/metrics` and the probes off the public route. Restrict backend access to intended callers. Permit egress to DNS, Flashlight and the mail relay. Sessions need no affinity.
-- Supply the collector with `metrics-token` only. Issue a private operator credential separately. Choose the [two mail budgets](../../docs/configuration.md#mail-admission) for the entire issuer. Drain every replica and worker before the [v0.7.0 upgrade](../../docs/operations.md#upgrade-to-v070).
-- Check which peer address reaches the pods. Flint counts requests by the connection's source IP. A gateway that originates every connection can share one budget across many users. Enforce client limits at the trusted edge and size the backend limit for the observed traffic.
-- Readiness checks the database binding. Startup and liveness use `/healthz` to avoid restarting every pod during a backend outage. The probes are availability checks. Verify the certificate separately through the actual gateway.
-- Use new versioned ConfigMap and Secret names for changes. Roll image-only changes with compatible state. For incompatible registration, signing or policy changes, drain traffic and coordinate all replicas to prevent mixed decisions. Retain old verification keys through token expiry. Preserve the data key independently of the database.
-- A [restore](../../docs/external-specification.md#failures-and-restore) requires isolated reconciliation and a fresh history. Keep `FLINT_PREVIOUS_HISTORY` out of normal deployments.
+Adjust the wait timeout for database size. Verify success before proceeding.
+A timeout can leave the Job running. On failure keep writers stopped,
+inspect the Job and correct the cause. For an interrupted conversion,
+resume with the same target history. Once the new history is reserved,
+remove the restore variables before retrying. Use a new Job name for an
+explicit rerun and ensure the previous Job has terminated.
+
+```sh
+kubectl --namespace "$NAMESPACE" apply -f worker.yaml -f flint.yaml
+kubectl --namespace "$NAMESPACE" rollout status deployment/flint-worker
+kubectl --namespace "$NAMESPACE" rollout status deployment/flint
+```
+
+Check HTTPS Discovery through the public origin and resume Whistle delivery.
+For compatible image rollouts and routine scaling, update only the affected
+Deployment. Use fresh versioned ConfigMap and Secret names for changes.
+Repeat offline initialization for incompatible policy, signing, history or
+format changes. Retain verification keys through token expiry.
+
+## Routing and monitoring
+
+- Forward public issuer HTTPS only to `flint` on port 443. Validate the
+  certificate against the issuer hostname and preserve the issuer Host.
+  Keep `/operator`, `/metrics` and probes private. Sessions need no affinity.
+  Check the source IP seen by each pod when sizing issuer-wide limits.
+- Allow only Whistle to call Worker Push routes. Restrict egress to required
+  services, including Flashlight, Whistle, SMTP, approved relying parties,
+  configured external providers and DNS. The Server needs no Whistle or SMTP
+  connection.
+- Both roles expose `/readyz` for database and policy validation. Server
+  liveness uses `/healthz`, Worker liveness uses `/livez`. Verify certificates
+  through the actual callers. Monitor the shared mail queue, last SMTP
+  observation, pending deliveries and Whistle DLQs separately from Server
+  process counters.

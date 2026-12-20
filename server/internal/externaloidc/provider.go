@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anaregdesign/flint/server/internal/identity"
-	"github.com/anaregdesign/flint/server/internal/oidc"
+	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/core/oidc"
 	core "github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 )

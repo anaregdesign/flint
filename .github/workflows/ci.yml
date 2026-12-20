@@ -9,13 +9,17 @@ permissions:
   contents: read
 
 jobs:
-  server:
-    name: Check Go server
+  go:
+    name: Check Go ${{ matrix.module }}
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [core, server, worker]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
       run:
-        working-directory: server
+        working-directory: ${{ matrix.module }}
     env:
       GOWORK: "off"
       GOTOOLCHAIN: local
@@ -25,14 +29,29 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          go-version-file: server/go.mod
+          go-version-file: ${{ matrix.module }}/go.mod
           cache: false
+      - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6
+        if: matrix.module == 'worker'
+        with:
+          version: "1.72.0"
+          setup_only: true
+      - name: Verify generated files and Whistle v0.3.0 SDK parity
+        if: matrix.module == 'worker'
+        run: |
+          ./generate.sh
+          test -z "$(git status --porcelain -- internal/pb)"
+          ./check-sdk.sh
       - name: Check formatting, dependencies and tests
         run: |
           gofmt -l . | tee "$RUNNER_TEMP/gofmt.txt"
           test ! -s "$RUNNER_TEMP/gofmt.txt"
           go mod tidy -diff
           go mod verify
+          go list -mod=readonly -m -f '{{.Path}}' all > "$RUNNER_TEMP/modules"
+          if grep -E '^github.com/anaregdesign/(hitch|tarp|flint/(worker|server))(/|$)' "$RUNNER_TEMP/modules" | grep -vx "github.com/anaregdesign/flint/${{ matrix.module }}"; then
+            exit 1
+          fi
           go vet ./...
           go test -race ./...
           go build ./...
@@ -68,6 +87,11 @@ jobs:
           bun run typecheck
           bun run build
           (cd .. && bun test deploy/kubernetes/manifest.test.ts)
+      - name: Check the TypeScript client
+        working-directory: sdk/typescript
+        run: |
+          bun install --frozen-lockfile
+          bun run test
       - name: Test Chromium and WebKit against Go over HTTPS
         run: |
           bunx playwright install --with-deps chromium webkit
@@ -99,4 +123,5 @@ jobs:
           FLINT_FLASHLIGHT_DATABASE: "identity/ci"
         run: |
           docker build -t ghcr.io/anaregdesign/flint:local .
+          docker build -f worker/Dockerfile -t ghcr.io/anaregdesign/flint-worker:local .
           scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh

@@ -1,15 +1,15 @@
 # Repository architecture
 
-Flint uses one repository, three peer Go modules, one browser application and separate Server and Worker images. A deployment can run multiple replicas behind one issuer URL. Each replica serves the same UI and protocol endpoints and shares durable and short-lived state through Flashlight.
+Flint uses one repository, three peer Go modules, one browser application and separate Server and Worker images. A deployment can run multiple replicas behind one issuer URL. Each Server replica serves the same UI and protocol endpoints and shares durable and short-lived state through Flashlight.
 
-The [implementation plan](https://github.com/anaregdesign/flint/issues/12) follows the layout adopted in [Issue #6](https://github.com/anaregdesign/flint/issues/6).
+[Issue #58](https://github.com/anaregdesign/flint/issues/58) records the split into independently deployed services.
 
 ## Layout
 
 ```text
 flint/
 ├── .github/
-│   └── workflows/{ci,verify}.yml
+│   └── workflows/{ci,verify,publish-image}.yml
 ├── core/
 │   ├── go.mod
 │   ├── identity/ flashlightstore/ config/ teststore/
@@ -80,6 +80,8 @@ each module. The Go RP client is published from core/client.
 | `flashlightstore` | Implement identity persistence through the Flashlight Go SDK. Own document encodings, guarded operations and storage error mapping. |
 | `outbound` | Check resolved destinations for administrator-supplied SMTP hosts and sector manifests. |
 | `smtptls` | Validate uploaded SMTP CA bundles and client identities at save time and before delivery. |
+| `whistle` | Validate Push requests and publish opaque references through the pinned Whistle v0.3.0 Connect contract. |
+| `events` | Deliver signed lifecycle events and back-channel logout to approved RP endpoints. |
 | `mail` | Render mail in the queued language and use the verified TLS mode, trust roots, optional client certificate and SMTP AUTH settings captured for the current lease. |
 | `httpserver` | Route protocol endpoints and UI requests, enforce browser and operator boundaries, authorize administrator transactions, select language, serve assets and handle readiness. |
 | `metrics` | Expose Prometheus metrics without personal data or unbounded identifiers in labels. |
@@ -90,7 +92,7 @@ The [identity transaction](../core/identity/store.go) assembles guards, writes a
 
 Operations such as `ActivateAccount`, `RecoverAccount`, `AllocateSubject`, `RedeemAuthorizationCode` and `DeleteAccount` express complete decisions. For example, redemption must check the live grant, client and account and commit consumption, the spent record, token and receipt together. Map the guards and effects of each atomic change to one Flashlight `Apply`. On a definite conflict, re-read and revalidate. Reconcile an unknown outcome using the receipt before deciding how to proceed. Never blindly retry.
 
-Resolve the database name in `config` and bind one `sdk.Database` in `flashlightstore` at startup. All reads, index probes, pages and guarded batches use this handle. The collection name is independent of database selection. Keep SDK imports in `flashlightstore`. Use private mTLS to a separate Flashlight deployment. Only Flashlight accesses Hitch. Keep Hitch and Tarp out of Flint's module graph. The [persistence contract](external-specification.md#flashlight-persistence-contract) specifies the backend versions, isolation, capacity checks and recovery requirements.
+Resolve the database name in `config` and bind one `sdk.Database` in `flashlightstore` at startup. All reads, index probes, pages and guarded batches use this handle. The collection name is independent of database selection. Keep SDK imports in `flashlightstore`. Use private mTLS to a separate Flashlight deployment. Only Flashlight accesses the issuer’s Hitch Keyspace. Whistle uses its own cluster in the local fixture. Keep Hitch and Tarp out of Flint's module graph. The [persistence contract](external-specification.md#flashlight-persistence-contract) specifies the backend versions, isolation, capacity checks and recovery requirements.
 
 The adapter uses the SDK's Go type aliases for `MapValue`, `Value`, `Range`, `Scalar`, their `oneof` variants and `CommitOutcomeUnknown`. These names refer to the original generated types, so the adapter passes them directly to the SDK. It still uses the Go Protobuf runtime for timestamp validation and encoded size checks.
 
@@ -100,7 +102,7 @@ Only [the RPC test](../core/flashlightstore/rpc_test.go) imports the generated F
 
 Use Bun and React Router Framework Mode in SPA mode (`ssr: false`) with the [React Router architecture](https://github.com/anaregdesign/react-router-clean-architecture). Keep route modules for login, signup, email verification, recovery, consent, account, profile and passkeys thin. Delegate browser interactions from `clientLoader` and `clientAction` to client use cases. Isolate API calls and browser APIs such as WebAuthn under `lib/client/infrastructure`. Go makes all authorization decisions.
 
-The Server multi-stage Dockerfile builds the browser assets with Bun and the binary with Go. Ship both in one image with the Flint executable as its sole entry point. Go serves them from the same origin. Reserve OIDC endpoints, `/.well-known/`, API routes and probes before matching UI navigation. Only recognized UI routes may fall back to the SPA document. An unknown API path or missing asset must retain its HTTP error.
+The Server multi-stage Dockerfile builds the browser assets with Bun and the binary with Go. Its default entry point is /flint. The same image provides /flint-init and /flint-checkpoint for isolated maintenance. Go serves them from the same origin. Reserve OIDC endpoints, `/.well-known/`, API routes and probes before matching UI navigation. Only recognized UI routes may fall back to the SPA document. An unknown API path or missing asset must retain its HTTP error.
 
 - **Sign-in.** Direct sign-in and OIDC account selection share a discoverable passkey prompt. The issuer verifies the selected credential before replacing the session. Sign-in never queries accounts by email.
 - **Registration.** Only completion of the first passkey for signup or administrator setup can supply `initial_profile`. The server independently validates `locale` and `zoneinfo` and commits any valid preferences with activation. Recovery and subsequent passkeys leave them alone.

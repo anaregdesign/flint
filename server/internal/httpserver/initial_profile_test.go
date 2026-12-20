@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anaregdesign/flint/server/internal/identity"
+	"github.com/anaregdesign/flint/core/identity"
 )
 
 type registrationAssertion struct{ identity.Authenticator }

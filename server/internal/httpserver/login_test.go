@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anaregdesign/flint/server/internal/identity"
+	"github.com/anaregdesign/flint/core/identity"
 )
 
 // Keep the real WebAuthn options. Substitute only the verified assertion.

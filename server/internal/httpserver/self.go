@@ -4,8 +4,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/anaregdesign/flint/server/internal/identity"
-	"github.com/anaregdesign/flint/server/internal/oidc"
+	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/core/oidc"
 )
 
 func (h *server) registerSelf(mux *http.ServeMux) {

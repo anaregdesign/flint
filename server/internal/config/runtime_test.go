@@ -82,7 +82,6 @@ func TestLoadRuntime(t *testing.T) {
 	}
 	t.Setenv("FLINT_RP_NAME", "　Example ID ")
 	t.Setenv("FLINT_FLASHLIGHT_DATABASE", "ID/Accounts_v2.0-prod")
-	t.Setenv("FLINT_PREVIOUS_HISTORY", "generation-z")
 	t.Setenv("FLINT_SMTP_USER", "mailer")
 	t.Setenv("FLINT_SMTP_PASSWORD_FILE", runtimeFile(t, "private-password\r\n"))
 	t.Setenv("FLINT_SMTP_CA_FILE", "/smtp/ca")
@@ -93,8 +92,8 @@ func TestLoadRuntime(t *testing.T) {
 	if db, err := LoadFlashlightDatabase(); err != nil || db != "ID/Accounts_v2.0-prod" || got.FlashlightDatabase != db {
 		t.Fatal("runtime and standalone checks must preserve the configured database name")
 	}
-	if got.RPName != "Example ID" || got.PreviousHistory != "generation-z" || got.History != "generation-a" ||
-		got.TLS.Leaf == nil || got.User != "mailer" || got.Password != "private-password" || got.SMTPCA != "/smtp/ca" ||
+	if got.RPName != "Example ID" || got.History != "generation-a" ||
+		got.TLS.Leaf == nil || got.User != "mailer" || got.Password != "" || got.SMTPCA != "" ||
 		!bytes.Equal(got.DataKey, bytes.Repeat([]byte{1}, 32)) ||
 		got.OperatorToken != base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)) {
 		t.Fatal("unexpected issuer history, TLS or secret material")
@@ -143,7 +142,7 @@ func TestRuntimeRequiredSettings(t *testing.T) {
 	for _, pair := range [][2]string{{"1", "2"}, {"1000000", "12"}} {
 		env["FLINT_RATE_LIMIT"], env["FLINT_MAX_KEYS"] = pair[0], pair[1]
 		c, err := runtimeSettings(nil, func(k string) (string, bool) { v, ok := env[k]; return v, ok })
-		if err != nil || c.PreviousHistory != "" || c.User != "" || c.Password != "" || c.SMTPCA != "" {
+		if err != nil || c.User != "" || c.Password != "" || c.SMTPCA != "" {
 			t.Fatalf("valid limits and no optional settings returned %v", err)
 		}
 	}
@@ -161,7 +160,6 @@ func TestRuntimeInvalidSettings(t *testing.T) {
 		"HISTORY": {" ", "private\nvalue", " private"}, "LISTEN": {":0", ":123456", "private"},
 		"PREVIOUS_HISTORY": {"generation-a", "private\rvalue", "private "},
 		"SMTP_ADDR":        {":587", "private:abc"}, "SMTP_FROM": {"private <user@example.test>"},
-		"SMTP_USER": {"private"}, "SMTP_PASSWORD_FILE": {runtimeFile(t, "private-password")},
 		"RATE_LIMIT": {"0", "1000001", "1.5"}, "MAX_KEYS": {"1", "13"},
 		"CODE_TTL": {"0s", "1.5m"}, "RECEIPT_TTL": {"59s"},
 		"TLS_CERT_FILE": {"private-missing-file"}, "TLS_KEY_FILE": {"private-missing-file"},
@@ -249,5 +247,32 @@ func TestPlatformSettings(t *testing.T) {
 	c, err := runtimeSettings(nil, read)
 	if err != nil || !c.LoginAlerts || !c.InvitationOnly || c.SupportURL == "" || c.ManagementToken == "" {
 		t.Fatal("platform config", err)
+	}
+}
+
+func TestOfflineSettings(t *testing.T) {
+	env := runtimeEnv(t)
+	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+	env["FLINT_PREVIOUS_HISTORY"] = "prior"
+	env["FLINT_RESTORE_CHECKPOINT_FILE"] = env["FLINT_OPERATOR_TOKEN_FILE"]
+	if _, err := runtimeSettings(nil, lookup); err == nil {
+		t.Fatal("server accepted restore evidence")
+	}
+	for _, key := range []string{"SMTP_ADDR", "SMTP_FROM", "TLS_CERT_FILE", "TLS_KEY_FILE", "RP_NAME", "WEB_DIR", "LISTEN", "OPERATOR_TOKEN_FILE", "METRICS_TOKEN_FILE", "SESSION_IDLE_TIMEOUT"} {
+		delete(env, "FLINT_"+key)
+	}
+	c, err := bootstrapSettings(nil, lookup)
+	if err != nil || c.PreviousHistory != "prior" || c.RestoreCheckpoint == "" || c.AuditTTL != 168*time.Hour || c.IDTokenTTL != 5*time.Minute || c.ReceiptTTL != time.Minute {
+		t.Fatalf("offline settings: %v", err)
+	}
+	if _, err := bootstrapSettings([]string{"--help"}, func(string) (string, bool) { t.Fatal("read environment before rejecting arguments"); return "", false }); err == nil {
+		t.Fatal("initializer accepted an argument")
+	}
+	for _, bad := range []string{"", "generation-a", "private\rvalue", "private "} {
+		env["FLINT_PREVIOUS_HISTORY"] = bad
+		c, err := bootstrapSettings(nil, lookup)
+		if err == nil || !strings.Contains(err.Error(), "FLINT_PREVIOUS_HISTORY") || !reflect.ValueOf(c).IsZero() {
+			t.Fatal("invalid restore settings", err)
+		}
 	}
 }

@@ -1,0 +1,44 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: flint-init
+spec:
+  backoffLimit: 0
+  completions: 1
+  parallelism: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: flint-init
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: flint-init
+          image: registry.example.org/flint:replace-me
+          command: ["/flint-init"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          envFrom:
+            - configMapRef:
+                name: flint-issuer-v1
+          volumeMounts:
+            - name: issuer
+              mountPath: /issuer
+              readOnly: true
+      volumes:
+        - name: issuer
+          secret:
+            secretName: flint-issuer-keys-v1
+            defaultMode: 288 # 0440

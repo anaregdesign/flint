@@ -249,7 +249,6 @@ export const es = {
   "Successful sign-ins": "Inicios de sesión correctos",
   "Failed sign-ins": "Inicios de sesión fallidos",
   "Rate limited": "Solicitudes limitadas",
-  "Mail failures": "Fallos de envío de correo",
   "Ready": "Disponible",
   "Unavailable": "No disponible",
   "Unknown": "Desconocido",

@@ -14,11 +14,11 @@ type sample struct {
 }
 type dimensions struct{ Client, Stage string }
 type protocolCounters struct {
-	mu                         sync.Mutex
-	samples                    map[dimensions]sample
-	failures                   int
-	window                     time.Time
-	spikes, delivered, retries uint64
+	mu       sync.Mutex
+	samples  map[dimensions]sample
+	failures int
+	window   time.Time
+	spikes   uint64
 }
 
 var clientLabel = regexp.MustCompile("^[a-zA-Z0-9._~-]{1,128}$")
@@ -52,16 +52,6 @@ func (c *Counters) Protocol(client, stage string, ok bool, elapsed time.Duration
 	v.Seconds += elapsed.Seconds()
 	p.samples[k] = v
 }
-func (c *Counters) Event(ok bool) {
-	p := &c.protocol
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if ok {
-		p.delivered++
-	} else {
-		p.retries++
-	}
-}
 func (p *protocolCounters) failedLogin(now time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -80,9 +70,9 @@ func (p *protocolCounters) report(w io.Writer) {
 	for k, v := range p.samples {
 		data[k] = v
 	}
-	delivered, retries, spikes := p.delivered, p.retries, p.spikes
+	spikes := p.spikes
 	p.mu.Unlock()
-	fmt.Fprintf(w, "flint_login_failure_bursts_total %d\nflint_event_success_total %d\nflint_event_failure_total %d\n", spikes, delivered, retries)
+	fmt.Fprintf(w, "flint_login_failure_bursts_total %d\n", spikes)
 	for k, v := range data {
 		labels := fmt.Sprintf("{client_id=%q,stage=%q}", k.Client, k.Stage)
 		fmt.Fprintf(w, "flint_protocol_requests_total%s %d\nflint_protocol_errors_total%s %d\nflint_protocol_seconds_sum%s %g\nflint_protocol_seconds_count%s %d\n", labels, v.Count, labels, v.Errors, labels, v.Seconds, labels, v.Count)
