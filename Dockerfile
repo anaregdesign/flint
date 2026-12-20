@@ -9,16 +9,19 @@ RUN bun run build
 
 FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS server
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off
-WORKDIR /src
+WORKDIR /src/server
+COPY core/go.mod core/go.sum ../core/
 COPY server/go.mod server/go.sum ./
 RUN go mod download && go mod verify
+COPY core/ ../core/
 COPY server/ ./
 ARG TARGETOS TARGETARCH
-RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/flint ./cmd/flint-checkpoint
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/flint ./cmd/flint-init ./cmd/flint-checkpoint
 
 FROM scratch
 COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=server /out/flint /flint
+COPY --from=server /out/flint-init /flint-init
 COPY --from=server /out/flint-checkpoint /flint-checkpoint
 COPY --from=ui /src/build/client /web
 USER 65532:65532

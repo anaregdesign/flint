@@ -2,13 +2,13 @@
 
 Use an OIDC library with Authorization Code Flow and PKCE `S256`. For [local development](architecture.md#local-development-and-production), configure the issuer as `https://localhost:8443`. Trust the local certificate in both the browser and the Web application's server. Keep the client secret or client signing key on that server.
 
-The [Go client](../server/client/client.go) and [TypeScript client](../sdk/typescript/index.ts) implement confidential server-side sign-in with `client_secret_basic`, `openid`, a query-free callback and live revalidation. See [native applications](oauth.md#native-applications) for the public client profile.
+The [Go client](../core/client/client.go) and [TypeScript client](../sdk/typescript/index.ts) implement confidential server-side sign-in with `client_secret_basic`, `openid`, a query-free callback and live revalidation. See [native applications](oauth.md#native-applications) for the public client profile.
 
 ## Register a client
 
 Administrators can [register clients in the Web UI](client-administration.md) after verifying ownership and approving the requested permissions. Each write requires a fresh passkey proof. Use an exact client ID and a stable owner label. For local development, register a single callback host without a sector manifest. The Web UI accepts manifests only from public HTTPS destinations.
 
-Operators still set `FLINT_CLIENTS_FILE` and `FLINT_SIGNING_KEYS_FILE` to protected JSON files. Flint checks both files before opening network connections. It revalidates them against the issuer's stored policy at startup. To start with no file registrations, use `{"revision":1,"clients":[]}`. Flint rejects command-line arguments.
+Operators still set `FLINT_CLIENTS_FILE` and `FLINT_SIGNING_KEYS_FILE` to protected JSON files. The offline initializer validates both files before publishing their revisions. It revalidates them against the issuer's stored policy at startup. To start with no file registrations, use `{"revision":1,"clients":[]}`. Flint rejects command-line arguments.
 
 A client file for a local blog can look like this. Replace the placeholder with the digest of a new, high-entropy secret. The [local fixture](../scripts/local.sh) generates a disposable secret and equivalent registration for testing consent.
 
@@ -81,7 +81,7 @@ The `picture` claim can be a user-supplied HTTPS URL or, when that field is abse
 
 Register the blog and social network separately. Start with `scope=openid`. Use the [shared sign-in rules](shared-issuer.md) for local membership and permissions. Ask the person to choose their public name when joining. Keep role changes and local restrictions separate from authentication.
 
-After validating the ID token, use the [Go example](../server/examples/relyingparty/session.go) as a reference for admission and revalidation. Keep the access token behind the application's own session cookie. Supply `Begin` with the configured issuer, validated principal and the earlier of the local deadline and a conservative access token deadline. Calculate the latter from the start of the exchange and `expires_in`, allowing for timestamp precision and clock uncertainty. Discard the session on logout, leave, expiry or failed validation.
+After validating the ID token, use the [Go example](../core/examples/relyingparty/session.go) as a reference for admission and revalidation. Keep the access token behind the application's own session cookie. Supply `Begin` with the configured issuer, validated principal and the earlier of the local deadline and a conservative access token deadline. Calculate the latter from the start of the exchange and `expires_in`, allowing for timestamp precision and clock uncertainty. Discard the session on logout, leave, expiry or failed validation.
 
 Call `Authorize(ctx, false)` before a protected read and `Authorize(ctx, true)` on every write. Reads may reuse a successful check for less than 60 seconds from its **start**. Deny access on failure. Check local membership, CSRF and permissions for the operation separately. Use fresh authentication with `max_age=0` and verify `auth_time` and the original principal for privileged changes. For a new login create a new transaction and local session. Public reading can continue independently.
 
@@ -113,7 +113,7 @@ For `FLINT_SIGNING_KEYS_FILE`, use a separate issuer key. Store one active PKCS 
 
 For routine rotation, publish the next public key under a fresh `kid`. After clients can discover it, switch `active_kid` to that key, install its private PEM and replace the old private PEM with the matching public PEM. Keep the old public key through the last possible ID token expiry. Increment the signing revision at each step. Flint rejects early removal of the previous key, key ID reassignment and activation of retired keys.
 
-Coordinate restarts across replicas. A stale revision or different content at the same revision fails startup. A new revision fences old instances from OIDC decisions until they load the approved files. Use a new revision for a configuration rollback. Each file is limited to 1 MiB and the signing set to 16 keys. Keep changes within the [atomic operation budget](external-specification.md#atomic-changes). A startup changing both files can write up to 28 client audit events in that batch.
+Fence all writers and run `/flint-init` once with the new files before restarting replicas. A stale revision or different content at the same revision fails startup. A new revision fences old instances from OIDC decisions until they load the approved files. Use a new revision for a configuration rollback. Each file is limited to 1 MiB and the signing set to 16 keys. Keep changes within the [atomic operation budget](external-specification.md#atomic-changes). An initialization changing both files can write up to 28 client audit events in that batch.
 
 ### Upgrading the profile contract
 
@@ -121,10 +121,10 @@ Before v0.3.0, check for clients that depend on `preferred_username`. Remove tha
 
 ### Upgrade from a file-only registry
 
-Follow the [administrator upgrade procedure](admin-storage.md) and fence all legacy writers first. Start the upgraded replicas with the existing files. The first successful startup tags the stored client fingerprint and records one migration audit event in a single guarded update. Running replicas that only understand the older fingerprint then fail their policy checks. Keep older binaries offline, including during a configuration rollback.
+Follow the [administrator upgrade procedure](admin-storage.md) and fence all legacy writers first. Run `/flint-init` offline with the existing files. A successful initialization tags the stored client fingerprint and records one migration audit event in a single guarded update. Running replicas that only understand the older fingerprint then fail their policy checks. Keep older binaries offline, including during a configuration rollback.
 
 The old registry retained only the file revision of each client's last change. For disabled clients and clients last changed after revision 1, a previous disablement cannot be ruled out. Flint invalidates their pending flows, codes and UserInfo tokens once during upgrade. Applications can start a fresh authorization. Pairwise subjects and issuer sessions remain intact. Only current-format grants for enabled registrations unchanged since revision 1 survive this registry-only migration. The [v0.6.0 transition](operations.md#upgrade-to-v060) invalidates every earlier format.
 
 ## Verification
 
-Run `go test -race ./internal/oidc` from `server/` for the protocol and client administration tests. Run `scripts/flashlight-test.sh` from the repository root with local Docker for [the cross-replica test](../server/integration/oidc_test.go). It starts with a seeded authenticated session, then checks authorization, exchange, UserInfo, concurrent redemption, replay revocation, disablement, re-enablement and explicit revocation through separate Flashlight servers.
+Run `go test -race ./oidc` from `core/` for the protocol and client administration tests. Run `scripts/flashlight-test.sh` from the repository root with local Docker for [the cross-replica test](../server/integration/oidc_test.go). It starts with a seeded authenticated session, then checks authorization, exchange, UserInfo, concurrent redemption, replay revocation, disablement, re-enablement and explicit revocation through separate Flashlight servers.

@@ -2,6 +2,24 @@
 
 Flint takes **no application arguments**. Set tuning parameters in the process environment. The [runtime loader](../server/internal/config/runtime.go) reads these settings once during startup. There is no default issuer, RP ID or listening port. See [environment isolation](architecture.md#environment-isolation).
 
+## Process settings
+
+- **Server** runs `/flint` from the Server image. Only this service needs the Web bundle, public TLS identity, management and monitoring credentials, interactive authentication settings and admission limits.
+- **Checkpoint** runs `/flint-checkpoint` from the same image. Give it the Flashlight URL, optional database name, mTLS files and data key.
+- **Initializer** runs `/flint-init` offline. Add the issuer, history, client and signing files, ID token TTL, receipt TTL and audit TTL to the checkpoint settings. Set the two restore variables only as described under [recovery](operations.md#backup-and-restore). Both serving roles reject these variables, even if empty.
+- **Worker** runs `/flint-worker` from its own image. Use the same issuer, history, client and signing files, storage settings, data key, ID token and receipt TTLs as the initializer. Provide `FLINT_RP_NAME`, SMTP defaults, `FLINT_NOTIFICATION_TTL`, `FLINT_RETRY_INTERVAL` and the same optional `FLINT_INVITATION_ONLY` as the Server. The Worker requires a separate listener and the following transport settings. Keep all administrator, Whistle operator and restore credentials off the Worker.
+
+| Worker environment variable | Requirement |
+| --- | --- |
+| `FLINT_LISTEN` | TCP address and port, e.g. `:8443`. Set it explicitly, including behind an authenticated ingress. |
+| `FLINT_TLS_CERT_FILE`, `FLINT_TLS_KEY_FILE` | TLS certificate chain for the Worker host and matching key. Required together except on literal loopback or with private authenticated ingress. |
+| `FLINT_PUSH_AUTH` | Defaults to `bearer`. Select `ingress` only if an exclusive upstream verifies the sender and there is no direct path to the listener. |
+| `FLINT_WHISTLE_URL` | HTTPS origin of Whistle without a path. HTTP requires a literal loopback IP. |
+| `FLINT_WHISTLE_CA_FILE` | Optional PEM trust roots for this HTTPS origin. Omit for system trust. |
+| `FLINT_WHISTLE_CREDENTIAL_DIR` | Read-only directory. For each of `reconcile`, `mail`, `events`, `purge`, provide `NAME.publish` and in bearer mode `NAME.push`. Use distinct Whistle bearer values of 32–4096 bytes, one per file. |
+
+See the [Worker loader](../worker/internal/config/config.go), [shared settings](../core/config/runtime.go), [Whistle provisioning](operations.md#configure-whistle) and [deployment example](../deploy/kubernetes/README.md). A private service can terminate TLS and authenticate the Whistle caller at its ingress. For Cloud Run restrict invocation to Whistle's identity and match the service audience. Do not expose an unauthenticated route to the container. The application uses standard HTTP on all platforms.
+
 ## Session limits
 
 | Environment variable | Required | Example | Expiry |
@@ -17,14 +35,14 @@ Each session keeps the limits in effect at authentication. A restart with longer
 
 ## Runtime settings
 
-All entries are required unless marked optional. Values in the [local fixture](../scripts/local.sh) and [Compose service](../deploy/compose/compose.yaml) are examples. Mount file references read-only. Run all replicas with the same settings.
+All entries are required unless marked optional. Values in the [local fixture](../scripts/local.sh) and [Compose service](../deploy/compose/compose.yaml) are examples. Mount file references read-only. Keep replicas of each role consistent. The tables describe Server settings unless a row states a different role. See [process settings](#process-settings) for the other executables.
 
 | Environment variable | Requirement |
 | --- | --- |
 | `FLINT_ISSUER` | Canonical HTTPS origin such as `https://localhost:8443`. Use a lowercase host, no trailing slash, no explicit default port, no path, query, credentials or fragment. Its host is the RP ID. |
 | `FLINT_RP_NAME` | Initial public service name, for example `Anareg ID`. See [display name validation](#display-name-validation). |
 | `FLINT_HISTORY` | Stable unique identifier for this database history. Keep it across restarts. |
-| `FLINT_PREVIOUS_HISTORY` | Optional distinct previous ID, only during [isolated restore](operations.md#backup-and-restore). No surrounding whitespace on either ID. |
+| `FLINT_PREVIOUS_HISTORY` | Initializer only. Optional distinct previous ID, only during [isolated restore](operations.md#backup-and-restore). No surrounding whitespace on either ID. |
 | `FLINT_LISTEN` | TCP bind address with port 1–65535, for example `:8443` inside a container. |
 | `FLINT_WEB_DIR` | Built SPA directory, `/web` in the image. Includes the four standard translations of the [registration terms](operations.md#publish-registration-terms). |
 | `FLINT_TLS_CERT_FILE`, `FLINT_TLS_KEY_FILE` | Currently valid PEM certificate chain covering the issuer host and matching private key. |
@@ -36,8 +54,8 @@ All entries are required unless marked optional. Values in the [local fixture](.
 | `FLINT_METRICS_TOKEN_FILE` | Independent 32 random bytes encoded as unpadded base64url for private `GET /metrics`. Reuse of the data or operator secret fails startup. |
 | `FLINT_OPERATOR_TOKEN_FILE` | Independent 32 random bytes encoded as unpadded base64url. Use the encoded string as the [management bearer token](operations.md#account-administration). |
 | `FLINT_SMTP_ADDR`, `FLINT_SMTP_FROM` | SMTP host and port 1–65535 with STARTTLS, plus a single sender address without a display name. |
-| `FLINT_SMTP_CA_FILE` | Optional PEM trust bundle replacing system roots for SMTP. |
-| `FLINT_SMTP_USER`, `FLINT_SMTP_PASSWORD_FILE` | Optional pair for SMTP authentication over TLS. Omit both for a trusted relay. Trailing line endings are removed from the password file. |
+| `FLINT_SMTP_CA_FILE` | Worker only. Optional PEM trust bundle replacing system roots for SMTP. |
+| `FLINT_SMTP_USER`, `FLINT_SMTP_PASSWORD_FILE` | For SMTP authentication, configure the username on both services and mount its password file only on the Worker. Omit both for a trusted relay. Trailing line endings are removed from the password file. |
 | `FLINT_RATE_LIMIT` | Integer requests per fixed window, 1–1000000. Each protected route and direct peer IP has a bucket. Link attempts also have an address bucket per pool. Account for gateway and NAT sharing. |
 | `FLINT_SIGNUP_PAUSED` | Exactly `true` or `false`. The example uses `false`. Pause new public signup link requests only. |
 | `FLINT_SEND_LIMIT` | Total link admission budget split across two fixed-window pools, integer 2–1000000. |
@@ -55,7 +73,7 @@ Omit unused variables on all replicas. Boolean switches default to false and acc
 | `FLINT_EXTERNAL_OIDC_FILE` | Private JSON for one [external OIDC provider](access-options.md), at most 64 KiB. |
 | `FLINT_LOGIN_ALERTS` | Queue a localized email on successful sign-in. |
 | `FLINT_MANAGEMENT_TOKEN_FILE` | Enable [client automation](platform.md#delegation-and-automation) with 32 independent random bytes encoded as unpadded base64url. |
-| `FLINT_RESTORE_CHECKPOINT_FILE` | Protected [offline checkpoint](platform.md#offline-checkpoint) for the first isolated bind with `FLINT_PREVIOUS_HISTORY`. Remove both after restore. |
+| `FLINT_RESTORE_CHECKPOINT_FILE` | Initializer only. Optional protected [offline checkpoint](platform.md#offline-checkpoint) for the first isolated bind with `FLINT_PREVIOUS_HISTORY`. Remove both after restore. |
 
 ### SMTP defaults and overrides
 
@@ -103,7 +121,7 @@ Set `FLINT_SIGNUP_PAUSED=true` across replicas in a coordinated restart to refus
 ## Startup and deployment
 
 1. Launch the binary without flags, subcommands or positional arguments. Even `--help`, `--` and an empty argument fail before environment lookup.
-2. Load the environment once in `server/internal/config`. Reject missing, empty, invalid or overflowing settings before connecting to Flashlight or binding a listener. Report the offending variable name and requirement. Never echo input values.
+2. Load the environment once in each executable’s config package, using the shared validators in `core/config`. Reject missing, empty, invalid or overflowing settings before connecting to Flashlight or binding a listener. Report the offending variable name and requirement. Never echo input values.
 3. Pass typed values to constructors. Keep the same settings on every replica of an issuer. Coordinate restarts for changes so replicas with different policies do not serve the same issuer concurrently.
 
 The following fragments show only the two session settings. Keep the image entry point fixed to the Flint executable. Omit Compose `command` and Kubernetes `args`.

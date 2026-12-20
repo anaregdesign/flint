@@ -4,8 +4,8 @@ Use the [disposable Compose deployment](../deploy/compose/README.md) for develop
 
 ## Start and monitor
 
-1. Provision a [dedicated Flashlight database](flashlight.md#provision-an-issuer). Mount protected credentials read-only. Distribute identical [runtime settings](configuration.md), client approvals, keys and immutable Web assets to all replicas. Keep replica clocks synchronized.
-2. Start `/flint` with no arguments. Check `GET /healthz` for process liveness and `GET /readyz` for access to the current database history and OIDC policy. Success is HTTP 204. An old replica can remain live after losing readiness. Drain it. A readiness probe does not test SMTP delivery.
+1. Provision a [dedicated Flashlight database](flashlight.md#provision-an-issuer). Mount protected credentials read-only. Use [role-specific runtime settings](configuration.md#process-settings). Keep clocks synchronized and stop dispatch on clock anomalies. [Configure Whistle](#configure-whistle). Run the Server image once with entry point `/flint-init` before enabling any writer. Require exit status zero.
+2. Start `/flint` and `/flint-worker` as independent services, each without arguments. The Worker exposes `/livez` and `/readyz`. For the Server, check `GET /healthz` for process liveness and `GET /readyz` for access to the current database history and OIDC policy. Success is HTTP 204. An old replica can remain live after losing readiness. Drain it. A readiness probe does not test SMTP delivery.
 3. Restrict `/operator` and `/metrics` to a private management network. Keep the original HTTPS host. Use `Authorization: Bearer <operator-token>` for account administration and a separate `Authorization: Bearer <metrics-token>` for `GET /metrics`. Both reject browser Origin headers. Give the collector only the metrics credential. The HTTP counter includes probes.
 4. Disable logging of query strings, fragments, authorization headers, cookies, payloads and credentials at all intermediaries. Protect backups and give operators individual identities and access logs outside Flint. Coordinate policy changes and [signing key rotations](integration.md) with a readiness check on each replica. Drain before SIGTERM. Allow at least 30 seconds for shutdown.
 
@@ -13,7 +13,14 @@ Use the [disposable Compose deployment](../deploy/compose/README.md) for develop
 
 When [changing the storage deployment](flashlight.md#changing-the-storage-deployment), verify database registration, the Hitch connection mode and the matching Keyspace grants first. Verify `FLINT_FLASHLIGHT_DATABASE` on all Flint replicas before enabling writes.
 
-Before first startup, stop old replicas and workers. Reconcile existing administrators, including suspended or deleted accounts, and verify current client files and ownership. Follow the [roster migration](admin-storage.md#upgrade-and-restore) and [client registry migration](integration.md#upgrade-from-a-file-only-registry). Use one isolated replica for the first startup. Allow time for a paginated scan of all account records before starting health checks. Each page has a 30-second budget. Preserve the resulting marker, client policy and revocation epochs in backups. Never mix old and new writers or downgrade in place.
+Before first startup, stop old replicas and workers. Reconcile existing administrators, including suspended or deleted accounts, and verify current client files and ownership. Follow the [roster migration](admin-storage.md#upgrade-and-restore) and [client registry migration](integration.md#upgrade-from-a-file-only-registry). Use the offline initializer for the first startup. Allow time for a paginated scan of all account records before starting health checks. Keep traffic fenced throughout the census and job conversion. Preserve the resulting marker, client policy and revocation epochs in backups. Never mix old and new writers or downgrade in place.
+
+### Upgrade to v0.8.0
+
+1. From v0.7.0 preserve the database, issuer, keys, history, registrations and independent restore evidence. Review earlier version steps if needed. Stop traffic, drain writers and reconcile outstanding SMTP and RP effects with providers. Pause transport reservations and wait for live attempts before maintenance. A lost acknowledgement can cause a repeat. Take a fenced backup and checkpoint. Never run mixed writers.
+2. Provision a fresh Whistle v0.3.0 Keyspace and the four routes below. Upgrade Server and Worker together. Move SMTP delivery credentials to Worker. The RP Go import moves to `github.com/anaregdesign/flint/core/client`.
+3. Run `/flint-init` offline with the target files. It fences older markers, checks or creates the administrator census, reconciles file policy, converts old queue rows and seals HistoryV4. Review the migration audit actions `job-convert`, `job-retry` and `job-discard`. Old in-flight notifications may need a retry at the old scheduled time. A new history discards previous notifications and preserves outstanding deletion work. An interrupted scan can resume against the same target while fenced. An ambiguous completion needs inspection before proceeding.
+4. Verify both readiness probes, discovery, account and client inventories, a test signup, SMTP, RP delivery and cleanup before enabling traffic. Restart individual replicas freely with matching files. File revision changes require a new fenced initialization. Use a corrected build or an isolated reconciled restore for recovery. Never downgrade the converted database.
 
 ### Upgrade to v0.7.0
 
@@ -73,7 +80,7 @@ For authors and moderators, enroll two independent passkeys and turn off mailbox
 3. Review [client ownership](integration.md#change-registrations-and-signing-keys) before creating or editing a client. Deliver a newly generated Basic secret directly to the authorized client through a protected channel. If the response is lost, inspect the registration and audit log before rotating again. Issuer signing keys are read-only in the console.
 4. Check the audit log by actor, target and action. A lost response may follow a successful change. Inspect the resulting state before making a new request. An outage may prevent recording a rejected change. Alert on increases in `flint_audit_failure_total` and review deployment health.
 
-The dashboard combines [rolling counts](admin-storage.md#bounded-discovery) from Flashlight with process counters that reset on restart. Continue partial pages, including empty ones. The console reports readiness only after validating a live session against storage. SMTP status starts as unknown and reflects the last completed attempt on this replica. Login totals count completion attempts with a live login challenge. Rate limiting and SMTP counters are also exposed through the private metrics endpoint.
+The dashboard combines [rolling counts](admin-storage.md#bounded-discovery) from Flashlight with process counters that reset on restart. Continue partial pages, including empty ones. The console reports readiness only after validating a live session against storage. SMTP status starts as unknown and shows the latest persisted observation for this history across Workers, with its timestamp. Login totals count completion attempts with a live login challenge. The private Server metrics endpoint reports local traffic and rate limiting. Use the shared queue, Worker logs and Whistle history to investigate delivery.
 
 ### Change the service name and theme
 
@@ -117,9 +124,26 @@ Choose **Verify and save** and verify with a passkey. Saving only commits the se
 
 Each queued message retains its sender, [language](localization.md) and original deadline. Empty sender names follow the service name at enqueue. Older messages without a sender snapshot use startup defaults for the missing values. Review pending deliveries before changing relays. The next attempt uses the current relay and credentials. Check that the relay accepts the original sender.
 
+## Configure Whistle
+
+Use the [v0.3.0 configuration guide](https://github.com/anaregdesign/whistle/blob/v0.3.0/docs/configuration.md) and [disposable example](../scripts/local-whistle.sh). The fixture uses dedicated Hitch v0.18.0 Stores for Whistle and separate v0.17.0 Stores for Flashlight. Do not reuse the issuer Keyspace. Configure one Push subscription on each source. Give each subscription a private redrive topic with a matching group and partition count.
+
+| Source | Subscription | Worker path | Tick |
+| --- | --- | --- | --- |
+| flint.reconcile | flint.reconcile.worker | /push/reconcile | 5s in Compose |
+| flint.mail | flint.mail.worker | /push/mail | none |
+| flint.events | flint.events.worker | /push/events | none |
+| flint.purge | flint.purge.worker | /push/purge | none |
+
+Use a 20-second Push timeout. Include startup and network overhead in sizing. Keep at least five seconds after claim plus 250 ms for the response. Reconciliation keeps two seconds for checkpointing. A repeated suffix without sufficient time returns a retryable failure. Monitor available and remaining time in Worker logs. Keep the broker available to drive periodic work, even when the receiver scales to zero. At five seconds the nominal idle rate is 17,280 ticks per day per issuer. At thirty seconds it is 2,880. A longer interval adds discovery latency. Both need storage and capacity planning.
+
+Start with one partition and one in-flight attempt per subscription in development. Size partitions, `max_in_flight` and `min_interval` against measured throughput, SMTP quotas and storage contention. Keep the production default transport policy of five attempts per cycle unless capacity or provider constraints require different settings. The disposable events lane uses two attempts with a short delay to exercise DLQ handling.
+
+On rising lag, inspect GetSubscription, GetEvent, delivery history and dead letters. SetPaused stops new reservations. Observe active attempts and issuer leases before fencing the Worker. Never submit a new producer ID to bypass an unresolved publication. For a live job, correct the failure then redrive the original dead letter. Audit and discard obsolete or expired entries. Treat conflicting IDs and expired lookup windows as operator incidents. Retain the sealed row while investigating. Before changing delivery policy, check Whistle's pinned routing manifest.
+
 ## Delivery and cleanup
 
-The worker discovers at most 128 due candidates per sweep, then checks the current records before taking action. Notifications are committed with the relevant change. A worker acquires a delivery lease before connecting with the selected, verified SMTP TLS mode. Delivery can repeat if acknowledgment is lost. The link remains single-use. During an outage existing passkeys keep working. Check provider delivery separately, allow a retry and request a fresh link if the old one expires.
+Each reconciliation Push reads up to 100 keys with a fixed exclusive cutoff or resumes an encrypted suffix. A continuation is a hint. A later Tick can recover progress. The Worker rereads and guards each current record. A failed delivery creates a new generation for scheduled publication. Manual retry can advance a submitted retry only before its due time. Recovery of a lost lease waits for transport acknowledgement. See the [delivery contract](worker.md). Notifications are committed with the relevant change. A worker acquires a delivery lease before connecting with the selected, verified SMTP TLS mode. Delivery can repeat if acknowledgment is lost. The link remains single-use. During an outage existing passkeys keep working. Check provider delivery separately, allow a retry and request a fresh link if the old one expires.
 
 Retention settings govern eligibility for removal. They do not guarantee physical removal at the exact deadline. Monitor lag and capacity, including permanent subject, credential and handle reservations. Expired authority is rejected on use. Consent removal after account deletion runs in batches of at most 20 client IDs. Audit events retain opaque actor and target references, action, outcome and time.
 
@@ -131,8 +155,8 @@ Use [offline checkpoints](platform.md#offline-checkpoint) to compare the fenced 
 
 1. Before production, establish independent evidence of all security changes and permanent allocations through the recovery point. Back up the encrypted Keyspace and protect its data key separately. Test recovery of that key. A new data key cannot decrypt the existing database or recover its private mailbox indexes.
 2. Stop traffic, isolate the restored cluster and fence **all** writers, including workers. Discard old requests, cursors and cached versions. Reconcile post-snapshot changes from independent records, including deletions, field removals, retired identifiers, connection and consent generations, recovery protection, credentials, suspensions, policy and key changes. A bounded audit view or an earlier snapshot cannot establish continuity. Keep the issuer offline if evidence is incomplete.
-3. Keep the issuer and data key unchanged. Set `FLINT_PREVIOUS_HISTORY` to the history in the reconciled database and `FLINT_HISTORY` to a fresh, never-used ID. Start one isolated replica to change the marker. Successful binding invalidates previous ephemeral authority and fences writers using the previous marker in this database. External fencing is still required for any separate database copy.
-4. Remove `FLINT_PREVIOUS_HISTORY`, keep the new ID on all replicas and restart. Verify readiness and rejection of old links, codes, sessions and tokens. Verify retained subjects, revocations and deleted data against independent evidence before admitting traffic. For uncertain requests, reconcile the receipt internally. Never replay an ambiguous grant or restore a prior history ID.
+3. Keep the issuer and data key unchanged. Set `FLINT_PREVIOUS_HISTORY` to the history in the reconciled database and `FLINT_HISTORY` to a fresh, never-used ID. Use the isolated `/flint-init` command to compare any required trusted checkpoint and change the marker. Successful binding invalidates previous ephemeral authority and fences writers using the previous marker in this database. External fencing is still required for any separate database copy.
+4. Remove `FLINT_PREVIOUS_HISTORY` and `FLINT_RESTORE_CHECKPOINT_FILE`, keep the new ID on all replicas and restart. If interrupted after reserving the new history, inspect the marker and resume initialization with the new ID and both one-time variables removed. Verify readiness and rejection of old links, codes, sessions and tokens. Verify retained subjects, revocations and deleted data against independent evidence before admitting traffic. For uncertain requests, reconcile the receipt internally. Never replay an ambiguous grant or restore a prior history ID.
 
 ## Publish a container image
 
@@ -144,11 +168,13 @@ Use [offline checkpoints](platform.md#offline-checkpoint) to compare the fenced 
    version=v0.1.0
    commit=$(git rev-parse origin/main)
    git tag -a "$version" "$commit" -m "Flint $version"
+   for module in core server worker; do git tag "$module/$version" "$commit"; done
+   git push --atomic origin "refs/tags/core/$version" "refs/tags/server/$version" "refs/tags/worker/$version"
    git push origin "refs/tags/$version"
    ```
 
-3. Check the [Publish Flint image workflow](../.github/workflows/publish-image.yml). Only a new matching tag triggers publication. The job verifies ancestry on `main`, authenticates with its scoped GitHub token and publishes `ghcr.io/anaregdesign/flint` with the exact Git tag. There is no floating `latest` tag. An ordinary branch push, pull request or tag deletion cannot publish an image.
-4. The workflow checks the tag's index digest and pulls both Linux images by digest to verify their architecture, source, revision and version. Record the index digest from the job summary. For the first publication, check the package visibility in GitHub and verify a public pull with an unauthenticated client.
+3. Check the [Publish Flint image workflow](../.github/workflows/publish-image.yml). Only a new matching tag triggers publication. The job verifies ancestry on `main`, authenticates with its scoped GitHub token and publishes `ghcr.io/anaregdesign/flint` and `ghcr.io/anaregdesign/flint-worker` with the exact Git tag. There is no floating `latest` tag. An ordinary branch push, pull request or tag deletion cannot publish an image.
+4. The workflow checks the tag's index digest and pulls both Linux images by digest to verify their architecture, source, revision and version. Record each index digest from the job summary. For the first publication, check the package visibility in GitHub and verify a public pull with an unauthenticated client.
 
    ```sh
    docker --config "$(mktemp -d)" pull "ghcr.io/anaregdesign/flint:$version"

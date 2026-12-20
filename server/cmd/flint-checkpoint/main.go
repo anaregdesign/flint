@@ -7,13 +7,13 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/anaregdesign/flint/core/flashlightstore"
+	"github.com/anaregdesign/flint/core/identity"
 	"github.com/anaregdesign/flint/server/internal/config"
-	"github.com/anaregdesign/flint/server/internal/flashlightstore"
-	"github.com/anaregdesign/flint/server/internal/identity"
 )
 
 func main() {
-	c, err := config.LoadRuntime()
+	c, err := config.LoadCheckpoint()
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anaregdesign/flint/core/identity"
 	"github.com/anaregdesign/flint/server/internal/httpserver"
-	"github.com/anaregdesign/flint/server/internal/identity"
 )
 
 func adminApp(t *testing.T, s *identity.Service) http.Handler {
@@ -162,8 +162,11 @@ func TestConsoleBoundary(t *testing.T) {
 	expect(request(clients, admin, "", 200), "journal", "browser")
 	expect(request(read, admin, overview, 200), `"enabled_clients":1`, `"flashlight_ready":true`)
 	expect(request(read, admin, `{"view":"system"}`, 200), `"smtp_status":"unknown"`, `"rp_id":"localhost"`)
-	s.OnDelivery(false)
-	expect(request(read, admin, `{"view":"system"}`, 200), `"smtp_status":"failed"`)
+	worker := s.Begin(t.Context())
+	last := identity.SMTPObservation{History: s.History, At: s.Now().UTC(), OK: false}
+	check(worker.Create("smtp-observation", last, time.Time{}))
+	check(worker.Commit())
+	expect(request(read, admin, `{"view":"system"}`, 200), `"smtp_status":"failed"`, `"smtp_observed_at":"`+last.At.Format(time.RFC3339Nano)+`"`)
 	const smtpPath = "/api/admin/smtp"
 	request(smtpPath, "", "", 401)
 	request(smtpPath, user, "", 403)

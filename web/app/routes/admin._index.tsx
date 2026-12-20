@@ -26,7 +26,7 @@ export default function Overview({ loaderData, actionData }: Route.ComponentProp
   ] as const;
   const counters = [
     ["Successful sign-ins", data.success], ["Failed sign-ins", data.failure],
-    ["Rate limited", data.limited], ["Mail failures", data.mailFailures],
+    ["Rate limited", data.limited],
   ] as const;
   return (
     <>

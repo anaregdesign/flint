@@ -1,3 +1,4 @@
+import { Time } from "~/components/shared/Time";
 import { system } from "~/lib/client/infrastructure/api/administration";
 import { readAdmin } from "~/lib/client/usecase/administration";
 import { useLanguage } from "~/lib/client/usecase/localization";
@@ -9,7 +10,7 @@ export function clientLoader({ request }: Route.ClientLoaderArgs) {
 
 export default function System({ loaderData }: Route.ComponentProps) {
   const { t, pageTitle } = useLanguage();
-  const { settings, ready, smtp } = loaderData;
+  const { settings, ready, smtp, smtpObservedAt } = loaderData;
   return (
     <>
       <title>{pageTitle(t("System"))}</title>
@@ -17,7 +18,8 @@ export default function System({ loaderData }: Route.ComponentProps) {
       <dl className="admin-facts">
         <div><dt>Flashlight</dt><dd className={ready ? "good" : "danger"}>{t(ready ? "Ready" : "Unavailable")}</dd></div>
         <div><dt>{t("SMTP delivery")}</dt><dd>{t(smtp === "ok" ? "Last attempt succeeded"
-          : smtp === "failed" ? "Last attempt failed" : "Unknown")}</dd></div>
+          : smtp === "failed" ? "Last attempt failed" : "Unknown")}
+          {smtpObservedAt && <> · <Time value={smtpObservedAt} /></>}</dd></div>
       </dl>
       <section>
         <h2>{t("Runtime settings")}</h2>

@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/anaregdesign/flint/server/internal/identity"
-	"github.com/anaregdesign/flint/server/internal/oidc"
+	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/core/oidc"
 )
 
 func (h *server) registerPlatform(mux *http.ServeMux) {

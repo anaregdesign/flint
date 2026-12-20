@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/anaregdesign/flint/server/internal/identity"
-	"github.com/anaregdesign/flint/server/internal/oidc"
+	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/core/oidc"
 )
 
 func centerInput(r *http.Request, dst any) bool {

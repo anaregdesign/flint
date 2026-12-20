@@ -1,35 +1,66 @@
 name: ${FLINT_TEST_FLASHLIGHT_NETWORK:?run scripts/flashlight-test.sh}
+x-flint: &runtime
+  pull_policy: never
+  labels: &labels
+    flint.fixture: ${FLINT_TEST_FLASHLIGHT_NETWORK}
+  user: "65532:65532"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  env_file: ${FLINT_TEST_CONFIG_FILE:?run scripts/local.sh}
+  environment: &env
+    FLINT_CLIENTS_FILE: /keys/clients.json
+    FLINT_SIGNING_KEYS_FILE: /keys/signing-keys.json
+    FLINT_DATA_KEY_FILE: /keys/data-key
+    FLINT_FLASHLIGHT_URL: ${FLINT_TEST_FLASHLIGHT_INTERNAL_URL:?run scripts/flashlight-test.sh}
+    FLINT_FLASHLIGHT_DATABASE:
+    FLINT_FLASHLIGHT_CA_FILE: /flashlight/ca.pem
+    FLINT_FLASHLIGHT_CERT_FILE: /flashlight/cert.pem
+    FLINT_FLASHLIGHT_KEY_FILE: /flashlight/key.pem
+
+x-ready: &ready
+  flint-init: {condition: service_completed_successfully}
+
+# Whistle v0.3.0 and a dedicated Hitch v0.18.0 cluster.
+x-seeds: &seeds 1=https://whistle-store-1:8443,2=https://whistle-store-2:8443,3=https://whistle-store-3:8443
+x-store: &store
+  image: ghcr.io/anaregdesign/hitch-store@sha256:b5c7e28621b8474c07fc6a3b83eb7316965931d77d5fef7037c778eb178956f8
+  labels: *labels
+  environment: &store-env
+    HITCH_STORE_SEEDS: *seeds
+    HITCH_STORE_KEYSPACE_GRANTS: coordinator/whistle-fixture=whistle
+    HITCH_STORE_BOOTSTRAP: "true"
+    HITCH_CLUSTER_INCARNATION: ${WHISTLE_FIXTURE_INCARNATION:?run scripts/local.sh}
+    HITCH_STORE_DATA_DIR: /var/lib/hitch
+    HITCH_TLS_CA_FILE: /tls/ca.pem
+    HITCH_TLS_CERT_FILE: /tls/cert.pem
+    HITCH_TLS_KEY_FILE: /tls/key.pem
+    HITCH_STORE_MESSAGING: ${WHISTLE_FIXTURE_POLICY:?run scripts/local.sh}
 
 services:
+  flint-init:
+    <<: *runtime
+    image: ${FLINT_TEST_SERVER_IMAGE:-ghcr.io/anaregdesign/flint:local}
+    entrypoint: ["/flint-init"]
+    volumes:
+      - ${FLINT_TEST_SECRETS_DIR}/clients.json:/keys/clients.json:ro
+      - ${FLINT_TEST_SECRETS_DIR}/signing-keys.json:/keys/signing-keys.json:ro
+      - ${FLINT_TEST_SECRETS_DIR}/data-key:/keys/data-key:ro
+      - ${FLINT_TEST_FLASHLIGHT_TLS_DIR}:/flashlight:ro
+
   flint: &flint
-    image: ghcr.io/anaregdesign/flint:local
-    pull_policy: never
-    labels:
-      flint.fixture: ${FLINT_TEST_FLASHLIGHT_NETWORK}
-    user: "65532:65532"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    depends_on: [mailpit]
+    <<: *runtime
+    image: ${FLINT_TEST_SERVER_IMAGE:-ghcr.io/anaregdesign/flint:local}
+    depends_on: *ready
     ports:
       - "127.0.0.1:8443:8443"
-    env_file: ${FLINT_TEST_CONFIG_FILE:?run scripts/local.sh}
     environment:
+      <<: *env
       FLINT_WEB_DIR: /web
       FLINT_TLS_CERT_FILE: /keys/tls.crt
       FLINT_TLS_KEY_FILE: /keys/tls.key
-      FLINT_CLIENTS_FILE: /keys/clients.json
-      FLINT_SIGNING_KEYS_FILE: /keys/signing-keys.json
-      FLINT_DATA_KEY_FILE: /keys/data-key
       FLINT_METRICS_TOKEN_FILE: /keys/metrics-token
       FLINT_OPERATOR_TOKEN_FILE: /keys/operator-token
-      FLINT_SMTP_ADDR: mailpit:1025
-      FLINT_SMTP_CA_FILE: /keys/tls.crt
-      FLINT_FLASHLIGHT_URL: ${FLINT_TEST_FLASHLIGHT_INTERNAL_URL:?run scripts/flashlight-test.sh}
-      FLINT_FLASHLIGHT_DATABASE:
-      FLINT_FLASHLIGHT_CA_FILE: /flashlight/ca.pem
-      FLINT_FLASHLIGHT_CERT_FILE: /flashlight/cert.pem
-      FLINT_FLASHLIGHT_KEY_FILE: /flashlight/key.pem
     volumes:
       - ${FLINT_TEST_SECRETS_DIR:?run scripts/local.sh}:/keys:ro
       - ${FLINT_TEST_FLASHLIGHT_TLS_DIR:?run scripts/flashlight-test.sh}:/flashlight:ro
@@ -39,6 +70,78 @@ services:
     profiles: [failover]
     ports:
       - "127.0.0.1::8443"
+
+  worker:
+    <<: *runtime
+    image: ${FLINT_TEST_WORKER_IMAGE:-ghcr.io/anaregdesign/flint-worker:local}
+    depends_on:
+      <<: *ready
+      mailpit: {condition: service_started}
+    environment:
+      <<: *env
+      FLINT_PUSH_AUTH: bearer
+      FLINT_TLS_CERT_FILE: /tls/cert.pem
+      FLINT_TLS_KEY_FILE: /tls/key.pem
+      FLINT_SMTP_CA_FILE: /keys/tls.crt
+      FLINT_WHISTLE_URL: https://whistle:8443
+      FLINT_WHISTLE_CA_FILE: /tls/ca.pem
+      FLINT_WHISTLE_CREDENTIAL_DIR: /credentials
+    volumes:
+      - ${FLINT_TEST_SECRETS_DIR}/clients.json:/keys/clients.json:ro
+      - ${FLINT_TEST_SECRETS_DIR}/signing-keys.json:/keys/signing-keys.json:ro
+      - ${FLINT_TEST_SECRETS_DIR}/data-key:/keys/data-key:ro
+      - ${FLINT_TEST_SECRETS_DIR}/tls.crt:/keys/tls.crt:ro
+      - ${FLINT_TEST_FLASHLIGHT_TLS_DIR}:/flashlight:ro
+      - ${WHISTLE_FIXTURE_DIR}/credentials:/credentials:ro
+      - ${WHISTLE_FIXTURE_DIR}/worker:/tls:ro
+
+  whistle:
+    image: ghcr.io/anaregdesign/whistle@sha256:c31f969ea4218c942019b17c90fd3b5ed8344d91bc5bfd4339195afe277f97b2
+    labels: *labels
+    depends_on: [whistle-store-1, whistle-store-2, whistle-store-3, worker]
+    restart: "on-failure:5"
+    environment:
+      WHISTLE_LISTEN_ADDR: 0.0.0.0:8443
+      WHISTLE_TLS_CERT_FILE: /tls/cert.pem
+      WHISTLE_TLS_KEY_FILE: /tls/key.pem
+      SSL_CERT_FILE: /tls/ca.pem
+      WHISTLE_HITCH_SEEDS: *seeds
+      WHISTLE_HITCH_CA_FILE: /coordinator/ca.pem
+      WHISTLE_HITCH_CERT_FILE: /coordinator/cert.pem
+      WHISTLE_HITCH_KEY_FILE: /coordinator/key.pem
+      WHISTLE_HITCH_POLICY_FILE: /coordinator/messaging.json
+      WHISTLE_TOPICS: ${WHISTLE_FIXTURE_TOPICS:?run scripts/local.sh}
+    volumes:
+      - ${WHISTLE_FIXTURE_DIR}/coordinator:/coordinator:ro
+      - ${WHISTLE_FIXTURE_DIR}/credentials:/credentials:ro
+      - ${WHISTLE_FIXTURE_DIR}/whistle:/tls:ro
+
+  whistle-store-1:
+    <<: *store
+    environment:
+      <<: *store-env
+      HITCH_STORE_ID: "1"
+    volumes:
+      - /var/lib/hitch
+      - ${WHISTLE_FIXTURE_DIR}/store-1:/tls:ro
+
+  whistle-store-2:
+    <<: *store
+    environment:
+      <<: *store-env
+      HITCH_STORE_ID: "2"
+    volumes:
+      - /var/lib/hitch
+      - ${WHISTLE_FIXTURE_DIR}/store-2:/tls:ro
+
+  whistle-store-3:
+    <<: *store
+    environment:
+      <<: *store-env
+      HITCH_STORE_ID: "3"
+    volumes:
+      - /var/lib/hitch
+      - ${WHISTLE_FIXTURE_DIR}/store-3:/tls:ro
 
   mailpit:
     # Mailpit v1.35.1

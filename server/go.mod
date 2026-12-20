@@ -3,20 +3,19 @@ module github.com/anaregdesign/flint/server
 go 1.26.11
 
 require (
-	connectrpc.com/connect v1.21.1
-	github.com/anaregdesign/flashlight/pb v0.10.0
-	github.com/anaregdesign/flashlight/sdk v0.11.0
+	github.com/anaregdesign/flint/core v0.8.0
 	github.com/coreos/go-oidc/v3 v3.18.0
 	github.com/go-jose/go-jose/v4 v4.1.4
-	github.com/go-webauthn/webauthn v0.18.2
 	golang.org/x/oauth2 v0.38.0
-	golang.org/x/text v0.45.0
-	google.golang.org/protobuf v1.36.12
 )
 
 require (
+	connectrpc.com/connect v1.21.1 // indirect
+	github.com/anaregdesign/flashlight/pb v0.10.0 // indirect
+	github.com/anaregdesign/flashlight/sdk v0.11.0 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.4 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
+	github.com/go-webauthn/webauthn v0.18.2 // indirect
 	github.com/go-webauthn/x v0.3.1 // indirect
 	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect
 	github.com/google/go-tpm v0.9.8 // indirect
@@ -26,5 +25,9 @@ require (
 	github.com/x448/float16 v0.8.4 // indirect
 	golang.org/x/crypto v0.57.0 // indirect
 	golang.org/x/sys v0.48.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	google.golang.org/genproto v0.0.0-20260319201613-d00831a3d3e7 // indirect
+	google.golang.org/protobuf v1.36.12 // indirect
 )
+
+replace github.com/anaregdesign/flint/core => ../core

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anaregdesign/flint/server/internal/identity"
+	"github.com/anaregdesign/flint/core/identity"
 )
 
 // Seed two independent proofs for writes against the sealed deployment.
@@ -96,7 +96,6 @@ func checkAppearance(t *testing.T, first, peer *identity.Service) {
 // Every translation must fit even when its text would expand under JSON
 // escaping. Exercise actual encryption, document limits and a second reader.
 func checkTerms(t *testing.T, first, peer *identity.Service) {
-	t.Helper()
 	read := func(s *identity.Service) identity.TermsView {
 		t.Helper()
 		tx := s.Begin(t.Context())

@@ -55,7 +55,7 @@ export function audit(signal: AbortSignal, filters: Row) {
 export function mail(signal: AbortSignal, cursor?: string) {
   return page(signal, "mail", { cursor }, row => ({
     id: text(row.id), purpose: text(row.purpose), attempts: count(row.attempts),
-    failed: row.failed === true, deadline: text(row.deadline), next: optional(row.next_attempt),
+    failed: row.failed === true, retryable: row.retryable === true, deadline: text(row.deadline), next: optional(row.next_attempt),
   }));
 }
 
@@ -66,7 +66,7 @@ export async function overview(signal: AbortSignal, cursor?: string) {
     sessions: count(data.active_sessions), clients: count(data.clients), enabled: count(data.enabled_clients),
     pending: count(data.mail_pending), failed: count(data.mail_failed), delay: count(data.oldest_due_seconds),
     success: count(data.login_success), failure: count(data.login_failure),
-    limited: count(data.rate_limited), mailFailures: count(data.mail_failures),
+    limited: count(data.rate_limited),
     ready: data.flashlight_ready === true, partial: data.partial === true, cursor: optional(data.cursor),
   };
 }
@@ -75,6 +75,7 @@ export async function system(signal: AbortSignal) {
   const data = await read(signal, "system");
   return {
     ready: data.flashlight_ready === true,
+    smtpObservedAt: optional(data.smtp_observed_at),
     smtp: data.smtp_status === "ok" || data.smtp_status === "failed" ? data.smtp_status : "unknown",
     settings: Object.entries(object(data.settings ?? {})).map(([key, value]) => [key, text(value)] as const),
   };

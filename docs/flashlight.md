@@ -73,12 +73,12 @@ Verify the target and its existing records before admitting traffic. Selecting a
 
 Retain this catalog. Account, session and mail discovery use `List` with an empty field mask. Audit discovery uses the existing synchronous index. Flint fetches and decrypts only candidates for the selected view. A filtered page may have no results and still have a continuation. See the [bounded read and upgrade contract](admin-storage.md).
 
-Fence legacy writers and reconcile the administrator roster before starting the upgraded issuer. On first startup, Flint counts preexisting administrators in pages before creating the durable `admin-state` guard. A suspended administrator closes setup. A missing or interrupted census cannot open the service. Never erase this marker to repeat setup.
+Fence legacy writers and reconcile the administrator roster before starting the upgraded issuer. During offline initialization, `/flint-init` counts preexisting administrators in pages before creating the durable `admin-state` guard. A suspended administrator closes setup. A missing or interrupted census cannot open the service. Never erase this marker to repeat setup.
 
 ## Data and recovery
 
 - The adapter stores encrypted application bytes in an unpadded base64 field. Opaque record IDs, expiry metadata and version times remain visible to the backend. Keep the data key recoverable separately from the backup.
-- `expires` is the exact cleanup or next work deadline. `expiry_ms` selects earlier milliseconds for bounded sweeps. Permanent records omit both. The worker rereads the current version before processing each candidate. Authentication checks its own exact deadlines even if cleanup is delayed.
+- `expires` is the exact cleanup deadline or next reconciliation time. `expiry_ms` selects earlier milliseconds for bounded [Worker discovery](worker.md). Permanent records omit both. The worker rereads the current version before processing each candidate. Authentication checks its own exact deadlines even if cleanup is delayed.
 - Only audit rows have `audit_order`, the negative expiry in milliseconds. With constant retention the index returns recent events first, using the ID to break ties. Changing retention can change the order relative to event time.
 - A single-key `BatchGet` distinguishes a missing document from an unavailable database. A failed version guard on a missing document and a removed database can both return `NOT_FOUND` on `Apply`. In that case a read-only check verifies routing without retrying the write.
 - One guarded `Apply` includes all effects and dependencies of a decision. Allow for encryption, base64 and Protobuf overhead in the 256 KiB document limit. Synchronous indexes also count against the expanded Hitch transaction budget. The adapter never divides an oversized batch. A missing receipt after a lost reply is inconclusive. See [atomic changes](external-specification.md#atomic-changes).

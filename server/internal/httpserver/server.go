@@ -19,9 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anaregdesign/flint/server/internal/identity"
+	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/core/oidc"
 	"github.com/anaregdesign/flint/server/internal/metrics"
-	"github.com/anaregdesign/flint/server/internal/oidc"
 )
 
 type Protocol interface {
@@ -44,7 +44,6 @@ func New(s *identity.Service, protocol Protocol, webDir, operator, collector str
 	stats := &metrics.Counters{}
 	s.OnLogin = stats.Login
 	s.OnLimited = stats.Limit
-	s.OnDelivery = stats.Delivery
 	manager, _ := protocol.(clientManager)
 	h := &server{s: s, operator: operator, clients: manager, stats: stats}
 	if protocol != nil {
@@ -60,10 +59,6 @@ func New(s *identity.Service, protocol Protocol, webDir, operator, collector str
 	h.registerCenter(mux)
 	h.registerPlatform(mux)
 	s.OnProtocol = stats.Protocol
-	s.OnEvent = stats.Event
-	if dispatcher, ok := protocol.(eventSigner); ok {
-		s.Events = newEventSender(s, dispatcher)
-	}
 	mux.HandleFunc("GET /api/appearance", func(w http.ResponseWriter, r *http.Request) {
 		tx := s.Begin(r.Context())
 		settings, err := s.Appearance(tx)

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/anaregdesign/flint/core/identity"
 	"github.com/anaregdesign/flint/server/internal/httpserver"
-	"github.com/anaregdesign/flint/server/internal/identity"
 )
 
 type policyProbe struct{ err error }
@@ -21,6 +21,7 @@ func (p *policyProbe) Ready(context.Context) error { return p.err }
 
 func TestHTTPBoundary(t *testing.T) {
 	s := service(t)
+	browserProvider(t, s)
 	dir := t.TempDir()
 	if httpserver.CheckAssets(dir) == nil {
 		t.Fatal("startup without index")

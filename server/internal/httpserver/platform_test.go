@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anaregdesign/flint/server/internal/identity"
-	"github.com/anaregdesign/flint/server/internal/oidc"
-	"github.com/anaregdesign/flint/server/internal/teststore"
+	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/core/oidc"
+	"github.com/anaregdesign/flint/core/teststore"
 )
 
 func TestAvatarValidation(t *testing.T) {

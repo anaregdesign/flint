@@ -1,85 +1,149 @@
 import { expect, test } from "bun:test";
 
-const [config, deployment, service] = Bun.YAML.parse(
-  await Bun.file(import.meta.dir + "/flint.yaml").text(),
-);
-const compose = Bun.YAML.parse(
-  await Bun.file(import.meta.dir + "/../compose/compose.yaml").text(),
-);
-const template = deployment.spec.template;
-const pod = template.spec;
-const server = pod.containers[0];
+const yaml = async (name: string) => Bun.YAML.parse(await Bun.file(import.meta.dir + "/" + name + ".yaml").text());
+const configs = await yaml("config");
+const init = await yaml("init");
+const [server, issuerService] = await yaml("flint");
+const [worker, pushService] = await yaml("worker");
+const compose = await yaml("../compose/compose");
 
-test("the Service and probes reach each replica over HTTPS", () => {
-  expect(deployment.spec.replicas).toBeGreaterThan(1);
-  expect(deployment.spec.selector.matchLabels).toEqual(template.metadata.labels);
-  expect(service.spec.selector).toEqual(template.metadata.labels);
-  expect(service.spec.type).toBe("ClusterIP");
-  expect(service.spec.ports).toEqual([{ name: "https", port: 443, targetPort: "https" }]);
-  expect(server.ports).toEqual([{ name: "https", containerPort: 8443 }]);
-  expect(config.data.FLINT_LISTEN).toBe(":8443");
-  for (const probe of ["startupProbe", "livenessProbe", "readinessProbe"]) {
-    expect(server[probe].httpGet).toEqual({
-      scheme: "HTTPS",
-      port: "https",
-      path: probe === "readinessProbe" ? "/readyz" : "/healthz",
-    });
-  }
-});
+function environment(workload) {
+  const [container] = workload.spec.template.spec.containers;
+  return Object.assign({}, ...container.envFrom.map(ref =>
+    configs.find(config => config.metadata.name === ref.configMapRef.name).data
+  ));
+}
 
-test("the Deployment reads secrets from a private, read-only volume", () => {
-  expect(pod.automountServiceAccountToken).toBe(false);
-  expect(pod.securityContext.runAsNonRoot).toBe(true);
-  expect(pod.securityContext.runAsUser).toBe(65532);
-  expect(server.securityContext.readOnlyRootFilesystem).toBe(true);
-  expect(server.securityContext.allowPrivilegeEscalation).toBe(false);
-  expect(server.securityContext.capabilities.drop).toEqual(["ALL"]);
-  const [volume] = pod.volumes;
-  expect(volume.secret.secretName).toBe("flint-secrets-v1");
-  expect(volume.secret.defaultMode).toBe(0o440);
-  expect(server.volumeMounts).toEqual([{ name: volume.name, mountPath: "/keys", readOnly: true }]);
-  expect(server.envFrom).toEqual([{ configMapRef: { name: config.metadata.name } }]);
-  expect(config.immutable).toBe(true);
-  for (const [name, value] of Object.entries(config.data)) {
-    expect(typeof value).toBe("string");
-    if (name.endsWith("_FILE")) expect(value).toMatch(/^\/keys\/[-.a-z]+$/);
-  }
-});
-
-test("monitoring and admission settings are independent", () => {
-  for (const env of [config.data, compose.services.flint.environment]) {
-    expect(env.FLINT_METRICS_TOKEN_FILE).toBe("/keys/metrics-token");
-    expect(env.FLINT_OPERATOR_TOKEN_FILE).toBe("/keys/operator-token");
-  }
-  expect(config.data.FLINT_SIGNUP_PAUSED).toBe("false");
-  expect(config.data.FLINT_SEND_COOLDOWN).toBe("30s");
-  const reserved = Number(config.data.FLINT_RECOVERY_RESERVE);
-  expect(reserved).toBeGreaterThan(0);
-  expect(reserved).toBeLessThan(Number(config.data.FLINT_SEND_LIMIT));
-});
-
-test("both examples use the image entry point and supply the same required environment", async () => {
-  const local = compose.services.flint;
-  for (const container of [server, local]) {
-    for (const field of ["args", "command", "entrypoint"]) {
-      expect(container[field]).toBeUndefined();
+for (const [deployment, service, live] of [
+  [server, issuerService, "/healthz"], [worker, pushService, "/livez"],
+]) {
+  test(deployment.metadata.name + " has a private HTTPS Service and per-replica probes", () => {
+    const template = deployment.spec.template;
+    const [container] = template.spec.containers;
+    expect(deployment.spec.replicas).toBeGreaterThan(1);
+    expect(deployment.spec.selector.matchLabels).toEqual(template.metadata.labels);
+    expect(service.spec.selector).toEqual(template.metadata.labels);
+    expect(service.spec.type).toBe("ClusterIP");
+    expect(service.spec.ports).toEqual([{ name: "https", port: 443, targetPort: "https" }]);
+    expect(container.ports).toEqual([{ name: "https", containerPort: 8443 }]);
+    expect(environment(deployment).FLINT_LISTEN).toBe(":8443");
+    for (const probe of ["startupProbe", "livenessProbe", "readinessProbe"]) {
+      expect(container[probe].httpGet).toEqual({
+        scheme: "HTTPS", port: "https", path: probe === "readinessProbe" ? "/readyz" : live,
+      });
     }
+    expect(container.command).toBeUndefined();
+    expect(template.spec.initContainers).toBeUndefined();
+  });
+}
+
+test("initialization is a separate operator Job with no HTTP listener or automatic retry", () => {
+  expect(init.kind).toBe("Job");
+  expect(init.spec.backoffLimit).toBe(0);
+  expect(init.spec.parallelism).toBe(1);
+  expect(init.spec.completions).toBe(1);
+  expect(init.spec.template.spec.restartPolicy).toBe("Never");
+  const [container] = init.spec.template.spec.containers;
+  expect(container.command).toEqual(["/flint-init"]);
+  expect(container.image).toBe(server.spec.template.spec.containers[0].image);
+  expect(container.ports).toBeUndefined();
+  expect(environment(init).FLINT_LISTEN).toBeUndefined();
+  expect(environment(init).FLINT_AUDIT_TTL).toBe("168h");
+});
+
+for (const [workload, secrets] of [
+  [init, ["issuer"]], [server, ["issuer", "server"]], [worker, ["issuer", "worker", "whistle"]],
+]) {
+  test(workload.metadata.name + " mounts only its own secrets with read-only permissions", () => {
+    const pod = workload.spec.template.spec;
+    expect(pod.containers).toHaveLength(1);
+    const [container] = pod.containers;
+    expect(container.args).toBeUndefined();
+    expect(pod.automountServiceAccountToken).toBe(false);
+    expect(pod.securityContext.runAsNonRoot).toBe(true);
+    expect(pod.securityContext.runAsUser).toBe(65532);
+    expect(pod.securityContext.fsGroup).toBe(65532);
+    expect(container.securityContext.readOnlyRootFilesystem).toBe(true);
+    expect(container.securityContext.allowPrivilegeEscalation).toBe(false);
+    expect(container.securityContext.capabilities.drop).toEqual(["ALL"]);
+    expect(pod.volumes.map(volume => volume.secret.secretName)).toEqual(
+      secrets.map(role => "flint-" + role + "-keys-v1"),
+    );
+    for (const volume of pod.volumes) expect(volume.secret.defaultMode).toBe(0o440);
+    expect(container.volumeMounts).toEqual(pod.volumes.map(volume => ({
+      name: volume.name, mountPath: "/" + volume.name, readOnly: true,
+    })));
+    const env = environment(workload);
+    expect(env.FLINT_PREVIOUS_HISTORY).toBeUndefined();
+    expect(env.FLINT_RESTORE_CHECKPOINT_FILE).toBeUndefined();
+    for (const [key, value] of Object.entries(env)) {
+      expect(typeof value).toBe("string");
+      if (key.endsWith("_FILE")) {
+        expect(value).toMatch(/^\/(issuer|keys)\/[-.a-z]+$/);
+        expect(container.volumeMounts.some(m => String(value).startsWith(m.mountPath + "/"))).toBe(true);
+      }
+    }
+  });
+}
+
+test("the issuer, private Push routes and credentials are separated", () => {
+  for (const config of configs) expect(config.immutable).toBe(true);
+  const web = environment(server);
+  const push = environment(worker);
+  for (const [name, value] of Object.entries(environment(init))) {
+    expect(web[name]).toBe(value);
+    expect(push[name]).toBe(value);
   }
-  const env = await Bun.file(import.meta.dir + "/../../scripts/local.sh").text();
+  expect(issuerService.spec.selector).not.toEqual(pushService.spec.selector);
+  expect(worker.spec.template.spec.containers[0].image).not.toBe(server.spec.template.spec.containers[0].image);
+  expect(push.FLINT_WHISTLE_URL).toStartWith("https://");
+  expect(push.FLINT_WHISTLE_CREDENTIAL_DIR).toBe("/credentials");
+  expect(push.FLINT_PUSH_AUTH).toBe("bearer");
+  expect(push.FLINT_SMTP_PASSWORD_FILE).toBe("/keys/smtp-password");
+  for (const env of [environment(init), web]) {
+    expect(env.FLINT_WHISTLE_CREDENTIAL_DIR).toBeUndefined();
+    expect(env.FLINT_SMTP_PASSWORD_FILE).toBeUndefined();
+  }
+  for (const env of [environment(init), push]) {
+    expect(env.FLINT_OPERATOR_TOKEN_FILE).toBeUndefined();
+    expect(env.FLINT_METRICS_TOKEN_FILE).toBeUndefined();
+    expect(env.FLINT_WEB_DIR).toBeUndefined();
+  }
+  expect(web.FLINT_METRICS_TOKEN_FILE).toBe("/keys/metrics-token");
+  expect(web.FLINT_OPERATOR_TOKEN_FILE).toBe("/keys/operator-token");
+  expect(web.FLINT_SIGNUP_PAUSED).toBe("false");
+  expect(web.FLINT_SEND_COOLDOWN).toBe("30s");
+  const reserved = Number(web.FLINT_RECOVERY_RESERVE);
+  expect(reserved).toBeGreaterThan(0);
+  expect(reserved).toBeLessThan(Number(web.FLINT_SEND_LIMIT));
+});
+
+test("Compose supplies the required settings and gates both replicas on the initializer", async () => {
+  const fixture = await Bun.file(import.meta.dir + "/../../scripts/local.sh").text();
   const common = new Set([
-    ...Object.keys(local.environment),
-    ...Array.from(env.matchAll(/^(FLINT_[A-Z_]+)=/gm), ([, key]) => key),
+    ...Object.keys(compose["x-flint"].environment),
+    ...Array.from(fixture.matchAll(/^(FLINT_[A-Z_]+)=/gm), ([, key]) => key),
   ]);
   common.delete("FLINT_TEST_FLASHLIGHT_NETWORK");
-  common.delete("FLINT_SMTP_CA_FILE");
-  // Forward the host setting when present. Let Flint own the default.
-  expect(local.environment.FLINT_FLASHLIGHT_DATABASE).toBeNull();
+  expect(compose["x-flint"].environment.FLINT_FLASHLIGHT_DATABASE).toBeNull();
   common.delete("FLINT_FLASHLIGHT_DATABASE");
-  const production = new Set(Object.keys(config.data));
-  production.delete("FLINT_SMTP_USER");
-  production.delete("FLINT_SMTP_PASSWORD_FILE");
-  expect(common).toEqual(production);
-  for (const container of [local, compose.services.mailpit]) {
+  expect(compose.services["flint-init"].entrypoint).toEqual(["/flint-init"]);
+  for (const [role, deployment] of [["flint", server], ["worker", worker]]) {
+    const local = compose.services[role];
+    expect(local.depends_on["flint-init"].condition).toBe("service_completed_successfully");
+    for (const field of ["args", "command", "entrypoint"]) expect(local[field]).toBeUndefined();
+    const keys = new Set([...common, ...Object.keys(local.environment)]);
+    keys.delete("FLINT_FLASHLIGHT_DATABASE");
+    keys.delete("FLINT_SMTP_CA_FILE");
+    const required = new Set(Object.keys(environment(deployment)));
+    // The test relay uses a private CA and accepts unauthenticated mail.
+    required.delete("FLINT_SMTP_USER");
+    required.delete("FLINT_SMTP_PASSWORD_FILE");
+    if (role === "flint") expect(keys).toEqual(required);
+    for (const name of required) expect(keys.has(name)).toBe(true);
+  }
+  expect(compose.services.worker.ports).toBeUndefined();
+  for (const container of [compose.services.flint, compose.services.mailpit]) {
     expect(container.ports).toHaveLength(1);
     expect(container.ports[0]).toStartWith("127.0.0.1:");
   }

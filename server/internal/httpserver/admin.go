@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anaregdesign/flint/server/internal/identity"
+	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/core/oidc"
 	"github.com/anaregdesign/flint/server/internal/metrics"
-	"github.com/anaregdesign/flint/server/internal/oidc"
 )
 
 // The OIDC service uses the caller's authorized Tx. In particular, no secret
@@ -319,7 +319,19 @@ func (h *server) adminRead(tx *identity.Tx, a *identity.Admin, q adminRead) (any
 	case "system":
 		// Success is released only after Flashlight validates the deployment,
 		// session and authority. An outage returns 503 rather than stale health.
-		return map[string]any{"settings": safeSettings(h.s), "flashlight_ready": true, "smtp_status": h.stats.SMTPStatus()}, nil
+		last, err := h.s.SMTPObservation(tx)
+		if err != nil {
+			return nil, err
+		}
+		info := map[string]any{"settings": safeSettings(h.s), "flashlight_ready": true, "smtp_status": "unknown"}
+		if last != nil {
+			info["smtp_observed_at"] = last.At.UTC()
+			info["smtp_status"] = "failed"
+			if last.OK {
+				info["smtp_status"] = "ok"
+			}
+		}
+		return info, nil
 	}
 	return nil, identity.ErrInvalid
 }

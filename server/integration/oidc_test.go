@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anaregdesign/flint/server/internal/identity"
-	"github.com/anaregdesign/flint/server/internal/oidc"
+	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/core/oidc"
 )
 
 // Start at an authenticated session. Each replica has a separate OIDC server
@@ -65,7 +65,7 @@ func TestFlashlightOIDC(t *testing.T) {
 	var dataKey, privacyKey [32]byte
 	rand.Read(dataKey[:])
 	rand.Read(privacyKey[:])
-	replica := func(store identity.Store) (*http.ServeMux, *identity.Service, *oidc.Server) {
+	replica := func(store identity.Store, init bool) (*http.ServeMux, *identity.Service, *oidc.Server) {
 		sealed, err := identity.SealStore(store, dataKey[:])
 		check(err)
 		service := &identity.Service{
@@ -73,16 +73,24 @@ func TestFlashlightOIDC(t *testing.T) {
 			CodeTTL: time.Minute, FlowTTL: time.Minute, IDTokenTTL: time.Minute, AccessTokenTTL: time.Minute,
 			AuditTTL: time.Hour, ReceiptTTL: time.Hour, RateLimit: 60, RateWindow: time.Minute,
 		}
-		check(service.Bind(t.Context()))
-		srv, err := oidc.New(service, clients, keys)
+		if init {
+			check(service.BeginBootstrap(t.Context(), ""))
+			check(service.InitAdminCount(t.Context()))
+			_, err := oidc.New(service, clients, keys)
+			check(err)
+			check(service.MigrateJobs(t.Context()))
+			check(service.FinishBootstrap(t.Context()))
+		} else {
+			check(service.OpenReplica(t.Context()))
+		}
+		srv, err := oidc.OpenReplica(t.Context(), service, clients, keys)
 		check(err)
 		mux := http.NewServeMux()
 		srv.Register(mux)
 		return mux, service, srv
 	}
-	a, service, admin := replica(first)
-	b, peer, _ := replica(second)
-	check(service.InitAdminCount(t.Context()))
+	a, service, admin := replica(first, true)
+	b, peer, _ := replica(second, false)
 	// Seed an authenticated account and its mailbox reservation so the
 	// operator's normal deletion path exercises the release and tombstone.
 	seed := func(s *identity.Service) (string, string) {
