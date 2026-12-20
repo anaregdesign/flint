@@ -111,4 +111,17 @@ theorem claim_wins (p : Jobs.Policy) (key first token pid : Nat)
     next.id = prior.id ∧ remember (some next) prior.id pid = some next := by
   simp [project, Jobs.claimed, remember]
 
+-- An expired lease makes the job a recovery candidate. A released
+-- transport needs positive acknowledgement before a new generation.
+inductive Transport | pending | dead | gone | acknowledged
+  deriving DecidableEq
+
+def canRecover (j : Intent) (now untilTime : Nat) (status : Transport) : Bool :=
+  j.leased && decide (untilTime ≤ now ∧ status = .acknowledged)
+
+theorem recovery_fence (j : Intent) (now untilTime : Nat) (status : Transport) :
+    canRecover j now untilTime status = true ↔
+      j.leased = true ∧ untilTime ≤ now ∧ status = .acknowledged := by
+  simp [canRecover]
+
 end Flint.Outbox

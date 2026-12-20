@@ -121,12 +121,13 @@ structure Mail where
   history : Nat
   lastAttemptFailed : Bool
   lease : Option Nat
+  submitted : Bool
   nextAttempt : Nat
   deadline : Nat
 
 /-- The worker reports failure only while it owns this exact delivery lease. -/
 def reportFailure (lease : Nat) (m : Mail) : Option Mail :=
-  if m.lease = some lease then some {m with lastAttemptFailed := true, lease := none}
+  if m.lease = some lease then some {m with lastAttemptFailed := true, lease := none, submitted := false}
   else none
 
 theorem superseded_failure {m : Mail} {lease : Nat} (superseded : m.lease ≠ some lease) :
@@ -137,8 +138,8 @@ theorem superseded_failure {m : Mail} {lease : Nat} (superseded : m.lease ≠ so
 transaction. Rescheduling leaves all message data and the original deadline intact. -/
 def retry (now history : Nat) (eligible : Bool) (m : Mail) : Option Mail :=
   if eligible && m.lastAttemptFailed &&
-      decide (m.lease = none ∧ m.history = history ∧ now < m.deadline) then
-    some {m with nextAttempt := now, lastAttemptFailed := false}
+      decide (m.lease = none ∧ m.history = history ∧ now < m.deadline ∧ (m.submitted = false ∨ now < m.nextAttempt)) then
+    some {m with nextAttempt := now, lastAttemptFailed := false, submitted := false}
   else none
 
 theorem retry_once {now history : Nat} {eligible : Bool} {m out : Mail}
@@ -147,7 +148,14 @@ theorem retry_once {now history : Nat} {eligible : Bool} {m out : Mail}
     m.history = history ∧ now < m.deadline ∧ out.deadline = m.deadline ∧
     out.nextAttempt = now ∧ (∀ t, retry t history true out = none) := by
   simp [retry] at ok
-  obtain ⟨⟨⟨auth, failed⟩, free, same, live⟩, rfl⟩ := ok
+  obtain ⟨⟨⟨auth, failed⟩, free, same, live, _⟩, rfl⟩ := ok
   simp [auth, failed, free, same, live, retry]
+
+/-- After release a transport may have entered the DLQ. The issuer cannot
+infer its absence from a failed SMTP status or a missing publication ID. -/
+theorem retry_transport_fence {now history : Nat} {eligible : Bool} {m : Mail}
+    (sent : m.submitted = true) (release : m.nextAttempt ≤ now) :
+    retry now history eligible m = none := by
+  simp [retry, sent, Nat.not_lt.mpr release]
 
 end Flint.AdminStorage

@@ -46,7 +46,7 @@ Read all settings at startup. Every replica of an issuer uses the same values. R
 
 ## Upgrade fence
 
-Upgrade a valid v0.5.1 or v0.6.0 deployment marker under an exact version guard. Keep its issuer and history and verify the permanent history reservation. Encode the current history under a new field that old binaries cannot bind. A successful transition invalidates prior writer guards without changing the issuer or history. Reject mixed marker formats and any attempt to rename an issuer. An actual restore still requires the separately reconciled previous history and a new unused history. Require old processes to be stopped before upgrading, including workers with possible in-flight network effects.
+Use the offline initializer to upgrade a valid v0.5.1, v0.6.0 or v0.7.0 deployment marker under an exact version guard. Keep its issuer and history and verify the permanent history reservation. Encode the current history under a new field that old binaries cannot bind. A successful transition invalidates prior writer guards without changing the issuer or history. Reject mixed marker formats and any attempt to rename an issuer. An actual restore still requires the separately reconciled previous history and a new unused history. Require old processes to be stopped before upgrading, including workers with possible in-flight network effects.
 
 ## Qualification boundary
 

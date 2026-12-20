@@ -110,7 +110,7 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 | Administrative reads require a current active administrator. Changes consume correctly bound evidence once. Role changes preserve ID and keys and invalidate old authority | `Administration.current_administrator`, `Administration.fresh_proof`, `Administration.no_reuse`, `Administration.role_boundary` |
 | Committed role changes also guard the roster version and preserve positive active membership. Removing a suspended account leaves the count unchanged | `Administration.role_and_roster`, `Administration.suspended_removal` |
 | [Inventory](admin-storage.md) binds a cursor to the authorized viewer, session and scope. Guard counts fit the operation budget. A stale guarded page rejects. Filtering distributes over a stable partition | `AdminStorage.resume_bound`, `AdminStorage.guard_budget`, `AdminStorage.stale_page`, `AdminStorage.filtered_partition` |
-| Census composition, existing administrator setup exclusion, live session conditions, stale delivery failure exclusion and guarded one-use retry | `AdminStorage.census_append`, `AdminStorage.enrolled_blocks_bootstrap`, `AdminStorage.session_authority`, `AdminStorage.superseded_failure`, `AdminStorage.retry_once` |
+| Census composition, existing administrator setup exclusion, live session conditions, stale delivery failure exclusion and guarded one-use retry | `AdminStorage.census_append`, `AdminStorage.enrolled_blocks_bootstrap`, `AdminStorage.session_authority`, `AdminStorage.superseded_failure`, `AdminStorage.retry_once`, `AdminStorage.retry_transport_fence` |
 | [Client creation and edits](client-administration.md) require current authority, exact version, approval and durable sector ownership | `ClientAdmin.create_admission`, `ClientAdmin.guarded_change`, `ClientAdmin.edit_approval` |
 | Versions and epochs never decrease. A committed secret rotation cannot be repeated with stale input | `ClientAdmin.monotone_history`, `ClientAdmin.stale_retry`, `ClientAdmin.rotate_once` |
 | Registration changes block old exchanges. Disablement or revocation blocks prior UserInfo authority permanently. Surviving grants still require frozen and current permissions | `ClientAdmin.stale_code`, `ClientAdmin.permanent_revocation`, `ClientAdmin.frozen_disclosure` |
@@ -270,7 +270,7 @@ Repeat the [pre-launch checks](operations.md#before-launch) with the chosen oper
 | --- | --- |
 | Ordinary startup is read-only. Initialization requires completion evidence. Deployment changes fence stale replicas. | `Replicas.startup_iff`, `Replicas.startup_read_only`, `Replicas.restore_requires_evidence`, `Replicas.interrupted_init`, `Replicas.finish_requires_all`, `Replicas.initializer_fenced`, `Replicas.initialized_replicas`, `Replicas.trace_preserves_fences`, `Replicas.stale_writer_trace` |
 | Only a confirmed, live attempt can start I/O. Generation, lease, role, expiry and terminal checks across traces. | `Jobs.claim_guard`, `Jobs.unknown_claim`, `Jobs.lease_bound`, `Jobs.leased_generation_immutable`, `Jobs.stale_completion`, `Jobs.recovery`, `Jobs.retry_bound`, `Jobs.cancel_fences`, `Jobs.trace_safe`, `Jobs.old_generation`, `Jobs.expired_never_sends` |
-| Late admission replies cannot recreate or alter a claimed job. Fixed dedup boundary and guarded continuation, including empty pages. | `Outbox.no_resurrection`, `Outbox.stale_reply`, `Outbox.receipt_stable`, `Outbox.publish_fence`, `Outbox.exact_boundary`, `Outbox.no_early_recovery`, `Outbox.competing_progress`, `Outbox.no_skipped_suffix`, `Outbox.empty_page`, `Outbox.finish_walk`, `Outbox.claim_wins` |
+| Late admission replies cannot recreate or alter a claimed job. Fixed dedup boundary and guarded continuation, including empty pages. | `Outbox.no_resurrection`, `Outbox.stale_reply`, `Outbox.receipt_stable`, `Outbox.publish_fence`, `Outbox.exact_boundary`, `Outbox.no_early_recovery`, `Outbox.competing_progress`, `Outbox.no_skipped_suffix`, `Outbox.empty_page`, `Outbox.finish_walk`, `Outbox.claim_wins`, `Outbox.recovery_fence` |
 | Route scope, inward time rounding, send and reply budgets, and durable evidence before HTTP success. | `Push.exact_scope`, `Push.inward`, `Push.empty_window`, `Push.untimed`, `Push.request_budget`, `Push.send_budget`, `Push.no_send_on_reconcile`, `Push.ack_iff`, `Push.no_early_ack` |
 
 The first review identified two conflicting writes. A claim changing the due
@@ -278,7 +278,7 @@ time would change a Message already in flight. Saving a late publication
 receipt on a claimed job would invalidate its completion guard. The second
 review keeps the generation's due time immutable and proves that a completed
 claim prevents this metadata update. Losing a page race keeps the winning
-checkpoint, including on an empty page. The models distinguish seconds in
+checkpoint, including on an empty page. A third review closed a manual retry path that could bypass a released or dead-lettered transport. Recovery of an abandoned lease also checks acknowledgement before advancing. The models distinguish seconds in
 Jobs from millisecond wire checks in Push and Outbox.
 
 Proofs assume a trusted clock, fresh per-row versions, checked arithmetic,

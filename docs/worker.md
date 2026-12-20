@@ -90,9 +90,16 @@ end and notification deadline. An expired message never authorizes sending.
    and advance the generation with new due time equal to the claim time
    plus FLINT_RETRY_INTERVAL. Schedule the retry with not_before, including
    when the next periodic reconciliation repairs missing publication.
-   Recovery after lease loss uses the later of that due time and recovery.
+   After lease loss require the original transport's acknowledgement
+   before advancing. A duplicate or operator redrive can acknowledge the
+   persisted claim. Hold open DLQs, absent evidence and unresolved
+   admissions for reconciliation. Quarantine mismatched producer IDs.
+   Recovery uses the later of that due time and recovery.
    Do not dispatch again past the deadline. A manual retry requires the
-   existing proof, failure, eligibility and audit guards. Advance the
+   existing proof, failure, eligibility and audit guards. An attempted
+   submission can only be advanced before its due time. At and after
+   release keep transport recovery and DLQ disposition with Whistle,
+   including on an uncertain publication. Advance the
    generation atomically. CancelScheduled is optional cleanup. A lost
    cancellation race cannot let an obsolete generation act.
 5. Resolve uncertain Apply results by exact receipt within the request
