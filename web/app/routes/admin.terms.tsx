@@ -1,3 +1,5 @@
+import { AnnouncementEditor } from "~/components/administration/Center";
+import { useCenterText } from "~/lib/client/usecase/centerText";
 import type { ShouldRevalidateFunctionArgs } from "react-router";
 import { TermsEditor } from "~/components/administration/TermsEditor";
 import { readAdminTerms } from "~/lib/client/infrastructure/api/terms";
@@ -23,12 +25,15 @@ export function shouldRevalidate({ actionResult, defaultShouldRevalidate }: Shou
 export default function TermsSettings({ loaderData, actionData }: Route.ComponentProps) {
   const { language, pageTitle } = useLanguage();
   const labels = termsText(language);
+  const label = useCenterText();
   return (
     <>
       <title>{pageTitle(labels.title)}</title>
       <h1>{labels.title}</h1>
       <p>{loaderData.default_language ? labels.published : labels.introduction}</p>
+      <p>{label("publishTerms")}</p>
       <TermsEditor key={loaderData.version} saved={loaderData} feedback={actionData} />
+      <AnnouncementEditor />
     </>
   );
 }

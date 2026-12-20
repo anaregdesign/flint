@@ -3,6 +3,7 @@ import { Form, useOutletContext } from "react-router";
 import { Submit } from "~/components/shared/Submit";
 import { Notice } from "~/components/shared/Notice";
 import { ProfileChoice } from "~/components/account/ProfileChoice";
+import { UploadIcon } from "~/components/account/UploadIcon";
 import { ProfilePicture } from "~/components/account/ProfilePicture";
 import { saveProfile } from "~/lib/client/usecase/settings";
 import type { Account } from "~/lib/client/infrastructure/api/account";
@@ -14,7 +15,7 @@ export function clientAction({ request }: Route.ClientActionArgs) {
 
 export default function Profile({ actionData }: Route.ComponentProps) {
   const { t, pageTitle } = useLanguage();
-  const { profile, avatarSeed } = useOutletContext<Account>();
+  const { profile, avatarSeed, hasAvatar } = useOutletContext<Account>();
   return (
     <>
       <title>{pageTitle(t("Profile"))}</title>
@@ -32,6 +33,7 @@ export default function Profile({ actionData }: Route.ComponentProps) {
         <Notice feedback={actionData} />
         <Submit pending="Saving…">{t("Save profile")}</Submit>
       </Form>
+      <UploadIcon present={hasAvatar} />
     </>
   );
 }

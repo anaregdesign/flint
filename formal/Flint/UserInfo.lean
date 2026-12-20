@@ -51,7 +51,7 @@ def subject (v : View) (t : Token) : Option String :=
   if v.issuer = t.issuer ∧ v.db (.token t.handle) = some t.version ∧
       Connection.active (v.connections v.issuer t.binding.id t.client) t.generation ∧
       Identity.activeSector v.registry v.issuer t.client = some t.sector ∧
-      "openid" ∈ t.grant.scopes ∧ "openid" ∈ (policy v t).approvedScopes ∧
+      "openid" ∈ t.grant.scopes ∧ "openid" ∈ (policy v t).approvedScopes ∧ "api" ∉ t.grant.scopes ∧
       Flow.userInfo v.ledger v.issuer t.sector v.account v.history v.now t.expiry t.binding =
         some t.idSub then some t.idSub
   else none
@@ -72,7 +72,7 @@ theorem subject_authority (ok : subject v t = some sub) :
   unfold subject at ok
   split at ok
   · rename_i h
-    obtain ⟨issuer, live, connected, client, grant, scope, reply⟩ := h
+    obtain ⟨issuer, live, connected, client, grant, scope, _, reply⟩ := h
     cases ok
     simp [Flow.userInfo, Flow.current] at reply
     exact ⟨rfl, issuer, live, connected, client, grant, scope, reply.1.1.1, reply.1.2,
@@ -84,6 +84,10 @@ theorem claim_mapping (claim : Claim) :
   cases claim with
   | profile f => cases f <;> rfl
   | _ => rfl
+
+theorem api_excluded (api : "api" ∈ t.grant.scopes) (claim : Claim) :
+    subject v t = none ∧ extra v t claim = none := by
+  simp [subject, extra, disclose, api]
 
 theorem retired_name_excluded (claim : Claim) : claim.name ≠ "preferred_username" := by
   intro retired

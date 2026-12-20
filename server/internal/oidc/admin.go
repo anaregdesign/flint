@@ -19,6 +19,7 @@ import (
 // ClientRegistration is the editable portion of a client. The API never
 // accepts a stored digest, a caller-supplied Basic secret or a private JWK.
 type ClientRegistration struct {
+	ClientOptions
 	ClientName              string         `json:"client_name"`
 	RedirectURIs            []string       `json:"redirect_uris"`
 	SectorOwner             string         `json:"sector_owner"`
@@ -40,6 +41,7 @@ type ClientCommand struct {
 }
 
 type ClientView struct {
+	ClientOptions
 	ClientID                string   `json:"client_id"`
 	Version                 string   `json:"version"`
 	Enabled                 bool     `json:"enabled"`
@@ -74,11 +76,13 @@ type ClientResult struct {
 
 func (c *client) view() ClientView {
 	v := ClientView{
-		ClientID: c.ID, Version: strconv.FormatUint(c.version, 10), Enabled: c.Enabled, Sector: c.sector,
+		ClientOptions: c.ClientOptions,
+		ClientID:      c.ID, Version: strconv.FormatUint(c.version, 10), Enabled: c.Enabled, Sector: c.sector,
 		ClientName: c.Name, RedirectURIs: slices.Clone(c.Redirects), SectorOwner: c.Owner,
 		SectorIdentifierURI: string(c.SectorURI), Scopes: slices.Clone(c.scopes), Claims: append([]string{}, c.Claims...),
 		FirstParty: c.FirstParty, TokenEndpointAuthMethod: c.AuthMethod,
 	}
+	v.PostLogoutRedirectURIs = slices.Clone(c.PostLogoutRedirectURIs)
 	if c.AuthMethod == privateJWT {
 		v.JWKS = &keySet{Keys: slices.Clone(c.JWKS.Keys)}
 	}
@@ -136,7 +140,7 @@ func (srv *Server) AdminClient(ctx context.Context, tx *identity.Tx, cmd ClientC
 		if !r.Approved || !subset(r.Scopes, scopeNames) || strings.IndexFunc(r.ClientName, unicode.IsControl) >= 0 {
 			return ClientResult{}, identity.ErrInvalid
 		}
-		next = client{ID: cmd.ClientID, Name: r.ClientName, Redirects: r.RedirectURIs, Owner: r.SectorOwner, SectorURI: r.SectorIdentifierURI,
+		next = client{ClientOptions: r.ClientOptions, ID: cmd.ClientID, Name: r.ClientName, Redirects: r.RedirectURIs, Owner: r.SectorOwner, SectorURI: r.SectorIdentifierURI,
 			Scope: strings.Join(r.Scopes, " "), Claims: r.Claims, FirstParty: r.FirstParty, AuthMethod: r.TokenEndpointAuthMethod,
 			Enabled: old == nil || old.Enabled}
 		if next.AuthMethod == secretBasic {
@@ -152,7 +156,10 @@ func (srv *Server) AdminClient(ctx context.Context, tx *identity.Tx, cmd ClientC
 		} else if r.JWKS != nil {
 			next.JWKS = *r.JWKS
 		}
-		if !next.valid() || old != nil && (next.sector != old.sector || next.Owner != old.Owner) {
+		if !next.valid() || old != nil && (next.sector != old.sector || next.Owner != old.Owner || (next.AuthMethod == publicNative) != (old.AuthMethod == publicNative)) {
+			return ClientResult{}, identity.ErrInvalid
+		}
+		if next.ResourceClientID != "" && !next.canTarget(live[next.ResourceClientID]) {
 			return ClientResult{}, identity.ErrInvalid
 		}
 		for _, member := range live {
@@ -160,7 +167,7 @@ func (srv *Server) AdminClient(ctx context.Context, tx *identity.Tx, cmd ClientC
 				return ClientResult{}, identity.ErrInvalid
 			}
 		}
-		row.Owner, row.Sector = next.Owner, next.sector
+		row.Owner, row.Sector, row.Public = next.Owner, next.sector, next.AuthMethod == publicNative
 	case "disable":
 		if !next.Enabled {
 			return ClientResult{}, identity.ErrInvalid

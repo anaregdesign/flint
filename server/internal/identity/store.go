@@ -149,6 +149,26 @@ func (t *Tx) Before(deadline time.Time) {
 	}
 }
 func (t *Tx) Audit(actor, target, action string) error {
+	var kind string
+	switch action {
+	case "delete":
+		kind = "account.deleted"
+	case "suspend":
+		kind = "account.suspended"
+	case "reinstate":
+		kind = "account.reinstated"
+	case "recovery":
+		kind = "account.recovered"
+	case "change-email":
+		kind = "account.email_changed"
+	case "lost-key", "revoke-all", "promote", "demote", "set-staff":
+		kind = "session.revoked"
+	}
+	if kind != "" {
+		if err := t.AccountEvent(target, kind); err != nil {
+			return err
+		}
+	}
 	return t.audit(actor, target, action, "success")
 }
 func (t *Tx) audit(actor, target, action, outcome string) error {

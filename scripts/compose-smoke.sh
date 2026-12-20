@@ -195,3 +195,16 @@ if not options["challenge"] or not pk["challenge"] or pk["rp"]["id"] != "localho
 stop("flint")
 print("Cross-replica link, replay rejection, WebAuthn begin and graceful shutdown passed")
 PY
+
+# Both writers are stopped. Read the entire fenced store twice, with no
+# writes in between. Never print a checkpoint or store it in the fixture.
+checkpoint() {
+    "${compose[@]}" run --rm --no-deps -T --entrypoint /flint-checkpoint flint
+}
+before=$(checkpoint)
+after=$(checkpoint)
+if [[ ! "$before" =~ ^[a-zA-Z0-9_-]{43}$ || "$before" != "$after" ]]; then
+    echo 'Offline checkpoint verification failed' >&2
+    exit 1
+fi
+echo 'Offline checkpoint verified'

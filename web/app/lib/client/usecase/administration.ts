@@ -6,8 +6,8 @@ import { changeFailure, type Feedback } from "./feedback";
 
 export async function administrator(signal: AbortSignal) {
   const actor = await account(signal);
-  if (!actor.admin) throw new Response(null, { status: 403 });
-  return { id: actor.id };
+  if (!actor.admin && !actor.staff) throw new Response(null, { status: 403 });
+  return { id: actor.id, staff: actor.staff };
 }
 
 export async function readAdmin<T>(result: Promise<T>) {
@@ -27,6 +27,12 @@ export function field(form: FormData | undefined, key: string) {
 }
 
 export async function change(signal: AbortSignal, form: FormData, account?: string): Promise<Feedback> {
+  if (field(form, "action") === "set-staff" && account) {
+    try {
+      await service.delegate(signal, account, field(form, "id"), await reauthenticate(signal));
+      return { message: "Change saved." };
+    } catch (error) { return changeFailure(error); }
+  }
   const action = service.changes.find(change => change === field(form, "action"));
   if (!action || (action === "retry-mail" ? !!account : !account) ||
       (action === "delete" && field(form, "confirm") !== account)) {

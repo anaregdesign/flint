@@ -20,3 +20,7 @@ import Flint.SharedIssuer
 import Flint.Admission
 import Flint.Connection
 import Flint.SelfService
+import Flint.AccessOptions
+import Flint.Center
+import Flint.OAuth
+import Flint.Platform

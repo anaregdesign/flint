@@ -44,6 +44,11 @@ export async function saveClient(request: Request): Promise<Result> {
     }
     registration = {
       client_name: field(form, "name"),
+      management_uri: field(form, "management"), support_uri: field(form, "support"),
+      events_uri: field(form, "events"), backchannel_logout_uri: field(form, "logout"),
+      post_logout_redirect_uris: field(form, "after")?.split(/\r?\n/).map(uri => uri.trim()).filter(Boolean),
+      resource_client_id: field(form, "resource"), allow_refresh: form.has("refresh"),
+      check_recovery: form.has("recovery"),
       redirect_uris: field(form, "redirects")?.split(/\r?\n/).map(uri => uri.trim()).filter(Boolean),
       sector_owner: field(form, "owner"), sector_identifier_uri: field(form, "manifest"),
       scopes: ["openid", ...form.getAll("scope")], claims: form.getAll("claim"),

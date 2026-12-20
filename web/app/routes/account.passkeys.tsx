@@ -1,4 +1,6 @@
+import { AccessSettings } from "~/components/account/AccessSettings";
 import { useLanguage } from "~/lib/client/usecase/localization";
+import { accessText } from "~/lib/client/usecase/accessText";
 import { Form, useOutletContext } from "react-router";
 import { Plus } from "lucide-react";
 import { PasskeyRow } from "~/components/account/PasskeyRow";
@@ -14,8 +16,8 @@ export function clientAction({ request }: Route.ClientActionArgs) {
 }
 
 export default function Passkeys({ actionData }: Route.ComponentProps) {
-  const { t, pageTitle } = useLanguage();
-  const { passkeys, email, admin, recoveryLocked } = useOutletContext<Account>();
+  const { t, pageTitle, language } = useLanguage();
+  const { passkeys, email, admin, staff, recoveryLocked } = useOutletContext<Account>();
   return (
     <>
       <title>{pageTitle(t("Passkeys"))}</title>
@@ -31,6 +33,7 @@ export default function Passkeys({ actionData }: Route.ComponentProps) {
       <section className="stack">
         <h2>{t("Recovery")}</h2>
         {admin ? <p>{t("Only an operator can verify administrator recovery.")}</p> :
+          staff ? <p>{accessText[language].staffRecovery}</p> :
           recoveryLocked ? <>
             <p>{t("Email recovery is off. If you lose every passkey, contact the operator for independent verification.")}</p>
             <ConfirmAction action="unlock-recovery" label="Turn on email recovery" target={email}
@@ -42,6 +45,7 @@ export default function Passkeys({ actionData }: Route.ComponentProps) {
                 explanation="Arrange a support contact first. If you lose all your passkeys, only the operator can restore access after independent verification." />}
           </>}
       </section>
+      {!admin && !staff && !recoveryLocked && <AccessSettings />}
     </>
   );
 }

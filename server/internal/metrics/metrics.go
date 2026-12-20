@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"sync/atomic"
+	"time"
 )
 
 type Counters struct {
+	protocol                                                       protocolCounters
 	requests, success, failure, limited, sent, failed, auditFailed atomic.Uint64
 	smtp                                                           atomic.Int32
 }
@@ -18,6 +20,7 @@ func (c *Counters) Login(ok bool) {
 		c.success.Add(1)
 	} else {
 		c.failure.Add(1)
+		c.protocol.failedLogin(time.Now())
 	}
 }
 func (c *Counters) Limit()        { c.limited.Add(1) }
@@ -56,4 +59,5 @@ func (c *Counters) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	report("mail_success", c.sent.Load())
 	report("mail_failure", c.failed.Load())
 	report("audit_failure", c.auditFailed.Load())
+	c.protocol.report(w)
 }

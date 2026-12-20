@@ -44,6 +44,19 @@ All entries are required unless marked optional. Values in the [local fixture](.
 | `FLINT_RECOVERY_RESERVE` | Recovery-only attempts, integer from 1 to one less than `FLINT_SEND_LIMIT`. |
 | `FLINT_MAX_KEYS` | Integer passkeys per account, 2–12. |
 
+### Optional features
+
+Omit unused variables on all replicas. Boolean switches default to false and accept only `true` or `false`. No other new settings are required on upgrade from v0.6.0.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `FLINT_SUPPORT_URL` | Public HTTPS contact page, up to 2048 bytes, no user information. |
+| `FLINT_INVITATION_ONLY` | Require [administrator invitations](access-options.md) for new accounts. |
+| `FLINT_EXTERNAL_OIDC_FILE` | Private JSON for one [external OIDC provider](access-options.md), at most 64 KiB. |
+| `FLINT_LOGIN_ALERTS` | Queue a localized email on successful sign-in. |
+| `FLINT_MANAGEMENT_TOKEN_FILE` | Enable [client automation](platform.md#delegation-and-automation) with 32 independent random bytes encoded as unpadded base64url. |
+| `FLINT_RESTORE_CHECKPOINT_FILE` | Protected [offline checkpoint](platform.md#offline-checkpoint) for the first isolated bind with `FLINT_PREVIOUS_HISTORY`. Remove both after restore. |
+
 ### SMTP defaults and overrides
 
 Supply the same startup settings on each replica. They apply until an administrator saves [mail settings](administration.md#mail-settings) and again after reset. Startup secrets remain file references even when an administrator keeps an existing password. Rotating a mounted file requires restarting the replicas. Startup uses STARTTLS, TLS 1.2 or later, and AUTH PLAIN when a username and password are configured. Leave `FLINT_SMTP_CA_FILE` unset for system roots.
@@ -69,7 +82,7 @@ Use the same syntax and bounds as the session settings. All are required. Set an
 | `FLINT_CODE_TTL` | `60s` | Authorization code lifetime |
 | `FLINT_FLOW_TTL` | `10m` | Pending authorization and browser binding |
 | `FLINT_ID_TOKEN_TTL` | `5m` | Signed ID token lifetime |
-| `FLINT_ACCESS_TOKEN_TTL` | `10m` | UserInfo access token lifetime |
+| `FLINT_ACCESS_TOKEN_TTL` | `10m` | UserInfo and API access token lifetime |
 | `FLINT_LINK_TTL` | `15m` | Mail confirmation and recovery links |
 | `FLINT_GRANT_TTL` | `5m` | One-use enrollment after confirmation or operator verification |
 | `FLINT_CHALLENGE_TTL` | `2m` | WebAuthn ceremony |
@@ -77,7 +90,7 @@ Use the same syntax and bounds as the session settings. All are required. Set an
 | `FLINT_AUDIT_TTL` | `168h` | Retention of audit events |
 | `FLINT_RECEIPT_TTL` | `24h` | Commit reconciliation records, minimum `1m` |
 | `FLINT_NOTIFICATION_TTL` | `24h` | Maximum notification delivery period, shortened by link expiry |
-| `FLINT_RETRY_INTERVAL` | `30s` | Mail delivery lease and retry delay |
+| `FLINT_RETRY_INTERVAL` | `30s` | Mail and lifecycle delivery lease and retry delay |
 | `FLINT_SEND_COOLDOWN` | `30s` | Minimum interval per normalized address within each pool, including across window boundaries |
 | `FLINT_RATE_WINDOW` | `1m` | Fixed window for request and send limits |
 

@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	privateJWT  = "private_key_jwt"
-	secretBasic = "client_secret_basic"
+	privateJWT   = "private_key_jwt"
+	secretBasic  = "client_secret_basic"
+	publicNative = "none"
 )
 
 var (
@@ -46,6 +47,7 @@ func (s *optionalString) UnmarshalJSON(raw []byte) error {
 }
 
 type client struct {
+	ClientOptions
 	ID          string         `json:"client_id"`
 	Name        string         `json:"client_name"`
 	Redirects   []string       `json:"redirect_uris"`
@@ -171,7 +173,7 @@ func subset(values, allowed []string) bool {
 
 func (c *client) valid() bool {
 	c.scopes = strings.Split(c.Scope, " ")
-	if !identifier.MatchString(c.ID) || strings.TrimSpace(c.Name) == "" || !identifier.MatchString(c.Owner) ||
+	if !c.validOptions() || !identifier.MatchString(c.ID) || strings.TrimSpace(c.Name) == "" || !identifier.MatchString(c.Owner) ||
 		c.SubjectType != "" && c.SubjectType != "pairwise" || len(c.Redirects) == 0 ||
 		!slices.Contains(c.scopes, "openid") || !subset(c.scopes, scopeNames) || !subset(c.Claims, claimNames) {
 		return false
@@ -200,6 +202,10 @@ func (c *client) valid() bool {
 		}
 	}
 	switch c.AuthMethod {
+	case publicNative:
+		// Only platform-claimed HTTPS links are supported. The native
+		// application cannot keep a client secret or inspect tokens.
+		return c.SecretHash == "" && len(c.JWKS.Keys) == 0 && !c.CheckRecovery
 	case secretBasic:
 		b, ok := decoded(c.SecretHash)
 		return ok && len(b) == 32 && len(c.JWKS.Keys) == 0
@@ -217,6 +223,59 @@ func (c *client) valid() bool {
 		return true
 	}
 	return false
+}
+
+// ClientOptions are optional for file and administrator registrations alike.
+// Keep zero values omitted to preserve existing file fingerprints.
+type ClientOptions struct {
+	ManagementURI          string   `json:"management_uri,omitempty"`
+	SupportURI             string   `json:"support_uri,omitempty"`
+	EventsURI              string   `json:"events_uri,omitempty"`
+	BackchannelLogoutURI   string   `json:"backchannel_logout_uri,omitempty"`
+	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris,omitempty"`
+	ResourceClientID       string   `json:"resource_client_id,omitempty"`
+	AllowRefresh           bool     `json:"allow_refresh,omitempty"`
+	CheckRecovery          bool     `json:"check_recovery,omitempty"`
+}
+
+func (c *client) validOptions() bool {
+	for _, u := range []string{c.ManagementURI, c.SupportURI, c.EventsURI, c.BackchannelLogoutURI} {
+		if u != "" && approvedHost(u, false) == "" {
+			return false
+		}
+	}
+	for _, u := range c.PostLogoutRedirectURIs {
+		if approvedHost(u, true) == "" {
+			return false
+		}
+	}
+	if c.ResourceClientID != "" && (!identifier.MatchString(c.ResourceClientID) || c.ResourceClientID == "." || c.ResourceClientID == "..") {
+		return false
+	}
+	return !c.CheckRecovery || c.FirstParty
+}
+
+func (c *client) permits(scopes []string) bool {
+	for i, scope := range scopes {
+		if slices.Contains(scopes[:i], scope) {
+			return false
+		}
+		switch scope {
+		case "offline_access":
+			if !c.AllowRefresh {
+				return false
+			}
+		case "api":
+			if c.ResourceClientID == "" {
+				return false
+			}
+		default:
+			if !slices.Contains(c.scopes, scope) {
+				return false
+			}
+		}
+	}
+	return slices.Contains(scopes, "openid")
 }
 
 // Operators register HTTPS URLs using ASCII DNS names (A-labels for IDNs).

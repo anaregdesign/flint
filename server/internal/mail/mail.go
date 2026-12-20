@@ -71,6 +71,7 @@ type translation struct {
 var translations = map[string]translation{
 	"en": {
 		subjects: map[string]string{
+			"login":  "New sign-in to your account",
 			"signup": "Confirm your email", "recovery": "Recover your account",
 			"email": "Confirm your new address", "changed": "Your email address changed",
 			"replaced":          "Your passkeys were replaced",
@@ -78,6 +79,9 @@ var translations = map[string]translation{
 			"key-removed":       "A passkey was removed from your account",
 			"recovery-locked":   "Email recovery was turned off",
 			"recovery-unlocked": "Email recovery was turned on",
+			"offline-codes":     "Your recovery codes changed",
+			"external-linked":   "An external sign-in was linked",
+			"external-unlinked": "An external sign-in was removed",
 		},
 		fullStop: ".",
 		expiry:   "Expires %s. If you did not request this, ignore this message.",
@@ -85,6 +89,7 @@ var translations = map[string]translation{
 	},
 	"ja": {
 		subjects: map[string]string{
+			"login":  "アカウントにログインがありました",
 			"signup": "メールアドレスを確認してください", "recovery": "アカウントの復旧手続き",
 			"email": "新しいメールアドレスを確認してください", "changed": "メールアドレスが変更されました",
 			"replaced":          "パスキーが再登録されました",
@@ -92,6 +97,9 @@ var translations = map[string]translation{
 			"key-removed":       "パスキーが削除されました",
 			"recovery-locked":   "メールによるアカウント復旧が無効になりました",
 			"recovery-unlocked": "メールによるアカウント復旧が有効になりました",
+			"offline-codes":     "復旧コードが変更されました",
+			"external-linked":   "外部アカウントが連携されました",
+			"external-unlinked": "外部アカウントの連携が解除されました",
 		},
 		fullStop: "。",
 		expiry:   "このリンクは %s（UTC）まで有効です。心当たりがない場合は、このメールを破棄してください。",
@@ -99,6 +107,7 @@ var translations = map[string]translation{
 	},
 	"es": {
 		subjects: map[string]string{
+			"login":  "Nuevo inicio de sesión en tu cuenta",
 			"signup": "Confirma tu correo electrónico", "recovery": "Recupera tu cuenta",
 			"email": "Confirma tu nueva dirección de correo electrónico", "changed": "Se ha cambiado tu dirección de correo electrónico",
 			"replaced":          "Se han sustituido tus llaves de acceso",
@@ -106,6 +115,9 @@ var translations = map[string]translation{
 			"key-removed":       "Se ha eliminado una llave de acceso de tu cuenta",
 			"recovery-locked":   "Se ha desactivado la recuperación por correo electrónico",
 			"recovery-unlocked": "Se ha activado la recuperación por correo electrónico",
+			"offline-codes":     "Han cambiado tus códigos de recuperación",
+			"external-linked":   "Se vinculó una cuenta externa",
+			"external-unlinked": "Se desvinculó una cuenta externa",
 		},
 		fullStop: ".",
 		expiry:   "Este enlace caduca el %s. Si no lo has solicitado, ignora este mensaje.",
@@ -113,6 +125,7 @@ var translations = map[string]translation{
 	},
 	"fr": {
 		subjects: map[string]string{
+			"login":  "Nouvelle connexion à votre compte",
 			"signup": "Confirmez votre adresse e-mail", "recovery": "Récupérez votre compte",
 			"email": "Confirmez votre nouvelle adresse e-mail", "changed": "Votre adresse e-mail a été modifiée",
 			"replaced":          "Vos clés d’accès ont été remplacées",
@@ -120,6 +133,9 @@ var translations = map[string]translation{
 			"key-removed":       "Une clé d’accès a été supprimée de votre compte",
 			"recovery-locked":   "La récupération par e-mail a été désactivée",
 			"recovery-unlocked": "La récupération par e-mail a été activée",
+			"offline-codes":     "Vos codes de récupération ont changé",
+			"external-linked":   "Un compte externe a été associé",
+			"external-unlinked": "Un compte externe a été dissocié",
 		},
 		fullStop: ".",
 		expiry:   "Ce lien expire le %s. Si vous n’avez pas fait cette demande, ignorez ce message.",

@@ -47,7 +47,8 @@ For app-initiated requests, the issuer supplies the registered app name and clie
 
 [Issue #52](https://github.com/anaregdesign/flint/issues/52) defines the [browser journeys](../docs/browser-journeys.md) for a shared issuer.
 
-- **Account → Apps** includes connections that share only an identifier. Withdraw permission to share personal details or disconnect one app after passkey verification. Disconnected apps require explicit approval to reconnect. Manage membership, content and public names in each app. Before asking the operator to delete your shared ID, review older and disconnected apps too.
+- **Account** shows important notices and [shared ID terms](../docs/account-center.md). Expand **Terms accepted** to revisit the original version and language of each decision. Use a fresh passkey proof for the JSON download or a deletion request. Track progress until the administrator deletes the account.
+- **Account → Apps** includes connections that share only an identifier. Withdraw selected fields or every personal permission. Follow the registered links to manage local data or reach support. Disconnect one app after passkey verification. Disconnected apps require explicit approval to reconnect. Manage membership, content and public names in each app. Before asking the operator to delete your shared ID, review older and disconnected apps too.
 - **Account → Sessions** lists sign-in times and expiry, marks the current session and offers individual and global sign-out. A partial page can be empty. Follow **Next page** to continue. [Participating applications](../docs/shared-issuer.md#revocation-deadline) enforce their own access deadlines.
 - **Account → Passkeys** lets you name a key privately, see its registration date when known, remove it or report it lost. Loss also ends all issuer sessions. Keep a second key with an independent provider. Review [operator-assisted recovery](../docs/self-service.md#recovery-protection) before turning off email recovery.
 
@@ -63,7 +64,7 @@ During initial passkey registration, including first administrator setup, the co
 
 The language list shows one entry per language. Select **Include regions and scripts** or search for a specific tag such as `pt-BR` or `zh-Hant` for more options. Saved tags retain their spelling until you change them.
 
-The default icon is drawn locally from an account-specific seed. **Preview picture** contacts the HTTPS image host from your browser without a referrer. The host can see your IP address. Even a saved URL requires an explicit preview. Clear the URL to return to your default icon. Saving stores only the URL. Neither the default icon nor its seed is an OIDC claim.
+The default icon is drawn locally from an account-specific seed. **Preview picture** contacts the HTTPS image host from your browser without a referrer. The host can see your IP address. Even a saved URL requires an explicit preview. Clear the URL to return to your default icon. Uploading a PNG or JPEG separately stores a normalized thumbnail. See the [profile contract](../docs/external-specification.md#optional-profile). Neither the default icon nor its seed is an OIDC claim.
 
 ## Language and administration
 

@@ -52,7 +52,7 @@ export default function Sessions({ loaderData, actionData }: Route.ComponentProp
           </ConfirmAction>}
       </article>)}
       <Pager cursor={page.cursor} first={!actionData?.page} />
-      <section className="stack">
+      <section className="stack" id="all">
         <h2>{t("Sign out on all devices")}</h2>
         <p>{t("Lost a passkey? Remove it as lost to prevent another sign-in.")} <Link to="/account/passkeys">{t("Manage passkeys")}</Link></p>
         <ConfirmAction action="revoke-all" label="End all sessions" target={email} danger

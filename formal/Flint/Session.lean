@@ -28,6 +28,7 @@ structure Request where
   maxAge : Option Nat := none
   scopes : List String := ["openid"]
   personal : List String := []
+  termsRequired : Bool := false -- guarded issuer state, not an HTTP parameter
 
 /-- The initial web profile has a closed set of personal claims. The resolved
 list can be narrower than the scopes, but cannot acquire a claim via approval
@@ -38,7 +39,7 @@ def claimScope : String → Option String
   | _ => none
 
 def supported (scope : String) : Bool :=
-  ["openid", "email", "profile"].contains scope
+  ["openid", "email", "profile", "offline_access", "api"].contains scope
 
 def inScope (scopes : List String) (claim : String) : Bool :=
   (claimScope claim).any scopes.contains
@@ -101,7 +102,8 @@ def evaluate (now : Nat) (p : Policy) (r : Request)
     | some s =>
       if r.prompts.contains .login || !fresh now s r.maxAge then login
       else if r.prompts.contains .selectAccount then .interact .selectAccount
-      else if r.prompts.contains .consent || p.reconnect || !r.personal.all p.consented.contains then
+      else if r.prompts.contains .consent || p.reconnect || !r.personal.all p.consented.contains ||
+          r.termsRequired || r.scopes.contains "offline_access" || r.scopes.contains "api" then
         if silent then .reject .consent_required else .interact .consent
       else .reuse s.authTime
 
@@ -129,6 +131,12 @@ theorem reconnect_requires_consent (ended : p.reconnect = true) :
   intro ok
   have := (reuse_policy ok).2.2.2.1.1
   simp_all
+
+theorem explicit_approval (need : r.termsRequired ∨ "api" ∈ r.scopes ∨ "offline_access" ∈ r.scopes) :
+    evaluate now p r b ≠ .reuse t := by
+  cases b <;> simp [evaluate]
+  all_goals repeat' split
+  all_goals grind
 
 theorem reuse_deadlines (ok : evaluate now p r b = .reuse t) :
     (∀ s, b = some s → now < t + s.limits.lifetime ∧ now < s.lastActivity + s.limits.idle) ∧

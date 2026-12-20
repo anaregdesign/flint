@@ -1,6 +1,7 @@
 package oidc
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -26,6 +27,8 @@ type flow struct {
 	MaxAge                                                     *int64
 	Start, Expires                                             time.Time
 	Browser, Previous, Session                                 string
+	Resource                                                   string
+	ResourceVersion                                            uint64
 }
 
 type grant struct {
@@ -33,6 +36,10 @@ type grant struct {
 	Epoch, ClientEpoch                                uint64
 	Scopes, Claims                                    []string
 	Generation                                        identity.ConnectionGeneration
+	Session, Resource, Family                         string
+	ResourceVersion, ClientVersion                    uint64
+	CheckRecovery                                     bool
+	Deadline                                          time.Time
 }
 
 type codeRecord struct {
@@ -47,6 +54,7 @@ type decision struct {
 	target string
 	cookie *http.Cookie
 	value  any
+	failed bool
 }
 
 func (d decision) respond(w http.ResponseWriter, r *http.Request, redirect bool) {
@@ -98,12 +106,12 @@ func (f *flow) callback(field, value string) decision {
 	if strings.Contains(f.Redirect, "?") {
 		sep = "&"
 	}
-	return decision{target: f.Redirect + sep + p.Encode()}
+	return decision{target: f.Redirect + sep + p.Encode(), failed: field == "error"}
 }
 
 func (srv *Server) parseAuth(q url.Values, c *client) (flow, string) {
 	now := srv.s.Now().UTC()
-	f := flow{Format: 1, Issuer: srv.s.Issuer, History: srv.s.History, Client: c.ID, Version: c.version, State: q.Get("state"),
+	f := flow{Format: 2, Issuer: srv.s.Issuer, History: srv.s.History, Client: c.ID, Version: c.version, State: q.Get("state"),
 		Redirect: q.Get("redirect_uri"), Challenge: q.Get("code_challenge"), Nonce: q.Get("nonce"),
 		Start: now, Expires: now.Add(srv.s.FlowTTL), Claims: []string{}}
 	if q.Has("request") {
@@ -137,8 +145,20 @@ func (srv *Server) parseAuth(q url.Values, c *client) (flow, string) {
 		f.MaxAge = &n
 	}
 	f.Scopes = strings.Split(q.Get("scope"), " ")
-	if !slices.Contains(f.Scopes, "openid") || !subset(f.Scopes, c.scopes) {
+	if !c.permits(f.Scopes) {
 		return f, "invalid_scope"
+	}
+	if slices.Contains(f.Scopes, "api") {
+		if q.Get("resource") != srv.resourceURI(c.ResourceClientID) {
+			return f, "invalid_target"
+		}
+		// API grants cannot be redeemed at UserInfo or expose personal claims.
+		if slices.Contains(f.Scopes, "email") || slices.Contains(f.Scopes, "profile") {
+			return f, "invalid_scope"
+		}
+		f.Resource = c.ResourceClientID
+	} else if q.Has("resource") {
+		return f, "invalid_target"
 	}
 	for _, name := range claimNames {
 		if slices.Contains(c.Claims, name) && slices.Contains(f.Scopes, claimScope(name)) {
@@ -177,17 +197,33 @@ func flowCookie(handle, secret string, seconds int) *http.Cookie {
 }
 
 func (srv *Server) authorize(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	q, ok := parameters(r)
 	if !ok {
 		problem(w, 400, "invalid_request")
 		return
 	}
-	srv.decide(w, r, true, func(tx *identity.Tx, live registry) (decision, error) {
+	var clientID string
+	var failed bool
+	done := srv.decide(w, r, true, func(tx *identity.Tx, live registry) (decision, error) {
 		c := live[q.Get("client_id")]
-		if c == nil || !c.Enabled || !slices.Contains(c.Redirects, q.Get("redirect_uri")) {
+		if c == nil {
+			return decision{}, identity.ErrInvalid
+		}
+		clientID = c.ID
+		if !c.Enabled || !slices.Contains(c.Redirects, q.Get("redirect_uri")) {
 			return decision{}, identity.ErrInvalid
 		}
 		next, authErr := srv.parseAuth(q, c)
+		if authErr == "" && next.Resource != "" {
+			target := live[next.Resource]
+			if !c.canTarget(target) {
+				authErr = "invalid_target"
+			} else {
+				next.ResourceVersion = target.version
+			}
+		}
+		failed = authErr != ""
 		if authErr != "" {
 			return next.callback("error", authErr), nil
 		}
@@ -198,18 +234,24 @@ func (srv *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		}
 		if !next.current(sess, srv.s.Now()) || next.has("login") || next.has("select_account") {
 			if next.has("none") {
+				failed = true
 				return next.callback("error", "login_required"), nil
 			}
 			next.Previous = identity.Key("session", raw)
 			return srv.pause(tx, &next, "")
 		}
-		return srv.complete(tx, &next, c, sess, "", nil)
+		d, err := srv.complete(tx, &next, c, sess, "", nil)
+		failed = d.failed
+		return d, err
 	})
+	if clientID != "" {
+		srv.s.ObserveProtocol(clientID, "authorize", done && !failed, start)
+	}
 }
 
 // Re-evaluate the complete decision after a known guard conflict, including
 // collisions during first allocation. Uncertain outcomes never re-enter it.
-func (srv *Server) decide(w http.ResponseWriter, r *http.Request, redirect bool, op func(*identity.Tx, registry) (decision, error)) {
+func (srv *Server) decide(w http.ResponseWriter, r *http.Request, redirect bool, op func(*identity.Tx, registry) (decision, error)) bool {
 	for range 3 {
 		tx, live, err := srv.begin(r.Context())
 		if err != nil {
@@ -224,15 +266,16 @@ func (srv *Server) decide(w http.ResponseWriter, r *http.Request, redirect bool,
 		}
 		if errors.Is(err, identity.ErrInvalid) || errors.Is(err, identity.ErrUnauthorized) {
 			problem(w, 400, "invalid_request")
-			return
+			return false
 		}
 		if err != nil {
 			break
 		}
 		d.respond(w, r, redirect)
-		return
+		return true
 	}
 	unavailable(w)
+	return false
 }
 
 func (srv *Server) pause(tx *identity.Tx, f *flow, handle string) (decision, error) {
@@ -272,8 +315,9 @@ func (srv *Server) pending(tx *identity.Tx, live registry, handle, browser strin
 		return flow{}, nil, err
 	}
 	c := live[f.Client]
-	if !found || f.Format != 1 || f.Issuer != srv.s.Issuer || f.History != srv.s.History ||
+	if !found || f.Format != 2 || f.Issuer != srv.s.Issuer || f.History != srv.s.History ||
 		!srv.s.Now().Before(f.Expires) || f.Browser != digest(browser) || c == nil || !c.Enabled ||
+		f.Resource != "" && (!c.canTarget(live[f.Resource]) || live[f.Resource].version != f.ResourceVersion) ||
 		c.version != f.Version || !slices.Contains(c.Redirects, f.Redirect) {
 		return flow{}, nil, identity.ErrInvalid
 	}
@@ -301,10 +345,24 @@ func (srv *Server) requester(w http.ResponseWriter, r *http.Request) {
 func (srv *Server) resume(w http.ResponseWriter, r *http.Request)  { srv.interact(w, r, false) }
 func (srv *Server) consent(w http.ResponseWriter, r *http.Request) { srv.interact(w, r, true) }
 
+// Only omission retains the original approve-all behavior. An explicitly
+// empty list authorizes the identifier alone. Never treat null as approval.
+type selectedClaims []string
+
+func (selected *selectedClaims) UnmarshalJSON(data []byte) error {
+	var names []string
+	if json.Unmarshal(data, &names) != nil || names == nil {
+		return identity.ErrInvalid
+	}
+	*selected = names
+	return nil
+}
+
 func (srv *Server) interact(w http.ResponseWriter, r *http.Request, consent bool) {
 	var req struct {
-		Flow  string `json:"flow"`
-		Allow *bool  `json:"allow"`
+		Flow   string         `json:"flow"`
+		Allow  *bool          `json:"allow"`
+		Claims selectedClaims `json:"claims"`
 	}
 	if r.Method == http.MethodPost {
 		body, err := io.ReadAll(io.LimitReader(r.Body, 2049))
@@ -345,7 +403,30 @@ func (srv *Server) interact(w http.ResponseWriter, r *http.Request, consent bool
 			if connection.Generation() != f.Generation {
 				return decision{}, identity.ErrInvalid
 			}
-			return decision{value: map[string]any{"client_id": c.ID, "client_name": c.Name, "email": a.Email, "claims": f.Claims, "scopes": f.Scopes}}, nil
+			view := map[string]any{"client_id": c.ID, "client_name": c.Name, "email": a.Email, "claims": f.Claims, "scopes": f.Scopes}
+			need, err := tx.NeedsTerms(sess.AccountID)
+			if err != nil {
+				return decision{}, err
+			}
+			if need {
+				view["terms_required"] = true
+				view["terms_account"] = identity.AccountRef(a.ID)
+			}
+			if f.Resource != "" {
+				view["resource"] = f.Resource
+			}
+			return decision{value: view}, nil
+		}
+		if req.Claims != nil {
+			if req.Allow == nil || !*req.Allow || !subset(req.Claims, f.Claims) {
+				return decision{}, identity.ErrInvalid
+			}
+			for i, name := range req.Claims {
+				if slices.Contains(req.Claims[:i], name) {
+					return decision{}, identity.ErrInvalid
+				}
+			}
+			f.Claims = req.Claims
 		}
 		return srv.complete(tx, &f, c, sess, handle, req.Allow)
 	})
@@ -364,7 +445,14 @@ func (srv *Server) complete(tx *identity.Tx, f *flow, c *client, sess *identity.
 	if allow != nil && f.Generation != connection.Generation() {
 		return decision{}, identity.ErrInvalid
 	}
-	if allow == nil && (f.has("consent") || connection.NeedsApproval(f.Claims)) {
+	need, err := tx.NeedsTerms(sess.AccountID)
+	if err != nil {
+		return decision{}, err
+	}
+	if need && allow != nil && *allow {
+		return decision{}, identity.ErrInvalid
+	}
+	if allow == nil && (need || f.Resource != "" || slices.Contains(f.Scopes, "offline_access") || f.has("consent") || connection.NeedsApproval(f.Claims)) {
 		f.Generation = connection.Generation()
 		if f.has("none") {
 			return f.callback("error", "consent_required"), nil
@@ -395,6 +483,8 @@ func (srv *Server) complete(tx *identity.Tx, f *flow, c *client, sess *identity.
 	g := grant{
 		Issuer: f.Issuer, History: f.History, Client: c.ID, Account: sess.AccountID, Sector: c.sector, Subject: sub,
 		Epoch: sess.Epoch, ClientEpoch: c.epoch, Scopes: f.Scopes, Claims: f.Claims, Generation: connection.Generation(),
+		Resource: f.Resource, ResourceVersion: f.ResourceVersion, ClientVersion: c.version,
+		Session: sess.ID, Deadline: sess.AuthTime.Add(sess.Lifetime), CheckRecovery: c.CheckRecovery,
 	}
 	record := codeRecord{
 		Grant: g, Confirmed: allow != nil, Version: c.version, Redirect: f.Redirect, Challenge: f.Challenge,
@@ -460,7 +550,14 @@ func (srv *Server) consents(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if connection.Connected {
-				results = append(results, map[string]any{"client_id": id, "client_name": live[id].Name, "claims": connection.Claims})
+				item := map[string]any{"client_id": id, "client_name": live[id].Name, "claims": connection.Claims}
+				if u := live[id].ManagementURI; u != "" {
+					item["management_uri"] = u
+				}
+				if u := live[id].SupportURI; u != "" {
+					item["support_uri"] = u
+				}
+				results = append(results, item)
 			}
 		}
 		if err := tx.Commit(); errors.Is(err, identity.ErrConflict) && retries < 2 {

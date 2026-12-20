@@ -10,6 +10,13 @@ import (
 const SessionCookie = "__Host-flint-session"
 
 type Service struct {
+	InvitationOnly, LoginAlerts bool
+	SupportURL, ManagementToken string
+	ExternalOIDC                ExternalProvider
+	Events                      EventDispatcher
+	OnProtocol                  func(string, string, bool, time.Duration)
+	OnEvent                     func(bool)
+
 	SignupPaused               bool
 	SendLimit, RecoveryReserve int
 	SendCooldown               time.Duration
@@ -33,6 +40,9 @@ type Service struct {
 }
 
 type Account struct {
+	Staff          string   `json:",omitempty"`
+	ExternalKey    string   `json:",omitempty"`
+	RecoveryCodes  []string `json:",omitempty"`
 	ID             string
 	Email          string       `json:",omitempty"`
 	Status         string       `json:",omitempty"`
@@ -117,6 +127,11 @@ func (s *Service) newSession(tx *Tx, a *Account, prior string) (string, error) {
 			}
 		}
 	}
+	if s.LoginAlerts {
+		if err := s.notifySecurity(tx, a, "login"); err != nil {
+			return "", err
+		}
+	}
 	raw, err := tx.Handle("session")
 	if err != nil {
 		return "", err
@@ -182,12 +197,13 @@ func (s *Service) Limit(ctx context.Context, group, label string) (result error)
 
 // Validate deployment ownership once, then fence stale replicas on every
 // transaction using the durable marker. History changes require an operator.
-// The original history field must be absent after upgrade. A v0.5
+// Older history fields must be absent after upgrade. A v0.5 or v0.6
 // writer then reads an empty history and cannot bind, even on restart.
 type deployment struct {
-	Issuer  string
-	History string `json:"HistoryV2"`
-	Legacy  string `json:"History,omitempty"`
+	Issuer   string
+	History  string `json:"HistoryV3"`
+	Previous string `json:"HistoryV2,omitempty"`
+	Legacy   string `json:"History,omitempty"`
 }
 
 func (s *Service) Bind(ctx context.Context) error {
@@ -214,6 +230,12 @@ func (s *Service) BindAfterRestore(ctx context.Context, previous string) error {
 		if found && d == current {
 			s.bound = tx.ops["deployment"].Version
 			return nil
+		}
+		if d.Previous != "" {
+			if d.History != "" || d.Legacy != "" {
+				return ErrUnavailable
+			}
+			d.Legacy = d.Previous
 		}
 		if found && (d.Issuer != s.Issuer || (d.History == "") == (d.Legacy == "")) || !found && previous != "" {
 			return ErrUnavailable

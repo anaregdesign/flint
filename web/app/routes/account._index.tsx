@@ -1,3 +1,4 @@
+import { AccountCenter, SupportLink } from "~/components/account/AccountCenter";
 import { useLanguage } from "~/lib/client/usecase/localization";
 import { Form, Link, useOutletContext } from "react-router";
 import { ArrowRight, BadgeCheck, Fingerprint, ShieldCheck } from "lucide-react";
@@ -22,7 +23,7 @@ export default function Overview({ actionData }: Route.ComponentProps) {
       <Link className="row" to="/account/passkeys">
         <Fingerprint size={23} />{t("Manage passkeys")} ({user.passkeys.length}) <ArrowRight size={18} />
       </Link>
-      {user.admin && <Link className="row" to="/admin"><ShieldCheck size={23} />{t("Administration")} <ArrowRight size={18} /></Link>}
+      {(user.admin || user.staff) && <Link className="row" to={user.staff ? "/admin/" + (user.staff === "support" ? "users" : user.staff) : "/admin"}><ShieldCheck size={23} />{t("Administration")} <ArrowRight size={18} /></Link>}
       <section className="stack">
         <h2>{t("Change email")}</h2>
         <p>{t("Verify with a passkey, then follow the link in your new inbox. We’ll notify your old address when it changes.")}</p>
@@ -34,12 +35,8 @@ export default function Overview({ actionData }: Route.ComponentProps) {
           <Submit pending="Verifying…">{t("Verify and send link")}</Submit>
         </Form>
       </section>
-      <section className="stack">
-        <h2>{t("Account deletion")}</h2>
-        <Link to="/account/apps">{t("Review connected apps")}</Link>
-        <p>{t("Deleting this ID ends access across apps. Check older or disconnected apps too. Export your data and transfer ownership of articles and other work first.")}</p>
-        <p>{t("Contact your {service} administrator to request deletion. Creating another account with this address will give you a new identity.")}</p>
-      </section>
+      <AccountCenter account={user.id} />
+      <SupportLink />
     </>
   );
 }

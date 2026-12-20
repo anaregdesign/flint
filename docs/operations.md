@@ -15,6 +15,13 @@ When [changing the storage deployment](flashlight.md#changing-the-storage-deploy
 
 Before first startup, stop old replicas and workers. Reconcile existing administrators, including suspended or deleted accounts, and verify current client files and ownership. Follow the [roster migration](admin-storage.md#upgrade-and-restore) and [client registry migration](integration.md#upgrade-from-a-file-only-registry). Use one isolated replica for the first startup. Allow time for a paginated scan of all account records before starting health checks. Each page has a 30-second budget. Preserve the resulting marker, client policy and revocation epochs in backups. Never mix old and new writers or downgrade in place.
 
+### Upgrade to v0.7.0
+
+1. Check the [v0.6.0 prerequisites](#upgrade-to-v060) for older installations. Drain applications and all issuer writers and workers. Back up the data, configuration, keys and independent evidence of permanent allocations and security changes. Preserve the issuer, database, history, client registrations and key material. Leave the two restore variables unset on a normal upgrade.
+2. Upgrade the server and Web bundle together. Check mail capacity and [optional configuration](configuration.md#optional-features). Verify each registered service's owner and endpoints. Review any existing custom publication as users will need to accept it at their next authorization. Existing connections subscribe to lifecycle delivery on the next code exchange.
+3. Start one isolated replica. The marker advances to HistoryV3 and the client registry to registry-v3. Verify readiness, terms, sign-in, revalidation, subject continuity and the expected client inventory. Never mix versions or downgrade in place. Use a compatible corrected build or follow [restore](#backup-and-restore).
+4. Discard earlier application sessions and restart pending sign-ins. Older codes and access tokens lack the new origin binding. Existing issuer sessions keep their deadlines. Check every replica before opening traffic. Test claimed links and live external providers separately before enabling them.
+
 ### Upgrade to v0.6.0
 
 Schedule downtime. The first successful bind upgrades the deployment marker. **Do not mix versions or downgrade in place.**
@@ -76,12 +83,12 @@ The dashboard combines [rolling counts](admin-storage.md#bounded-discovery) from
 
 ### Publish registration terms
 
-1. Open **Administration → Terms of service** at `/admin/terms`. Review the data-use notice and full terms in **Registration preview**. The standard edition ships in Japanese, English, Spanish and French. Check each translation against the service you operate, including recovery, profile defaults, claim sharing, important notices and account deletion. Operators manage the delivery of important service announcements separately.
+1. Open **Administration → Terms of service** at `/admin/terms`. Review the data-use notice and full terms in **Registration preview**. The standard edition ships in Japanese, English, Spanish and French. Check each translation against the service you operate, including recovery, profile defaults, claim sharing, important notices and account deletion. Use **Important notice** to [publish an account notice](account-center.md#important-notices). Arrange separate delivery for inactive users.
 2. To publish your own edition, choose **Customize this version** for a language. Add the operator’s name and contact details. Use plain text up to 16 KiB of UTF-8 per translation. Switch languages to edit and preview each version. The selected fallback language must have text. A missing translation displays that language from the same edition with a notice. The short data-use notice remains part of the Web UI.
 3. Choose **Verify and save** and confirm with your passkey. All languages publish together. If another administrator saved first, copy your draft, reload the editor and reconcile the changes. Check a fresh `/signup` page for the result. A failed terms lookup offers **Retry**. Check `GET /api/terms` and storage access before resuming public enrollment.
 4. Review the templates again after upgrades. The built-in terms follow the service name and Web release. Saved custom text survives upgrades and needs a manual review after a rename. **Restore standard terms** removes all custom translations after verification. Keep a copy if you may need them again.
 
-Registration displays the terms before the first confirmation email and before passkey creation. Viewing them creates no acceptance record and grants no client permissions.
+Registration displays the terms before the first confirmation email and before passkey creation. Viewing them creates no acceptance record and grants no client permissions. Publishing a custom edition requires [explicit acceptance](account-center.md#terms-decisions) for app sign-in or refresh. The issuer preserves custom editions and their acceptance history. Include both in backup and restore checks.
 
 ### Change mail settings
 
@@ -119,6 +126,8 @@ Retention settings govern eligibility for removal. They do not guarantee physica
 Monitor successful and failed login completions, rate limits, SMTP failures and pending mail age. Alert on delayed recovery delivery. Track database capacity including permanent reservations for interrupted flows. Measure the time until each application rejects a revoked test session. Keep credentials, addresses and subjects out of labels. A 60-second read limit requires each RP to enforce the [shared sign-in contract](shared-issuer.md#revocation-deadline).
 
 ## Backup and restore
+
+Use [offline checkpoints](platform.md#offline-checkpoint) to compare the fenced source with a restored copy. Reconcile staff roles, external bindings, recovery credentials, retained decisions, deletion cases and grant revocations alongside the existing evidence. Reconcile outstanding deliveries separately when changing history.
 
 1. Before production, establish independent evidence of all security changes and permanent allocations through the recovery point. Back up the encrypted Keyspace and protect its data key separately. Test recovery of that key. A new data key cannot decrypt the existing database or recover its private mailbox indexes.
 2. Stop traffic, isolate the restored cluster and fence **all** writers, including workers. Discard old requests, cursors and cached versions. Reconcile post-snapshot changes from independent records, including deletions, field removals, retired identifiers, connection and consent generations, recovery protection, credentials, suspensions, policy and key changes. A bounded audit view or an earlier snapshot cannot establish continuity. Keep the issuer offline if evidence is incomplete.

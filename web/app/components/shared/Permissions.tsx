@@ -10,14 +10,20 @@ const labels: Record<string, Message> = {
   zoneinfo: "Time zone",
 };
 
-export function Permissions({ claims }: { claims: string[] }) {
+export function Permissions({ claims, choose }: { claims: string[]; choose?: "allow" | "withdraw" }) {
   const { t } = useLanguage();
   return (
     <ul className="permissions">
       {claims.map((claim) => (
         <li key={claim}>
-          <Check size={18} aria-hidden />
-          <span>{Object.hasOwn(labels, claim) ? t(labels[claim]) : claim}</span>
+          {choose ? <label className="security-heading">
+            <input type="checkbox" name="claim" value={claim} defaultChecked={choose === "allow"} />
+            {choose === "allow" && <input type="hidden" name="requested" value={claim} />}
+            <span>{Object.hasOwn(labels, claim) ? t(labels[claim]) : claim}</span>
+          </label> : <>
+            <Check size={18} aria-hidden />
+            <span>{Object.hasOwn(labels, claim) ? t(labels[claim]) : claim}</span>
+          </>}
           <code>{claim}</code>
         </li>
       ))}

@@ -1,0 +1,27 @@
+{
+  "name": "@anaregdesign/flint",
+  "version": "0.7.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "files": ["dist", "README.md"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc --strict --target ES2023 --module NodeNext --declaration --outDir dist index.ts",
+    "test": "bun run build && node --test test.mjs"
+  },
+  "dependencies": {
+    "jose": "6",
+    "openid-client": "6"
+  },
+  "devDependencies": {
+    "@types/node": "24",
+    "typescript": "5"
+  }
+}

@@ -227,3 +227,27 @@ func TestAdmissionAndCollectorSettings(t *testing.T) {
 		env[k] = old
 	}
 }
+
+func TestPlatformSettings(t *testing.T) {
+	env := runtimeEnv(t)
+	read := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+	for k, v := range map[string]string{
+		"FLINT_LOGIN_ALERTS": "yes", "FLINT_INVITATION_ONLY": "1", "FLINT_SUPPORT_URL": "http://example.com",
+		"FLINT_MANAGEMENT_TOKEN_FILE": env["FLINT_OPERATOR_TOKEN_FILE"],
+		"FLINT_EXTERNAL_OIDC_FILE":    runtimeFile(t, ""), "FLINT_RESTORE_CHECKPOINT_FILE": env["FLINT_OPERATOR_TOKEN_FILE"],
+	} {
+		env[k] = v
+		if _, err := runtimeSettings(nil, read); err == nil || !strings.Contains(err.Error(), k) {
+			t.Fatal(k, err)
+		}
+		delete(env, k)
+	}
+	env["FLINT_MANAGEMENT_TOKEN_FILE"] = runtimeFile(t, base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{4}, 32)))
+	env["FLINT_LOGIN_ALERTS"] = "true"
+	env["FLINT_INVITATION_ONLY"] = "true"
+	env["FLINT_SUPPORT_URL"] = "https://example.com/help"
+	c, err := runtimeSettings(nil, read)
+	if err != nil || !c.LoginAlerts || !c.InvitationOnly || c.SupportURL == "" || c.ManagementToken == "" {
+		t.Fatal("platform config", err)
+	}
+}

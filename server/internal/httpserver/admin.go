@@ -65,7 +65,7 @@ func auditAction(action string, client bool) string {
 		return "client-change"
 	}
 	switch action {
-	case "promote", "demote", "suspend", "reinstate", "delete", "revoke-session", "revoke-all", "remove-key", "withdraw", "cancel-recovery", "retry-mail":
+	case "set-staff", "promote", "demote", "suspend", "reinstate", "delete", "revoke-session", "revoke-all", "remove-key", "withdraw", "cancel-recovery", "retry-mail":
 		return action
 	}
 	return "admin-change"
@@ -146,7 +146,19 @@ func (h *server) admin(w http.ResponseWriter, r *http.Request) {
 	for range 4 {
 		tx := h.s.Begin(ctx)
 		var admin *identity.Admin
-		admin, err = h.s.Admin(tx, cookie(r))
+		permission := ""
+		switch {
+		case clients:
+			permission = "clients"
+		case !write && r.URL.Path == "/api/admin/read":
+			switch read.View {
+			case "users", "user", "sessions", "consents":
+				permission = "support"
+			case "audit":
+				permission = "audit"
+			}
+		}
+		admin, err = h.s.AdminFor(tx, cookie(r), permission)
 		if err != nil {
 			var denied *identity.RoleDenied
 			if errors.As(err, &denied) {

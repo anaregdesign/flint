@@ -14,11 +14,12 @@ COPY server/go.mod server/go.sum ./
 RUN go mod download && go mod verify
 COPY server/ ./
 ARG TARGETOS TARGETARCH
-RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/flint ./cmd/flint
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/flint ./cmd/flint-checkpoint
 
 FROM scratch
 COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=server /out/flint /flint
+COPY --from=server /out/flint-checkpoint /flint-checkpoint
 COPY --from=ui /src/build/client /web
 USER 65532:65532
 EXPOSE 8443

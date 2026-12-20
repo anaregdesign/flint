@@ -50,7 +50,7 @@ export default function Administration({ loaderData }: Route.ComponentProps) {
           <button className="plain menu" type="button" aria-controls="admin-nav" aria-expanded={open}
             onClick={() => setOpen(!open)}>{t("Menu")}<ChevronDown size={17} /></button>
           <nav id="admin-nav" className={open ? "expanded" : ""} aria-label={t("Administration")}>
-            {navigation.map(([path, title, Icon]) => (
+            {navigation.filter(([path]) => !loaderData.staff || (loaderData.staff === "support" ? path === "users" : loaderData.staff === path)).map(([path, title, Icon]) => (
               <NavLink key={path} to={path || "."} end={!path} onClick={() => setOpen(false)}>
                 <Icon size={18} aria-hidden />
                 {title ? t(title) : path === "terms" ? termsText(language).title : mailText(language).title}

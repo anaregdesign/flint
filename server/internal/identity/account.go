@@ -29,6 +29,8 @@ func WithoutRetiredClaim(names []string) []string {
 
 // Self is the browser projection. Never serialize credential material or grants.
 type Self struct {
+	Staff          string              `json:"staff,omitempty"`
+	HasAvatar      bool                `json:"has_avatar,omitempty"`
 	ID             string              `json:"id"`
 	Email          string              `json:"email"`
 	Admin          bool                `json:"admin"`
@@ -64,8 +66,11 @@ func (s *Service) readSelf(ctx context.Context, raw string) (Self, error) {
 	if err != nil {
 		return Self{}, err
 	}
-	self := Self{ID: a.ID, Email: a.Email, Admin: a.Admin, RecoveryLocked: a.Admin || a.RecoveryLocked,
+	self := Self{ID: a.ID, Staff: a.Staff, Email: a.Email, Admin: a.Admin, RecoveryLocked: a.Admin || a.RecoveryLocked,
 		AvatarSeed: s.avatarSeed(a.ID), Profile: map[string]string{}}
+	if self.HasAvatar, err = tx.Get(Key("avatar", a.ID), nil); err != nil {
+		return Self{}, err
+	}
 	for _, k := range a.Keys {
 		item := map[string]string{"id": k.ID}
 		if k.Label != "" {
@@ -175,6 +180,10 @@ func saveProfile(tx *Tx, key string, profile map[string]string) error {
 }
 
 func (s *Service) Withdraw(ctx context.Context, raw, clientID string) error {
+	return s.WithdrawClaims(ctx, raw, clientID, nil)
+}
+
+func (s *Service) WithdrawClaims(ctx context.Context, raw, clientID string, claims []string) error {
 	if clientID == "" || len(clientID) > 512 {
 		return ErrInvalid
 	}
@@ -183,7 +192,7 @@ func (s *Service) Withdraw(ctx context.Context, raw, clientID string) error {
 	if err != nil {
 		return err
 	}
-	if err = tx.WithdrawConsent(a.ID, clientID); err != nil {
+	if err = tx.withdrawClaims(a.ID, clientID, claims); err != nil {
 		return err
 	}
 	if err = tx.Audit(a.ID, a.ID, "withdraw"); err != nil {

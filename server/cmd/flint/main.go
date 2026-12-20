@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/tls"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/anaregdesign/flint/server/internal/config"
+	"github.com/anaregdesign/flint/server/internal/externaloidc"
 	"github.com/anaregdesign/flint/server/internal/flashlightstore"
 	"github.com/anaregdesign/flint/server/internal/httpserver"
 	"github.com/anaregdesign/flint/server/internal/identity"
@@ -34,6 +36,13 @@ func run() error {
 	c, err := config.LoadRuntime()
 	if err != nil {
 		return err
+	}
+	var provider identity.ExternalProvider
+	if len(c.ExternalConfig) > 0 {
+		provider, err = externaloidc.New(c.ExternalConfig, c.Issuer)
+		if err != nil {
+			return errors.New("invalid FLINT_EXTERNAL_OIDC_FILE")
+		}
 	}
 	sender, err := mail.New(c)
 	if err != nil {
@@ -65,7 +74,9 @@ func run() error {
 	}
 	privacy := sha256.Sum256(append([]byte("flint:mailbox:"), c.DataKey...))
 	s := &identity.Service{
-		DefaultSMTP:  sender.Defaults(),
+		DefaultSMTP: sender.Defaults(),
+		SupportURL:  c.SupportURL, ExternalOIDC: provider, ManagementToken: c.ManagementToken,
+		InvitationOnly: c.InvitationOnly, LoginAlerts: c.LoginAlerts,
 		SignupPaused: c.SignupPaused, SendLimit: c.SendLimit, RecoveryReserve: c.RecoveryReserve, SendCooldown: c.SendCooldown,
 		Store: sealed, Issuer: c.Issuer, History: c.History, DefaultDisplayName: c.RPName, Now: time.Now, PrivacyKey: privacy[:], Auth: auth,
 		Idle: c.SessionIdleTimeout, Lifetime: c.SessionMaxLifetime, CodeTTL: c.CodeTTL, FlowTTL: c.FlowTTL,
@@ -73,6 +84,16 @@ func run() error {
 		ChallengeTTL: c.ChallengeTTL, ProofTTL: c.ProofTTL, AuditTTL: c.AuditTTL, ReceiptTTL: c.ReceiptTTL,
 		NotificationTTL: c.NotificationTTL, RetryInterval: c.RetryInterval, RateWindow: c.RateWindow,
 		RateLimit: c.RateLimit, MaxKeys: c.MaxKeys,
+	}
+	if c.RestoreCheckpoint != "" {
+		observed, e := identity.Checkpoint(ctx, sealed, c.DataKey)
+		if e != nil || !hmac.Equal([]byte(c.RestoreCheckpoint), []byte(observed)) {
+			return errors.New("restore checkpoint mismatch")
+		}
+		cancel()
+		var stopSetup context.CancelFunc
+		setup, stopSetup = context.WithTimeout(ctx, 30*time.Second)
+		defer stopSetup()
 	}
 	if err = s.BindAfterRestore(setup, c.PreviousHistory); err != nil {
 		return errors.New("issuer or history binding failed")

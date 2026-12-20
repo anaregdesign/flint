@@ -9,7 +9,7 @@ lake env lean -DwarningAsError=true Verify.lean
 lake env leanchecker -v Flint
 ```
 
-The [CI workflow](../.github/workflows/verify.yml) runs these checks for pull requests and pushes to main. The second command audits the imported modules and theorem dependencies, resolves the theorem references below and checks the reviewed Git blob IDs of the [external specification](external-specification.md) and all eight normative sections. The third command replays each Flint module's compiled declarations in the Lean kernel using its imports.
+The [CI workflow](../.github/workflows/verify.yml) runs these checks for pull requests and pushes to main. The second command audits the imported modules and theorem dependencies, resolves the theorem references below and checks the reviewed Git blob IDs of the [external specification](external-specification.md) and all reviewed normative sections. The third command replays each Flint module's compiled declarations in the Lean kernel using its imports.
 
 When changing the contract, first try to reproduce the ambiguous or conflicting case in the model. Check both successful and rejected paths. Review the model, examples and table together, then update the ID in [Verify.lean](../formal/Verify.lean) with `git hash-object ../docs/external-specification.md` from `formal/`. Run `lake clean` and repeat the checks above. A matching hash records the reviewed text. Neither the hash nor kernel replay can establish that a natural-language requirement was translated correctly.
 
@@ -184,11 +184,54 @@ The model assumes one decoded connection per issuer, account and client, accurat
 
 The model assumes validated WebAuthn, eligibility of operator evidence, a guarded account snapshot and correctly computed session deadlines. Check private key labels and dates, protected recovery issuance and delivery, session cursor scope, stale races, overflow and actual storage budgets separately.
 
+### [Access options](access-options.md) · [AccessOptions.lean](../formal/Flint/AccessOptions.lean)
+
+| Guarantee | Lean theorems |
+| --- | --- |
+| Invitation-only signup requires an invitation and yields a pending ordinary account | `AccessOptions.invitation_gate` |
+| An offline code must match the current ordinary, active, unprotected account and address. Redemption removes the code from the usable set | `AccessOptions.redemption_policy`, `AccessOptions.single_use` |
+| Linking requires fresh passkey evidence, a verified provider identity and an unused mapping. External sign-in checks both directions and has at most one owner | `AccessOptions.explicit_link`, `AccessOptions.exact_login`, `AccessOptions.unique_owner` |
+| Clearing access options prevents both login and recovery through the retired credentials | `AccessOptions.retired_denied` |
+
+The model assumes a validated invitation, a guarded account and reverse lookup, distinct code digests and a verified provider callback. Check actual TLS, issuer discovery, provider assertions, browser state, delivery and guarded persistence separately. Offline redemption authorizes only a replacement ceremony.
+
+### [Account center](account-center.md) · [Center.lean](../formal/Flint/Center.lean)
+
+| Rule | Lean theorems |
+| --- | --- |
+| Acceptance requires the matching account, edition and available translation. A later custom edition requires another decision | `Center.acceptance_binding`, `Center.reaccept` |
+| Closure requires issuer deletion, the current version and confirmed service outcomes. A fresh exchange reopens its own review | `Center.completion`, `Center.reopened`, `Center.review_isolation` |
+| Selective withdrawal keeps the other permissions but retires the earlier token’s personal disclosure | `Center.exact_withdrawal`, `Center.stale_permissions` |
+
+The adapter supplies validated session and passkey evidence, translation membership, a distinct edition version and all known services under guarded reads. The model cannot establish that external services completed their work or that the administrator notified the requester. See the [account center checks](../server/internal/identity/center_test.go).
+
+### [OAuth grants and logout](oauth.md) · [OAuth.lean](../formal/Flint/OAuth.lean)
+
+| Guarantee | Lean theorems |
+| --- | --- |
+| A terms decision, API access or offline access blocks silent session reuse. An API grant cannot disclose a subject or personal fields through UserInfo | `Session.explicit_approval`, `UserInfo.api_excluded` |
+| Introspection of a family access token requires its authenticated confidential audience and live deadlines. Recovery status requires the original and live first-party approval for a UserInfo grant | `OAuth.only_audience`, `OAuth.recovery_check` |
+| A rotation preserves the audience, scopes and deadline. The shared version and new handles commit together and a stale rotation cannot commit again | `OAuth.rotation`, `OAuth.atomic_rotation` |
+| Replay of a rotated handle before expiry retires the family. An absent family or ended session blocks refresh and introspection. A trace exercises the intended audience and a rejected one | `OAuth.replay_revokes`, `OAuth.revoked_stays_dead`, `OAuth.end_session`, `OAuth.example_trace` |
+
+The family model assumes verified opaque handle lookup, a unique lineage, current account and client policy evidence, an exact target and serialized guards. The model projects rotation onto one family key and the two issued handles. Check the remaining operations and receipt, registration validation, consent subset, browser confirmation, signature verification, redirects, event transport and API authorization independently. [Protocol tests](../server/internal/oidc/oauth_test.go) and the [Go client test](../server/internal/oidc/sdk_test.go) exercise real HTTP handlers with in-memory storage and seeded authentication. These tests do not qualify native app links, physical browsers or delivery to a production service.
+
+
+### [Service operations](platform.md) · [Platform.lean](../formal/Flint/Platform.lean)
+
+| Guarantee | Lean theorems |
+| --- | --- |
+| A delegated actor needs the exact role and protection. A delegated write requires the client role and fresh evidence. Reassignment rejects the old epoch | `Platform.delegated_scope`, `Platform.delegated_write`, `Platform.retired` |
+| A prepared delivery requires the current history, live deadline, enabled recipient and original destination. A configured restore comparison requires the previous history option and equal digests | `Platform.bound_delivery`, `Platform.checked_restore` |
+
+The model assumes an authentic session, validated role and proof inputs, accurate timestamps, trusted destination digests and a fenced database. Check lease races, TLS, HMAC inputs, backup custody, revocation propagation and application behavior in the implementation and deployment.
+
 ## Implementation checks
 
 [Issue #12](https://github.com/anaregdesign/flint/issues/12) links the implementation order and acceptance criteria. [Local checks](../README.md#local-checks) mirror the two CI workflows. Lean checks the model. The following tests exercise selected implementation paths.
 
-- **Shared issuer** · [Two HTTPS applications](../server/internal/identity/shared_issuer_test.go) use separate clients, local records and a real authorization code exchange against a test issuer. The driver validates the callback and signed ID token. It checks separate names, explicit joining, local restrictions, leaving, recovery, loss, suspension, deletion with an offline endpoint, non-reassignment and disconnect. [RP tests](../server/examples/relyingparty/session_test.go) inject delayed, stale and malformed evidence. The tests use simulated WebAuthn, mail and storage. An endpoint restart with retained state models an unavailable service.
+- **Service integration** · [Outbox and delegation](../server/internal/identity/events_test.go) exercise retries, changed destinations, role replacement and checkpoints. [HTTP tests](../server/internal/httpserver/platform_test.go) check upload validation and private management access. [TypeScript tests](../sdk/typescript/test.mjs) use a simulated provider. [Alternative access](../server/internal/identity/access_test.go) covers explicit linking, recovery and invitations. [Compose](../scripts/compose-smoke.sh) compares two reads of the same stopped deployment. An independent production restore remains an operator check.
+- **Shared issuer** · [Two HTTPS applications](../server/internal/identity/shared_issuer_test.go) use separate clients, local records and a real authorization code exchange against a test issuer. The driver validates the callback and signed ID token. It checks separate names, explicit joining, local restrictions, leaving, recovery, loss, suspension, deletion with an offline endpoint, non-reassignment and disconnect. [RP tests](../server/client/session_test.go) inject delayed, stale and malformed evidence. The tests use simulated WebAuthn, mail and storage. An endpoint restart with retained state models an unavailable service.
 - **Connections and personal security** · [OIDC tests](../server/internal/oidc/connections_test.go) cover first-party consent, withdrawal, reconnection, stale authority, unversioned tokens and browser binding. [Session and key tests](../server/internal/identity/security_test.go) and [HTTP tests](../server/internal/httpserver/self_test.go) exercise session pages, proof binding, locked recovery, notifications and revocation. [Browser journeys](../web/e2e/integrated.spec.ts) cover passkeys, protection, sessions and app disconnect with the running issuer.
 - **Operational boundaries** · [Admission tests](../server/internal/identity/admission_test.go) exercise pause, contention, cooldown, independent budgets and ambiguous commits. [Upgrade](../server/internal/identity/upgrade_test.go) and [restore](../server/internal/identity/restore_test.go) use an in-memory store. Restore assumes complete independent evidence and tests reconciliation of selected changes. Real backup custody, evidence completeness, cluster isolation and storage recovery are operator checks.
 - **Go** · [Configuration](../server/internal/config/runtime_test.go), [lifecycle](../server/internal/identity/lifecycle_test.go), [transactions](../server/internal/identity/store_test.go), [HTTP boundary](../server/internal/httpserver/server_test.go) and [OIDC](../server/internal/oidc/server_test.go) Fake clocks, isolated state and injected uncertain outcomes cover exact expiry, contention, history fencing, revocation and key policy.

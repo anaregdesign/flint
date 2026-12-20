@@ -27,10 +27,10 @@ export function pathWithFlow(path: string, flow: string | null) {
 }
 
 // Only the issuer may supply a callback. Never derive it from browser input.
-async function continueAtApp(flow: string, signal: AbortSignal, allow?: boolean) {
+async function continueAtApp(flow: string, signal: AbortSignal, allow?: boolean, claims?: FormDataEntryValue[]) {
   const data = allow === undefined
     ? await api("resume", signal, { flow })
-    : await api("consent", signal, { flow, allow });
+    : await api("consent", signal, { flow, allow, claims });
   return redirectDocument(callbackTarget(text(data.redirect)));
 }
 
@@ -49,10 +49,13 @@ export async function appContext({ url, request }: { url: URL; request: Request 
 }
 
 export async function consent(request: Request, flow: string | null) {
-  const answer = (await request.formData()).get("answer");
+  const form = await request.formData();
+  const answer = form.get("answer");
   if (!flow || (answer !== "allow" && answer !== "deny")) return { error: restart } satisfies Feedback;
   try {
-    return await continueAtApp(flow, request.signal, answer === "allow");
+    const choice = form.getAll("claim");
+    const partial = answer === "allow" && choice.length !== form.getAll("requested").length;
+    return await continueAtApp(flow, request.signal, answer === "allow", partial ? choice : undefined);
   } catch (error) {
     return failure(error, restart);
   }

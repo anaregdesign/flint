@@ -73,7 +73,7 @@ func (s *Service) Terms(tx *Tx) (TermsView, error) {
 }
 
 func (a *Admin) SetTerms(change TermsView) (TermsView, error) {
-	if !a.canChange {
+	if !a.canChange || a.staff != "" {
 		return TermsView{}, ErrForbidden
 	}
 	a.canChange = false
@@ -88,9 +88,15 @@ func (a *Admin) SetTerms(change TermsView) (TermsView, error) {
 	if change.Version != previous.Version {
 		return TermsView{}, ErrConflict
 	}
+	if err = a.tx.archive(previous); err != nil {
+		return TermsView{}, err
+	}
 	// Reset also gets a fresh revision. A form from before the first
 	// publication must never become valid again after a reset.
 	next := termsRecord{Terms: change.Terms, Revision: Random()}
+	if err = a.tx.archive(s.termsView(next)); err != nil {
+		return TermsView{}, err
+	}
 	if err = a.tx.Put(termsKey, next, time.Time{}); err != nil {
 		return TermsView{}, err
 	}

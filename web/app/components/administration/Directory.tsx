@@ -2,13 +2,14 @@ import { Form, Link } from "react-router";
 import { ArrowUpRight, Search } from "lucide-react";
 import { Submit } from "~/components/shared/Submit";
 import { useLanguage } from "~/lib/client/usecase/localization";
+import { staffLabel } from "~/lib/client/usecase/accessText";
 import type { directory } from "~/lib/client/usecase/administration";
 import { Pager } from "../shared/Pager";
 
 type Props = { data: Awaited<ReturnType<typeof directory>>; administrators?: boolean };
 
 export function Directory({ data, administrators }: Props) {
-  const { t, pageTitle } = useLanguage();
+  const { t, pageTitle, language } = useLanguage();
   const title = t(administrators ? "Administrators" : "Users");
   return (
     <>
@@ -39,7 +40,7 @@ export function Directory({ data, administrators }: Props) {
       <div>{data.items.map(user =>
         <Link key={user.id} className="admin-row" to={"/admin/users/" + encodeURIComponent(user.id)}>
           <div className="long"><bdi>{user.email}</bdi><code>{user.id}</code></div>
-          <small>{t(user.admin ? "Administrator" : "User")}</small>
+          <small>{t(user.admin ? "Administrator" : "User")}{user.staff && <> · {staffLabel(user.staff, language)}</>}</small>
           <span className={user.active ? "good" : "danger"}>{t(user.active ? "Active" : "Suspended")}</span>
           <ArrowUpRight size={18} />
         </Link>)}</div>

@@ -1,10 +1,12 @@
 # Flint
 
-Flint is a self-hosted OpenID Connect Provider for server-side Web applications. A blog and a social network can share sign-in and a pairwise subject within one approved sector. Clients in other sectors see independent identifiers. Each issuer controls its own accounts, passkeys and keys.
+Flint is a self-hosted OpenID Connect Provider for server-side Web applications and native clients. A blog and a social network can share sign-in and a pairwise subject within one approved sector. Clients in other sectors see independent identifiers. Each issuer controls its own accounts, passkeys and keys.
 
 The Go server and React Router UI run together on one HTTPS origin. Flint uses Flashlight for shared state. The initial implementation is for local development. [Production enrollment](docs/operations.md#before-launch) has separate acceptance checks. `id.anareg.design` is a provisional choice for Anareg.
 
 For [shared sign-in](docs/shared-issuer.md), start each application with its own client and `scope=openid`. Sign-in leaves membership, publication rights and public names to the application. Users can [review connected apps](docs/connections.md), withdraw claim sharing, disconnect one service and [manage sessions and lost passkeys](docs/self-service.md). The [Go application example](server/examples/relyingparty/) illustrates the revalidation needed for revocation to reach local sessions.
+
+The [Go and TypeScript SDKs](docs/clients.md) cover sign-in, linking existing members and logout. The [account center](docs/account-center.md) includes service links, acceptance history, a personal download and deletion requests. Use [access options](docs/access-options.md) for invitations, recovery codes and external OIDC. See [OAuth](docs/oauth.md) for API access and [operations](docs/platform.md) for lifecycle delivery, staff permissions and restore checks.
 
 ## Try it locally
 
@@ -34,11 +36,11 @@ Review the [registration terms](docs/operations.md#publish-registration-terms) i
 The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. Pull an exact version with Docker.
 
 ```sh
-docker pull ghcr.io/anaregdesign/flint:v0.6.0
-docker buildx imagetools inspect ghcr.io/anaregdesign/flint:v0.6.0
+docker pull ghcr.io/anaregdesign/flint:v0.7.0
+docker buildx imagetools inspect ghcr.io/anaregdesign/flint:v0.7.0
 ```
 
-Read the [v0.6.0 upgrade notes](docs/operations.md#upgrade-to-v060) before updating an existing issuer. Use the index digest from the inspection output for a [Kubernetes deployment](deploy/kubernetes/README.md). The disposable Compose fixture uses a separate `:local` image. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.
+Read the [v0.7.0 upgrade notes](docs/operations.md#upgrade-to-v070) before updating an existing issuer. Use the index digest from the inspection output for a [Kubernetes deployment](deploy/kubernetes/README.md). The disposable Compose fixture uses a separate `:local` image. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.
 
 ## Guides
 
@@ -57,6 +59,7 @@ Use the Go version in [go.mod](server/go.mod), Elan for [Lean](formal/lean-toolc
 (cd server && go mod tidy -diff && go mod verify && go vet ./... && go test -race ./... && go build ./...)
 (cd formal && lake build && lake env lean -DwarningAsError=true Verify.lean && lake env leanchecker -v Flint)
 (cd web && bun install --frozen-lockfile && bun run typecheck && bun run build && bunx playwright install chromium && bun run e2e && bun run e2e:integrated)
+(cd sdk/typescript && bun install --frozen-lockfile && bun run test)
 bun test deploy/kubernetes/manifest.test.ts
 FLINT_TEST_FLASHLIGHT_OTHER_DATABASE=isolation-test scripts/flashlight-test.sh
 FLINT_FLASHLIGHT_DATABASE=identity/ci scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh

@@ -14,6 +14,7 @@ import (
 // A grant binds the next step to the exact account incarnation observed at
 // issue. Only pending email changes need the proposed address itself.
 type grant struct {
+	Invited                                               bool `json:",omitempty"`
 	Purpose, History, Account, Revision, Address, Session string
 	Expires                                               time.Time
 }
@@ -92,6 +93,9 @@ func (s *Service) pending(tx *Tx, email string, admin bool, expires time.Time) (
 // RequestLink queues a generic response for public signup and recovery.
 // A new link does not grant the caller ownership of an email address.
 func (s *Service) RequestLink(ctx context.Context, purpose, email, raw, proof string) error {
+	if purpose == "signup" && s.InvitationOnly {
+		return ErrForbidden
+	}
 	email, err := address(email)
 	if err != nil {
 		return err
@@ -186,7 +190,7 @@ func (s *Service) Verify(ctx context.Context, purpose, token string) (string, er
 			return "", err
 		}
 	case "signup", "recovery":
-		if (purpose == "signup" && a.Status != "pending") || (purpose == "recovery" && (a.Status != "active" || a.recoveryPurpose() != "recovery")) {
+		if (purpose == "signup" && (a.Status != "pending" || s.InvitationOnly && !g.Invited)) || (purpose == "recovery" && (a.Status != "active" || a.recoveryPurpose() != "recovery")) {
 			return "", ErrUnauthorized
 		}
 		g.Expires = s.Now().Add(s.GrantTTL)
@@ -339,7 +343,7 @@ func (s *Service) enrollment(tx *Tx, k, mode string) (*grant, *Account, error) {
 		}
 		expected = "bootstrap"
 	}
-	if g.Purpose != expected || (mode == "signup" && a.Status != "pending") || (mode == "recovery" && a.Status != "active") {
+	if g.Purpose != expected || (mode == "signup" && (a.Status != "pending" || !a.Admin && s.InvitationOnly && !g.Invited)) || (mode == "recovery" && a.Status != "active") {
 		return nil, nil, ErrUnauthorized
 	}
 	return g, a, nil
@@ -460,6 +464,9 @@ func (s *Service) register(tx *Tx, a *Account, mode string, cred Credential) err
 	case "recovery":
 		if a.Epoch == ^uint64(0) {
 			return ErrInvalid
+		}
+		if err := tx.ClearAccessOptions(a); err != nil {
+			return err
 		}
 		a.Keys = nil
 		a.Epoch++

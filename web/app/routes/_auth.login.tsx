@@ -1,3 +1,4 @@
+import { LoginOptions } from "~/components/authentication/AccessOptions";
 import { useLanguage } from "~/lib/client/usecase/localization";
 import { Form, Link, useSearchParams } from "react-router";
 import { ArrowUpRight, Fingerprint } from "lucide-react";
@@ -32,6 +33,7 @@ export default function Login({ loaderData, actionData }: Route.ComponentProps) 
         <Notice feedback={actionData} />
         <Submit pending="Waiting for your passkey…"><Fingerprint size={23} />{t("Sign in with a passkey")}</Submit>
       </Form>
+      <LoginOptions />
       <Link className="button secondary" to={pathWithFlow("/signup", flow)}>
         {t("Create an account")} <ArrowUpRight size={18} />
       </Link>

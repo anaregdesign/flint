@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 
@@ -113,6 +114,44 @@ test("setup sends the issuer Origin without a Referer", { tag: "@issuer-origin" 
   expect(await response.request().headerValue("referer")).toBeNull();
 });
 
+test("access options issue offline codes once and replace a missing passkey", async ({ page }) => {
+  test.setTimeout(45_000);
+  const device = await authenticator(page);
+  const email = `offline-${randomBytes(8).toString("hex")}@example.org`;
+  const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await page.goto("/signup");
+  await page.getByLabel("Email address").fill(email);
+  await click("Send confirmation link");
+  await expect(page.getByRole("heading", { name: "Check your inbox" })).toBeVisible();
+  await openMail(page, "signup");
+  await click("Confirm email");
+  await click("Create passkey");
+  await page.getByRole("link", { name: "Continue to sign in" }).click();
+  await click("Sign in with a passkey");
+  await page.getByRole("link", { name: "Passkeys", exact: true }).click();
+  await click("Generate new codes");
+  const displayed = page.locator("section").filter({ hasText: "Recovery codes" }).locator("code");
+  await expect(displayed).toHaveCount(8);
+  const code = await displayed.first().innerText();
+  await click("I’ve saved my codes");
+  await expect(displayed).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText(/Unused codes/)).toContainText("8");
+  await expect(displayed).toHaveCount(0);
+  await page.context().clearCookies();
+  await device.clear();
+  await page.goto("/recovery");
+  await page.locator("summary").filter({ hasText: "Use a recovery code" }).click();
+  await page.locator("input[name=address]").fill(email);
+  await page.locator("input[name=code]").fill(code);
+  await click("Use a recovery code");
+  await click("Create passkey");
+  await expect(page).toHaveURL("/login");
+  await click("Sign in with a passkey");
+  await page.getByRole("link", { name: "Passkeys", exact: true }).click();
+  await expect(page.getByText(/Unused codes/)).toContainText("0");
+});
+
 test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({ page, request }) => {
   test.setTimeout(90_000);
   const csp: string[] = [];
@@ -190,6 +229,19 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   await follow("Profile");
   const icon = page.getByRole("img", { name: "Default profile icon" });
   const avatar = await icon.evaluate(node => node.outerHTML);
+  const image = await page.evaluate(() => {
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = 64;
+    return tile.toDataURL().split(",")[1];
+  });
+  await page.getByLabel("Upload profile icon").setInputFiles({
+    name: "icon.png", mimeType: "image/png", buffer: Buffer.from(image, "base64"),
+  });
+  await expect(page.getByRole("img", { name: "Upload profile icon" })).toBeVisible();
+  expect((await page.request.get("/api/avatar")).headers()["content-type"]).toBe("image/png");
+  await click("Remove uploaded icon");
+  await expect(page.getByRole("img", { name: "Upload profile icon" })).toHaveCount(0);
+  expect((await page.request.get("/api/avatar")).status()).toBe(404);
   const locale = page.getByRole("combobox", { name: "Language tag" });
   const timeZone = page.getByRole("combobox", { name: "Time zone" });
   await expect(locale).toHaveValue("de-DE");
@@ -310,7 +362,7 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
 test.describe("administrator", () => {
   test.use({ locale: "ja-JP", timezoneId: "Asia/Tokyo" });
 
-  test("Japanese setup, independent user, protected administration and navigation", async ({ browser, page, baseURL }, testInfo) => {
+  test("Japanese setup, independent user, protected administration and navigation", async ({ browser, page, baseURL, request }, testInfo) => {
     test.setTimeout(90_000);
     const target = await browser.newPage({ baseURL, ignoreHTTPSErrors: true, locale: "en-US" });
     await authenticator(target);
@@ -399,6 +451,9 @@ test.describe("administrator", () => {
       await create.getByLabel("Client name", { exact: true }).fill("Notes test");
       await create.getByLabel("HTTPS callback URLs, one per line").fill("https://notes.localhost:48572/callback");
       await create.getByLabel("Sector owner").fill("notes");
+      await create.getByText("Service settings").click();
+      await create.getByLabel("Support URL").fill("https://notes.localhost:48572/help");
+      await create.getByLabel("Allow rotating refresh tokens").check();
       await create.getByRole("checkbox", { name: "profile" }).check();
       await create.getByRole("checkbox", { name: "nickname" }).check();
       await create.getByRole("checkbox", { name: /I verified control/ }).check();
@@ -412,6 +467,9 @@ test.describe("administrator", () => {
       await page.getByText("Notes test", { exact: true }).click();
       const entry = page.locator("details").filter({ has: page.getByText("Notes test", { exact: true }) });
       await entry.getByText("Edit registration", { exact: true }).click();
+      await entry.getByText("Service settings").click();
+      await expect(entry.getByLabel("Support URL")).toHaveValue("https://notes.localhost:48572/help");
+      await expect(entry.getByLabel("Allow rotating refresh tokens")).toBeChecked();
       await entry.getByLabel("Client name", { exact: true }).fill("Updated test");
       await entry.getByRole("checkbox", { name: /I verified control/ }).check();
       await click("Verify and save");
@@ -583,6 +641,22 @@ test.describe("administrator", () => {
       await expect(publicTerms).toHaveAttribute("lang", "ja");
       await expect(publicTerms).toHaveText(japanese);
       await target.locator("select[data-language]").selectOption("en");
+      await test.step("App approval requires the published edition and supports narrower sharing", async () => {
+        await target.goto("/login");
+        await target.getByRole("button", { name: "Sign in with a passkey" }).click();
+        await expect(target.getByText(address)).toBeVisible();
+        const flow = await startAuthorization(target, "openid email", "consent");
+        const allow = target.getByRole("button", { name: "Allow and continue" });
+        await expect(allow).toBeDisabled();
+        await expect(target.getByRole("region")).toHaveText(english);
+        await target.getByRole("button", { name: "I accept these terms" }).click();
+        await target.getByRole("checkbox", { name: "Email address" }).uncheck();
+        await allow.click();
+        const signedIn = await redeem(target, request, flow);
+        expect((await (await signedIn.info()).json()).email).toBeUndefined();
+        await target.context().clearCookies();
+        await target.goto("/signup");
+      });
       await page.getByText("Restore standard terms", { exact: true }).click();
       await click("Verify and restore");
       await expect(page.getByRole("button", { name: "Customize this version" })).toBeVisible();
@@ -599,6 +673,33 @@ test.describe("administrator", () => {
       await expect(target).toHaveTitle("Sign in · 月明かり ID");
       await target.getByRole("button", { name: "Sign in with a passkey" }).click();
       await expect(target.getByText(address)).toBeVisible();
+
+      await test.step("The member can read the retired edition and export a copy of their account", async () => {
+        await target.locator("summary").filter({ hasText: "Terms accepted" }).click();
+        await expect(target.getByText(english)).toBeVisible();
+        const pendingDownload = target.waitForEvent("download");
+        await target.getByRole("button", { name: "Download account data" }).click();
+        const download = await pendingDownload;
+        expect(download.suggestedFilename()).toBe("account.json");
+        const data = JSON.parse(await readFile(await download.path(), "utf8"));
+        expect(data).toMatchObject({
+          email: address, accepted: [{ language: "en" }], services: [{ client_id: "journal", connected: true }],
+        });
+        expect(data.passkeys[0]).not.toHaveProperty("id");
+      });
+      await test.step("Deletion requests preserve access and show administrative follow-up", async () => {
+        await target.getByRole("checkbox", { name: /ready for an administrator/ }).check();
+        await target.getByRole("button", { name: "Request deletion" }).click();
+        await expect(target.getByText(/journal · Pending/)).toBeVisible();
+        await page.goto("/admin/users");
+        await page.locator("summary").filter({ hasText: "Deletion requests" }).click();
+        await page.getByRole("combobox", { name: "journal" }).selectOption("follow-up");
+        await click("Verify and update");
+        await expect(page.getByRole("status")).toContainText("Change saved.");
+        await target.reload();
+        await expect(target.getByText(/journal · Follow-up required/)).toBeVisible();
+        await expect(target.getByText(address)).toBeVisible();
+      });
     } finally {
       await target.close();
     }
