@@ -121,6 +121,12 @@ export async function manageConnection(request: Request): Promise<Feedback> {
       await api("disconnect", signal, { client_id, proof });
       return { message: "App disconnected." };
     }
+    if (form.get("action") === "withdraw-claims") {
+      const claims = form.getAll("claim");
+      if (!claims.length) return { error: "Check the selected item and entered values, then try again." };
+      await api("withdraw-claims", signal, { client_id, claims });
+      return { message: "Change saved." };
+    }
     if (form.get("action") !== "withdraw") return { error: "Check the selected item and entered values, then try again." };
     await api("withdraw", signal, { client_id });
     return { message: "Access to your personal details has been withdrawn." };

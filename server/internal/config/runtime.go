@@ -20,6 +20,10 @@ import (
 // Runtime is the complete deployment input. Secret material is read through
 // file references so rotating it never requires an image rebuild.
 type Runtime struct {
+	RestoreCheckpoint           string
+	InvitationOnly, LoginAlerts bool
+	SupportURL, ManagementToken string
+	ExternalConfig              []byte
 	Config
 	Issuer, History, PreviousHistory, RPName, Listen, WebDir         string
 	TLS                                                              tls.Certificate
@@ -175,6 +179,42 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 		return Runtime{}, errors.New("FLINT_METRICS_TOKEN_FILE must contain an independent secret")
 	}
 	c.MetricsToken = base64.RawURLEncoding.EncodeToString(monitor)
+	for key, dst := range map[string]*bool{"FLINT_INVITATION_ONLY": &c.InvitationOnly, "FLINT_LOGIN_ALERTS": &c.LoginAlerts} {
+		if v, ok := lookup(key); ok {
+			if v != "true" && v != "false" {
+				return Runtime{}, fmt.Errorf("%s must be true or false", key)
+			}
+			*dst = v == "true"
+		}
+	}
+	if v, ok := lookup("FLINT_SUPPORT_URL"); ok {
+		u, e := url.Parse(v)
+		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || len(v) > 2048 || !validPort(u.Port(), true) || strings.ContainsAny(v, " \\") {
+			return Runtime{}, errors.New("FLINT_SUPPORT_URL must be an HTTPS URL")
+		}
+		c.SupportURL = v
+	}
+	if path, ok := lookup("FLINT_EXTERNAL_OIDC_FILE"); ok {
+		b, e := os.ReadFile(path)
+		if e != nil || len(b) == 0 || len(b) > 65536 {
+			return Runtime{}, errors.New("invalid FLINT_EXTERNAL_OIDC_FILE")
+		}
+		c.ExternalConfig = b
+	}
+	if path, ok := lookup("FLINT_MANAGEMENT_TOKEN_FILE"); ok {
+		b, e := keyFile(path)
+		if e != nil || string(b) == string(c.DataKey) || string(b) == string(secret) || string(b) == string(monitor) {
+			return Runtime{}, errors.New("FLINT_MANAGEMENT_TOKEN_FILE must contain an independent secret")
+		}
+		c.ManagementToken = base64.RawURLEncoding.EncodeToString(b)
+	}
+	if path, set := lookup("FLINT_RESTORE_CHECKPOINT_FILE"); set {
+		proof, e := keyFile(path)
+		if e != nil || c.PreviousHistory == "" {
+			return Runtime{}, errors.New("FLINT_RESTORE_CHECKPOINT_FILE requires a valid checkpoint and FLINT_PREVIOUS_HISTORY")
+		}
+		c.RestoreCheckpoint = base64.RawURLEncoding.EncodeToString(proof)
+	}
 	return c, nil
 }
 func validPort(p string, optional bool) bool {

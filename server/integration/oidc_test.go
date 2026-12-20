@@ -56,7 +56,8 @@ func TestFlashlightOIDC(t *testing.T) {
 	for _, c := range []client{blog, social} {
 		registrations = append(registrations, map[string]any{
 			"client_id": c.id, "client_name": c.name, "scope": "openid", "enabled": true,
-			"sector_owner": "local", "redirect_uris": []string{c.callback},
+			"allow_refresh": c.id == blog.id,
+			"sector_owner":  "local", "redirect_uris": []string{c.callback},
 			"token_endpoint_auth_method": "client_secret_basic", "client_secret_sha256": identity.Digest([]byte(c.secret)),
 		})
 	}
@@ -216,6 +217,73 @@ func TestFlashlightOIDC(t *testing.T) {
 		t.Fatalf("concurrent loser returned HTTP %d", secondReply.Code)
 	}
 	info(a, token(firstReply), 401)
+
+	// A presents the consent prompt, B accepts, A mints, B rotates,
+	// and replay through A must invalidate both generations on B.
+	offlineCode := func() string {
+		t.Helper()
+		q := url.Values{"response_type": {"code"}, "client_id": {blog.id}, "redirect_uri": {blog.callback},
+			"scope": {"openid offline_access"}, "code_challenge_method": {"S256"},
+			"code_challenge": {identity.Digest([]byte(blog.verifier))}}
+		r := httptest.NewRequest("GET", "/authorize?"+q.Encode(), nil)
+		sid := &http.Cookie{Name: identity.SessionCookie, Value: session}
+		r.AddCookie(sid)
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		prompt, err := w.Result().Location()
+		check(err)
+		if w.Code != 303 || prompt.Path != "/consent" || len(w.Result().Cookies()) != 1 {
+			t.Fatal("offline grant lacked an explicit approval prompt")
+		}
+		body, err := json.Marshal(map[string]any{"flow": prompt.Query().Get("flow"), "allow": true})
+		check(err)
+		r = httptest.NewRequest("POST", "/api/consent", strings.NewReader(string(body)))
+		r.Header.Set("Origin", service.Issuer)
+		r.Header.Set("Content-Type", "application/json")
+		r.AddCookie(sid)
+		r.AddCookie(w.Result().Cookies()[0])
+		w = httptest.NewRecorder()
+		b.ServeHTTP(w, r)
+		var answer struct{ Redirect string }
+		check(json.Unmarshal(w.Body.Bytes(), &answer))
+		redirect, err := url.Parse(answer.Redirect)
+		check(err)
+		if w.Code != 200 || redirect.Query().Get("code") == "" {
+			t.Fatal("missing offline code")
+		}
+		return redirect.Query().Get("code")
+	}
+	refresh := func(mux *http.ServeMux, raw string) *httptest.ResponseRecorder {
+		form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {raw}}
+		r := httptest.NewRequest("POST", "/token", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.SetBasicAuth(blog.id, blog.secret)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	pair := func(w *httptest.ResponseRecorder) (string, string) {
+		t.Helper()
+		var body struct {
+			Refresh string `json:"refresh_token"`
+		}
+		check(json.Unmarshal(w.Body.Bytes(), &body))
+		if body.Refresh == "" {
+			t.Fatal("missing refresh token")
+		}
+		return token(w), body.Refresh
+	}
+	oldAccess, oldRefresh := pair(redeem(a, blog, offlineCode()))
+	newAccess, newRefresh := pair(refresh(b, oldRefresh))
+	if oldRefresh == newRefresh || oldAccess == newAccess || info(a, newAccess, 200) != sub {
+		t.Fatal("incorrect cross-replica rotation")
+	}
+	if refresh(a, oldRefresh).Code != 400 || refresh(b, newRefresh).Code != 400 {
+		t.Fatal("refresh replay did not retire the family")
+	}
+	info(b, oldAccess, 401)
+	info(b, newAccess, 401)
+	info(a, socialToken, 200)
 
 	// Apply the live policy through replica A while B keeps its original
 	// files and process. Re-enabling must never revive a code or grant.

@@ -27,6 +27,7 @@ type tokenRecord struct {
 type spentCode struct {
 	Issuer, History, Client, Redirect, Challenge, TokenKey string
 	Expires                                                time.Time
+	Family                                                 string
 }
 
 func (srv *Server) authenticate(r *http.Request, q url.Values) (*client, error) {
@@ -49,6 +50,13 @@ func (srv *Server) authenticate(r *http.Request, q url.Values) (*client, error) 
 		}
 		return c, nil
 	}
+	if !q.Has("client_assertion_type") && !q.Has("client_assertion") && r.URL.Path != "/introspect" {
+		c := live[q.Get("client_id")]
+		if c != nil && c.Enabled && c.AuthMethod == publicNative {
+			return c, nil
+		}
+		return nil, identity.ErrUnauthorized
+	}
 	if q.Get("client_assertion_type") != assertionType {
 		return nil, identity.ErrUnauthorized
 	}
@@ -61,7 +69,7 @@ func (srv *Server) authenticate(r *http.Request, q url.Values) (*client, error) 
 	if c == nil || !c.Enabled || c.AuthMethod != privateJWT || q.Has("client_id") && q.Get("client_id") != id {
 		return nil, identity.ErrUnauthorized
 	}
-	jti, expires, ok := a.verify(c, srv.s.Issuer+"/token", srv.s.Now())
+	jti, expires, ok := a.verify(c, srv.s.Issuer+r.URL.Path, srv.s.Now())
 	if !ok {
 		return nil, identity.ErrUnauthorized
 	}
@@ -77,7 +85,14 @@ func (srv *Server) authenticate(r *http.Request, q url.Values) (*client, error) 
 	return c, err
 }
 
+type grantOperation func(*identity.Tx, registry, *client, url.Values) (map[string]any, error)
+
 func (srv *Server) token(w http.ResponseWriter, r *http.Request) {
+	srv.grantRequest(w, r, "token", srv.issue)
+}
+
+func (srv *Server) grantRequest(w http.ResponseWriter, r *http.Request, stage string, op grantOperation) {
+	start := time.Now()
 	q, ok := parameters(r)
 	if !ok {
 		problem(w, 400, "invalid_request")
@@ -95,39 +110,62 @@ func (srv *Server) token(w http.ResponseWriter, r *http.Request) {
 		unavailable(w)
 		return
 	}
-	if q.Get("grant_type") != "authorization_code" {
-		problem(w, 400, "unsupported_grant_type")
-		return
-	}
-	if q.Get("code") == "" || q.Get("redirect_uri") == "" || q.Get("code_verifier") == "" {
+	success := false
+	defer func() { srv.s.ObserveProtocol(c.ID, stage, success, start) }()
+	if stage != "token" && q.Get("token") == "" {
 		problem(w, 400, "invalid_request")
 		return
 	}
-	if !verifierPattern.MatchString(q.Get("code_verifier")) {
-		problem(w, 400, "invalid_grant")
-		return
+	if stage == "token" {
+		switch q.Get("grant_type") {
+		case "authorization_code":
+			if q.Get("code") == "" || q.Get("redirect_uri") == "" || q.Get("code_verifier") == "" || q.Has("refresh_token") {
+				problem(w, 400, "invalid_request")
+				return
+			}
+			if !verifierPattern.MatchString(q.Get("code_verifier")) {
+				problem(w, 400, "invalid_grant")
+				return
+			}
+		case "refresh_token":
+			if q.Get("refresh_token") == "" || q.Has("code") {
+				problem(w, 400, "invalid_request")
+				return
+			}
+		default:
+			problem(w, 400, "unsupported_grant_type")
+			return
+		}
 	}
 	for range 3 {
 		tx, live, err := srv.begin(r.Context())
 		if err != nil {
 			break
 		}
-		// Pin client authentication to the registration observed in the
-		// exchange or replay batch, even after a credential rotation.
+		// Recheck the authenticated registration on every transaction attempt.
 		if now := live[c.ID]; now == nil || !now.Enabled || now.version != c.version {
 			problem(w, 401, "invalid_client")
 			return
 		}
-		value, err := srv.exchange(tx, c, q)
+		value, err := op(tx, live, c, q)
 		if errors.Is(err, identity.ErrConflict) {
 			continue
 		}
 		if errors.Is(err, identity.ErrUnauthorized) {
+			if stage == "introspect" {
+				reply(w, 200, map[string]bool{"active": false})
+				return
+			}
 			problem(w, 400, "invalid_grant")
 			return
 		}
 		if err != nil {
 			break
+		}
+		success = true
+		if stage == "revoke" {
+			w.WriteHeader(200)
+			return
 		}
 		reply(w, 200, value)
 		return
@@ -135,7 +173,10 @@ func (srv *Server) token(w http.ResponseWriter, r *http.Request) {
 	unavailable(w)
 }
 
-func (srv *Server) exchange(tx *identity.Tx, c *client, q url.Values) (map[string]any, error) {
+func (srv *Server) issue(tx *identity.Tx, live registry, c *client, q url.Values) (map[string]any, error) {
+	if q.Get("grant_type") == "refresh_token" {
+		return srv.rotateRefresh(tx, live, c, q)
+	}
 	codeKey := identity.Key("code", q.Get("code"))
 	challenge := digest(q.Get("code_verifier"))
 	uri := q.Get("redirect_uri")
@@ -152,10 +193,21 @@ func (srv *Server) exchange(tx *identity.Tx, c *client, q url.Values) (map[strin
 	if !now.Before(code.Expires) || g.History != srv.s.History || g.Issuer != srv.s.Issuer ||
 		g.Client != c.ID || code.Version != c.version || g.ClientEpoch != c.epoch || g.Sector != c.sector ||
 		code.Redirect != uri || !slices.Contains(c.Redirects, uri) || code.Challenge != challenge ||
-		!slices.Contains(g.Scopes, "openid") || !subset(g.Scopes, c.scopes) || !subset(g.Claims, c.Claims) {
+		!c.permits(g.Scopes) || !subset(g.Claims, c.Claims) || !srv.binding(g, q) ||
+		(g.Resource != "" || slices.Contains(g.Scopes, "offline_access")) && !code.Confirmed {
 		return nil, identity.ErrUnauthorized
 	}
 	tx.Before(code.Expires)
+	if err = srv.checkSession(tx, live, g); err != nil {
+		return nil, err
+	}
+	need, err := tx.NeedsTerms(g.Account)
+	if err != nil {
+		return nil, err
+	}
+	if need {
+		return nil, identity.ErrUnauthorized
+	}
 	if _, err = srv.s.Account(tx, g.Account, g.Epoch); err != nil {
 		return nil, err
 	}
@@ -165,12 +217,18 @@ func (srv *Server) exchange(tx *identity.Tx, c *client, q url.Values) (map[strin
 	if err = tx.Connect(g.Account, c.ID, g.Generation, g.Claims, code.Confirmed); err != nil {
 		return nil, err
 	}
-	raw, err := tx.Handle("token")
+	if err = tx.Subscribe(g.Account, c.ID, g.Subject, c.EventsURI, c.BackchannelLogoutURI); err != nil {
+		return nil, err
+	}
+	if slices.Contains(g.Scopes, "offline_access") {
+		g.Family = identity.Key("family", codeKey)
+	}
+	value, expires, err := srv.mint(tx, g, codeKey, true)
 	if err != nil {
 		return nil, err
 	}
+	raw := value["access_token"].(string)
 	tokenKey := identity.Key("token", raw)
-	expires := now.Add(srv.s.AccessTokenTTL)
 	idExpires := now.Add(srv.s.IDTokenTTL)
 	tx.Before(expires)
 	tx.Before(idExpires)
@@ -187,18 +245,18 @@ func (srv *Server) exchange(tx *identity.Tx, c *client, q url.Values) (map[strin
 	if err = tx.Delete(codeKey); err != nil {
 		return nil, err
 	}
-	if err = tx.Create(tokenKey, tokenRecord{g, codeKey, expires}, expires); err != nil {
-		return nil, err
+	if g.Family != "" {
+		expires = g.Deadline
 	}
-	spent := spentCode{g.Issuer, g.History, g.Client, uri, challenge, tokenKey, expires}
+	spent := spentCode{g.Issuer, g.History, g.Client, uri, challenge, tokenKey, expires, g.Family}
 	if err = tx.Create(identity.Key("spent", codeKey), spent, expires); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	return map[string]any{"access_token": raw, "token_type": "Bearer", "expires_in": int64(srv.s.AccessTokenTTL / time.Second),
-		"id_token": idToken, "scope": strings.Join(g.Scopes, " ")}, nil
+	value["id_token"] = idToken
+	return value, nil
 }
 
 func (g grant) checkSubject(tx *identity.Tx) error {
@@ -222,6 +280,16 @@ func (srv *Server) replay(tx *identity.Tx, clientID, codeKey, uri, challenge str
 		spent.Redirect != uri || spent.Challenge != challenge || !srv.s.Now().Before(spent.Expires) {
 		return identity.ErrUnauthorized
 	}
+	if spent.Family != "" {
+		tx.Before(spent.Expires)
+		if err := srv.revokeFamily(tx, spent.Family, clientID, codeKey); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		return identity.ErrUnauthorized
+	}
 	var token tokenRecord
 	found, err := tx.Get(spent.TokenKey, &token)
 	if err != nil {
@@ -242,6 +310,7 @@ func (srv *Server) replay(tx *identity.Tx, clientID, codeKey, uri, challenge str
 }
 
 func (srv *Server) userInfo(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	scheme, raw, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || len(r.Header.Values("Authorization")) != 1 ||
 		len(raw) != 43 || r.URL.Query().Has("access_token") || r.ContentLength != 0 {
@@ -253,7 +322,18 @@ func (srv *Server) userInfo(w http.ResponseWriter, r *http.Request) {
 		unavailable(w)
 		return
 	}
-	value, err := srv.disclose(tx, live, raw)
+	var token tokenRecord
+	found, err := tx.Get(identity.Key("token", raw), &token)
+	if err != nil {
+		unavailable(w)
+		return
+	}
+	if !found || live[token.Grant.Client] == nil {
+		invalidToken(w)
+		return
+	}
+	defer func() { srv.s.ObserveProtocol(token.Grant.Client, "userinfo", err == nil, start) }()
+	value, err := srv.disclose(tx, live, token)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -273,33 +353,15 @@ func invalidToken(w http.ResponseWriter) {
 	problem(w, 401, "invalid_token")
 }
 
-func (srv *Server) disclose(tx *identity.Tx, live registry, raw string) (map[string]any, error) {
-	var token tokenRecord
-	found, err := tx.Get(identity.Key("token", raw), &token)
-	if err != nil {
-		return nil, err
-	}
+func (srv *Server) disclose(tx *identity.Tx, live registry, token tokenRecord) (map[string]any, error) {
 	g := token.Grant
+	if g.Resource != "" {
+		return nil, identity.ErrUnauthorized
+	}
 	c := live[g.Client]
-	if !found || g.Issuer != srv.s.Issuer || g.History != srv.s.History || !srv.s.Now().Before(token.Expires) ||
-		c == nil || !c.Enabled || c.epoch != g.ClientEpoch || c.sector != g.Sector ||
-		!slices.Contains(c.scopes, "openid") || !slices.Contains(g.Scopes, "openid") {
-		return nil, identity.ErrUnauthorized
-	}
-	tx.Before(token.Expires)
-	account, err := srv.s.Account(tx, g.Account, g.Epoch)
+	account, connection, err := srv.checkAccess(tx, live, token)
 	if err != nil {
 		return nil, err
-	}
-	if err = g.checkSubject(tx); err != nil {
-		return nil, err
-	}
-	connection, err := tx.Connection(g.Account, c.ID)
-	if err != nil {
-		return nil, err
-	}
-	if !connection.Connected || connection.GrantGeneration != g.Generation.Grant || g.Generation.Consent == 0 {
-		return nil, identity.ErrUnauthorized
 	}
 	result := map[string]any{"sub": g.Subject}
 	if len(g.Claims) == 0 || g.Generation.Consent != connection.ConsentGeneration {
@@ -322,6 +384,14 @@ func (srv *Server) disclose(tx *identity.Tx, live registry, raw string) (map[str
 			result[name] = account.Email
 		case "email_verified":
 			result[name] = true
+		case "picture":
+			if profile[name] != "" {
+				result[name] = profile[name]
+			} else if uploaded, err := tx.Get(identity.Key("avatar", g.Account), nil); err != nil {
+				return nil, err
+			} else if uploaded {
+				result[name] = srv.s.Issuer + "/avatar"
+			}
 		default:
 			if profile[name] != "" {
 				result[name] = profile[name]

@@ -94,6 +94,10 @@ func (s *Service) changeStatus(tx *Tx, a *Account, action string) error {
 		if a.Status != "active" || a.Admin == (action == "promote") {
 			return ErrInvalid
 		}
+		if err := tx.ClearAccessOptions(a); err != nil {
+			return err
+		}
+		a.Staff = ""
 		a.Admin = !a.Admin
 		// Demotion cannot silently enable mailbox recovery.
 		a.RecoveryLocked = true
@@ -117,6 +121,12 @@ func (s *Service) changeStatus(tx *Tx, a *Account, action string) error {
 		if a.Status != "suspended" && a.Status != "active" {
 			return ErrInvalid
 		}
+		if err := tx.ClearAccessOptions(a); err != nil {
+			return err
+		}
+		if err := tx.DeleteCenter(a.ID); err != nil {
+			return err
+		}
 		*a = Account{ID: a.ID}
 	default:
 		return ErrInvalid
@@ -130,7 +140,7 @@ func (s *Service) changeStatus(tx *Tx, a *Account, action string) error {
 	if err := s.releaseAddress(tx, &before); err != nil {
 		return err
 	}
-	for _, key := range []string{Key("profile", a.ID), Key("recovery-window", a.ID)} {
+	for _, key := range []string{Key("profile", a.ID), Key("recovery-window", a.ID), Key("avatar", a.ID)} {
 		if _, err := tx.Get(key, nil); err != nil {
 			return err
 		}
@@ -150,6 +160,7 @@ type Admin struct {
 	tx                       *Tx
 	actor, session, resolved string
 	canChange                bool
+	staff                    string
 }
 
 // RoleDenied identifies an authenticated actor for audit only.
@@ -159,20 +170,29 @@ func (*RoleDenied) Error() string { return ErrForbidden.Error() }
 func (*RoleDenied) Unwrap() error { return ErrForbidden }
 
 func (s *Service) Admin(tx *Tx, raw string) (*Admin, error) {
+	return s.AdminFor(tx, raw, "")
+}
+
+// AdminFor admits a narrowly delegated console view. All other endpoints
+// call Admin and continue to require a full administrator.
+func (s *Service) AdminFor(tx *Tx, raw, permission string) (*Admin, error) {
 	sess, a, err := s.Session(tx, raw)
 	if err != nil {
 		return nil, err
 	}
-	if !a.Admin {
+	if !a.Admin && (permission == "" || a.Staff != permission || !a.RecoveryLocked) {
 		return nil, &RoleDenied{a.ID}
 	}
-	return &Admin{tx: tx, actor: a.ID, session: sess.ID}, nil
+	return &Admin{tx: tx, actor: a.ID, session: sess.ID, staff: a.Staff}, nil
 }
 
 func (a *Admin) Actor() string          { return a.actor }
 func (a *Admin) ResolvedTarget() string { return a.resolved }
 func (a *Admin) SessionID() string      { return a.session }
 func (a *Admin) AuthorizeChange(proof string) error {
+	if a.staff != "" && a.staff != "clients" {
+		return ErrForbidden
+	}
 	if proof == "" || a.canChange {
 		return ErrUnauthorized
 	}
@@ -181,13 +201,15 @@ func (a *Admin) AuthorizeChange(proof string) error {
 	if err != nil {
 		return err
 	}
-	if !account.Admin || g.Session != a.session || g.Account != a.actor {
+	if (!account.Admin && (a.staff == "" || a.staff != account.Staff || !account.RecoveryLocked)) || g.Session != a.session || g.Account != a.actor {
 		return ErrForbidden
 	}
 	if err = a.tx.Delete(key); err != nil {
 		return err
 	}
-	a.canChange = true
+	// A delegated client change runs in the registry after verification.
+	// Never grant the actor authority over the identity administration API.
+	a.canChange = a.staff == ""
 	return nil
 }
 
@@ -217,6 +239,9 @@ func (a *Admin) Change(c AdminCommand) error {
 	}
 	a.canChange = false
 	tx, s := a.tx, a.tx.s
+	if a.staff != "" {
+		return ErrForbidden
+	}
 	if c.Action == "retry-mail" {
 		if !strings.HasPrefix(c.ID, "mail-") || c.Account != "" || c.ClientID != "" {
 			return ErrInvalid
@@ -235,16 +260,39 @@ func (a *Admin) Change(c AdminCommand) error {
 		return err
 	}
 	a.resolved = target.ID
-	if (c.ID != "") != (c.Action == "revoke-session" || c.Action == "remove-key") || (c.ClientID != "") != (c.Action == "withdraw") {
+	if (c.ID != "") != (c.Action == "revoke-session" || c.Action == "remove-key" || c.Action == "set-staff") || (c.ClientID != "") != (c.Action == "withdraw") {
 		return ErrInvalid
 	}
 	switch c.Action {
+	case "set-staff":
+		if target.Status != "active" || target.Admin || !slices.Contains([]string{"support", "audit", "clients", "none"}, c.ID) {
+			return ErrInvalid
+		}
+		role := c.ID
+		if role == "none" {
+			role = ""
+		}
+		if role == target.Staff {
+			return ErrInvalid
+		}
+		if err = tx.ClearAccessOptions(target); err != nil {
+			return err
+		}
+		target.Staff = role
+		target.RecoveryLocked = true
+		if err = advanceEpoch(target); err == nil {
+			err = s.save(tx, target, "")
+		}
 	case "suspend", "reinstate", "delete", "promote", "demote":
 		err = s.changeStatus(tx, target, c.Action)
 	case "remove-key", "revoke-all":
 		if c.Action == "remove-key" {
 			i := slices.IndexFunc(target.Keys, func(k Credential) bool { return Key("passkey", k.ID) == c.ID })
 			if err = s.removeCredential(tx, target, i); err != nil {
+				return err
+			}
+			// Unlike ordinary self-removal, an administrator revokes all sessions.
+			if err = tx.AccountEvent(target.ID, "session.revoked"); err != nil {
 				return err
 			}
 		}

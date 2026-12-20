@@ -1,3 +1,4 @@
+import { SupportLink } from "~/components/account/AccountCenter";
 import { LocalizedDetail } from "~/components/shared/LocalizedDetail";
 import { useLanguage } from "~/lib/client/usecase/localization";
 import { Form, Link, useNavigation, useSearchParams } from "react-router";
@@ -62,6 +63,7 @@ export function RequestLink({ purpose, result }: Props) {
       {signingUp ? <p className="after">{t("Already have an account from another app?")}{" "}
         <Link to={back}>{t("Sign in")}</Link> · <Link to={pathWithFlow("/recovery", flow)}>{t("Recover access")}</Link>
       </p> : <p className="after">{t("Administrators and people who turned off email recovery must contact the operator for independent verification.")}</p>}
+      {!signingUp && <SupportLink />}
     </>
   );
 }

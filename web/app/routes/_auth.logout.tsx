@@ -1,3 +1,4 @@
+import { useCenterText } from "~/lib/client/usecase/centerText";
 import { useLanguage } from "~/lib/client/usecase/localization";
 import { Form, Link } from "react-router";
 import { LogOut } from "lucide-react";
@@ -11,6 +12,7 @@ export function clientAction({ request }: Route.ClientActionArgs) {
 }
 
 export default function Logout({ actionData }: Route.ComponentProps) {
+  const label = useCenterText();
   const { t, pageTitle } = useLanguage();
   if (actionData?.message) return (
     <>
@@ -30,6 +32,7 @@ export default function Logout({ actionData }: Route.ComponentProps) {
         <Submit pending="Signing out…"><LogOut size={19} />{t("Sign out")}</Submit>
         <Link className="button secondary" to="/account">{t("Cancel")}</Link>
       </Form>
+      <Link to="/account/sessions#all">{label("everywhere")}</Link>
     </>
   );
 }

@@ -43,6 +43,7 @@ type AdminFilter struct {
 }
 
 type AdminAccount struct {
+	Staff  string `json:"staff,omitempty"`
 	ID     string `json:"id"`
 	Email  string `json:"email"`
 	Status string `json:"status"`
@@ -195,7 +196,7 @@ func accountRow(tx *Tx, key string) (AdminAccount, bool, error) {
 	}
 	switch a.Status {
 	case "active", "suspended":
-		return AdminAccount{a.ID, a.Email, a.Status, a.Admin}, true, nil
+		return AdminAccount{a.Staff, a.ID, a.Email, a.Status, a.Admin}, true, nil
 	case "", "pending":
 		return AdminAccount{}, false, nil
 	default:

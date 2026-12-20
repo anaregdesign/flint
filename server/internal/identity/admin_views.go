@@ -30,7 +30,7 @@ func (e AuditEvent) browserView() AuditEvent {
 	default:
 		e.Actor = AccountRef(e.Actor)
 	}
-	if e.Target != "" && !strings.HasPrefix(e.Action, "client-") && e.Action != "signing-keys" && e.Action != "retry-mail" && e.Action != appearanceKey && e.Action != smtpKey && e.Action != termsKey {
+	if e.Target != "" && !strings.HasPrefix(e.Action, "client-") && e.Action != "signing-keys" && e.Action != "retry-mail" && e.Action != appearanceKey && e.Action != smtpKey && e.Action != termsKey && e.Action != noticeKey {
 		e.Target = AccountRef(e.Target)
 	}
 	return e
@@ -86,7 +86,7 @@ func (a *Admin) Detail(id string) (AdminDetail, error) {
 	if err != nil {
 		return AdminDetail{}, err
 	}
-	out := AdminDetail{AdminAccount: AdminAccount{ID: id, Email: target.Email, Status: target.Status, Admin: target.Admin}}
+	out := AdminDetail{AdminAccount: AdminAccount{Staff: target.Staff, ID: id, Email: target.Email, Status: target.Status, Admin: target.Admin}}
 	for _, key := range target.Keys {
 		out.Passkeys = append(out.Passkeys, map[string]string{"id": Key("passkey", key.ID)})
 	}

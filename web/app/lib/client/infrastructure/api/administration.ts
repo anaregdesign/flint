@@ -15,7 +15,7 @@ async function page<T>(signal: AbortSignal, view: string, filters: Row, parse: (
 
 function person(row: Row) {
   if (row.status !== "active" && row.status !== "suspended") throw new RequestError(502);
-  return { id: text(row.id), email: text(row.email), active: row.status === "active", admin: row.admin === true };
+  return { id: text(row.id), email: text(row.email), active: row.status === "active", admin: row.admin === true, staff: optional(row.staff) };
 }
 
 export function users(signal: AbortSignal, filters: Row) {
@@ -86,4 +86,8 @@ export type Change = typeof changes[number];
 
 export function change(signal: AbortSignal, action: Change, proof: string, account?: string, id?: string) {
   return api("admin/change", signal, { action, proof, account, ...(action === "withdraw" ? { client_id: id } : { id }) });
+}
+
+export function delegate(signal: AbortSignal, account: string, id: string | undefined, proof: string) {
+  return api("admin/change", signal, { action: "set-staff", account, id, proof });
 }

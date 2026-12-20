@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
-	"time"
 )
 
 // Connection uses the original consent key. A disconnected record must
@@ -78,12 +77,16 @@ func (t *Tx) Connect(account, client string, generation ConnectionGeneration, cl
 			c.Claims = append(c.Claims, claim)
 		}
 	}
-	return t.Put(Key("consent", account, client), c, time.Time{})
+	return t.writeConnection(account, client, c, true)
 }
 
 // WithdrawConsent leaves the connection eligible for identifier-only use.
 // The caller guards the user or administrator and records the audit event.
 func (t *Tx) WithdrawConsent(account, client string) error {
+	return t.withdrawClaims(account, client, nil)
+}
+
+func (t *Tx) withdrawClaims(account, client string, claims []string) error {
 	c, err := t.Connection(account, client)
 	if err != nil {
 		return err
@@ -91,9 +94,25 @@ func (t *Tx) WithdrawConsent(account, client string) error {
 	if !c.Connected || len(c.Claims) == 0 || c.ConsentGeneration == math.MaxUint64 {
 		return ErrInvalid
 	}
-	c.Claims = nil
+	if claims == nil {
+		c.Claims = nil
+	} else {
+		if len(claims) == 0 {
+			return ErrInvalid
+		}
+		for _, claim := range claims {
+			i := slices.Index(c.Claims, claim)
+			if i < 0 {
+				return ErrInvalid
+			}
+			c.Claims = slices.Delete(c.Claims, i, i+1)
+		}
+	}
 	c.ConsentGeneration++
-	return t.Put(Key("consent", account, client), c, time.Time{})
+	if err := t.ClientEvent(account, client, "consent.withdrawn"); err != nil {
+		return err
+	}
+	return t.writeConnection(account, client, c, false)
 }
 
 func (t *Tx) Disconnect(raw, proof, client string) error {
@@ -112,7 +131,10 @@ func (t *Tx) Disconnect(raw, proof, client string) error {
 	c.Claims = nil
 	c.GrantGeneration++
 	c.ConsentGeneration++
-	if err = t.Put(Key("consent", account.ID, client), c, time.Time{}); err != nil {
+	if err = t.writeConnection(account.ID, client, c, false); err != nil {
+		return err
+	}
+	if err := t.ClientEvent(account.ID, client, "connection.disconnected"); err != nil {
 		return err
 	}
 	return t.Audit(account.ID, account.ID, "disconnect")

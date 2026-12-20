@@ -56,6 +56,14 @@ func New(s *identity.Service, protocol Protocol, webDir, operator, collector str
 	}
 	h.registerAdmin(mux)
 	h.registerSelf(mux)
+	h.registerAccess(mux)
+	h.registerCenter(mux)
+	h.registerPlatform(mux)
+	s.OnProtocol = stats.Protocol
+	s.OnEvent = stats.Event
+	if dispatcher, ok := protocol.(eventSigner); ok {
+		s.Events = newEventSender(s, dispatcher)
+	}
 	mux.HandleFunc("GET /api/appearance", func(w http.ResponseWriter, r *http.Request) {
 		tx := s.Begin(r.Context())
 		settings, err := s.Appearance(tx)

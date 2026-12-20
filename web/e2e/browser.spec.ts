@@ -281,7 +281,12 @@ test("terms retry keeps the email, renders only the published edition and preser
   for (const path of ["/recovery", "/verify-email?purpose=email#token=change", "/verify-email?purpose=recovery#token=recover"]) {
     await page.goto(path);
     await expect(page.locator("h1")).toBeVisible();
-    await expect(page.locator("summary")).toHaveCount(0);
+    const panels = page.locator("summary");
+    if (path === "/recovery") {
+      await expect(panels).toHaveText(["Use a recovery code"]);
+    } else {
+      await expect(panels).toHaveCount(0);
+    }
   }
   expect(reads).toBe(4);
 });
@@ -926,4 +931,131 @@ test("mail settings keep credentials private when editing a relay", async ({ pag
   await expect(password).toHaveValue("");
   expect(submitted).toEqual([]);
   await fits(page);
+});
+
+test("account center accepts the displayed terms, links to service help and submits only selected claims", async ({ page }) => {
+  let accepted = false;
+  const terms = { default_language: "ja", texts: { ja: "共通規約" }, version: "v1" };
+  await page.route("**/api/center", route => route.fulfill({ json: {
+    account: account.id, terms, terms_required: !accepted,
+    accepted: accepted ? [{ at: "2026-01-01T00:00:00Z", version: "v1" }] : [],
+    notice: { default_language: "en", texts: { en: "Maintenance <b>today</b>" } },
+  } }));
+  await page.route("**/api/accept-terms", async route => {
+    expect(route.request().postDataJSON()).toEqual({ account: account.id, version: "v1", language: "ja" });
+    accepted = true;
+    await route.fulfill({ json: {} });
+  });
+  await page.route("**/api/support", route => route.fulfill({ json: { support_url: "https://support.example/contact" } }));
+  await page.route("**/api/consent?flow=f", route => route.fulfill({ json: {
+    ...client, scopes: ["openid", "email", "profile", "api", "offline_access"], email: account.email,
+    terms_required: true, terms_account: account.id, resource: "files",
+  } }));
+  await page.route(origin + "/api/consent", async route => {
+    expect(route.request().postDataJSON()).toEqual({ flow: "f", allow: true, claims: ["nickname"] });
+    await route.fulfill({ json: { redirect: "https://journal.example/finish" } });
+  });
+  await page.route("https://journal.example/**", route => route.fulfill({ body: "Back at app" }));
+  await page.goto("/recovery");
+  await expect(page.getByRole("link", { name: "Contact support" })).toHaveAttribute("href", "https://support.example/contact");
+  await page.goto("/consent?flow=f");
+  await expect(page.getByRole("button", { name: "Allow and continue" })).toBeDisabled();
+  await expect(page.getByText("Maintenance <b>today</b>")).toBeVisible();
+  await expect(page.getByText("共通規約")).toBeVisible();
+  await page.getByRole("button", { name: "I accept these terms" }).click();
+  await page.getByRole("checkbox", { name: "Email address" }).uncheck();
+  await page.getByRole("button", { name: "Allow and continue" }).click();
+  await expect(page).toHaveURL("https://journal.example/finish");
+  await page.goto("/account");
+  await expect(page.getByText("Terms accepted", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download account data" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Request deletion" })).toBeVisible();
+});
+
+test("partial withdrawal retains the other permission and approved service links", async ({ page }) => {
+  let withdrawn = false;
+  await page.route("**/api/consents", route => route.fulfill({ json: { clients: [{
+    ...client, claims: withdrawn ? ["nickname"] : client.claims,
+    management_uri: "https://journal.example/account", support_uri: "javascript:void(0)",
+  }] } }));
+  await page.route("**/api/withdraw-claims", async route => {
+    expect(route.request().postDataJSON()).toEqual({ client_id: "journal", claims: ["email"] });
+    withdrawn = true;
+    await route.fulfill({ json: {} });
+  });
+  await page.goto("/account/apps");
+  await expect(page.getByRole("link", { name: "Manage membership and data" })).toHaveAttribute("href", "https://journal.example/account");
+  await expect(page.getByRole("link", { name: "Contact support" })).toHaveCount(0);
+  await page.getByRole("checkbox", { name: "Email address" }).check();
+  await page.getByRole("button", { name: "Withdraw selected permissions" }).click();
+  await expect(page.getByRole("checkbox", { name: "Email address" })).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: "Nickname" })).toBeVisible();
+});
+
+test("access options show the configured issuer and invitation-only guidance", async ({ page }) => {
+  await page.route("**/api/access-options", route => route.fulfill({ json: {
+    invitation_only: true, external_issuer: "https://accounts.example.org",
+  } }));
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.goto("/login?flow=example");
+  await expect(page.getByRole("button", { name: /accounts\.example\.org/ })).toBeVisible();
+  await fits(page);
+  await page.getByRole("link", { name: "Create an account" }).click();
+  await expect(page.getByText(/Registration is by invitation/)).toBeVisible();
+  await expect(page.locator("input[name=email]")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Recover access" })).toHaveAttribute("href", "/recovery?flow=example");
+  await page.getByRole("link", { name: "Back to sign in" }).click();
+  await expect(page).toHaveURL("/login?flow=example");
+  await page.goto("/login?external=failed");
+  await expect(page.getByRole("alert")).toContainText("Sign-in failed.");
+});
+
+test("delegated support sees staff roles and recovery guidance without edit controls on narrow screens", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.route("**/api/account", route => route.fulfill({ json: { ...account, staff: "support", recovery_locked: true } }));
+  const person = { ...account, id: "staff", email: "staff@example.net", status: "active", staff: "clients" };
+  await page.route("**/api/admin/read", route => {
+    const { view } = route.request().postDataJSON();
+    return route.fulfill({ json: view === "users" ? { items: [person] } : view === "user" ? person : { items: [] } });
+  });
+  await page.goto("/admin/users");
+  await expect(page.getByText("User · Client management")).toBeVisible();
+  await expect(page.getByText("Invite a new user")).toHaveCount(0);
+  await fits(page);
+  await page.getByText(person.email).click();
+  await expect(page.locator("dd").filter({ hasText: "User · Client management" })).toBeVisible();
+  await expect(page.getByText(/Accounts with delegated access/)).toBeVisible();
+  await expect(page.getByText("Verify and save")).toHaveCount(0);
+  await expect(page.locator(".admin-actions")).toHaveCount(0);
+  await fits(page);
+  await page.goto("/account/passkeys");
+  await expect(page.getByText(/Accounts with delegated access/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Turn on email recovery" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Generate new codes" })).toHaveCount(0);
+  await fits(page);
+});
+
+test("terms history remains available after a reset and renders the originally accepted language", async ({ page }) => {
+  const standard = { default_language: "", texts: {} };
+  const at = "2026-01-01T00:00:00Z";
+  await page.route("**/api/center", route => route.fulfill({ json: {
+    account: account.id, terms: { ...standard, version: "reset" }, terms_required: false,
+    accepted: [{ at, version: "v2" }], notice: standard,
+  } }));
+  await page.route("**/api/accepted-terms", route => {
+    const request = route.request().postDataJSON();
+    expect(request.account).toBe(account.id);
+    const version = request.version;
+    return route.fulfill({ json: {
+      decision: { version, at, language: "ja", previous: version === "v2" ? "v1" : undefined },
+      edition: { default_language: "en", texts: { en: "Other translation", ja: "規約 " + version } },
+    } });
+  });
+  await page.goto("/account");
+  await page.getByText("Terms accepted", { exact: false }).click();
+  await expect(page.getByText("規約 v2")).toBeVisible();
+  await page.getByRole("button", { name: "Earlier edition" }).click();
+  await expect(page.getByText("規約 v1")).toBeVisible();
+  await expect(page.getByText("Other translation")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Earlier edition" })).toHaveCount(0);
 });

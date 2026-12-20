@@ -1,3 +1,4 @@
+import { safeLink } from "./center";
 import { api, list, object, text } from "./http";
 
 export const profileFields = ["nickname", "picture", "locale", "zoneinfo"] as const;
@@ -16,6 +17,7 @@ export async function getAccount(signal: AbortSignal) {
     avatarSeed: text(data.avatar_seed),
     email: text(data.email),
     admin: data.admin === true,
+    staff: typeof data.staff === "string" ? data.staff : "", hasAvatar: data.has_avatar === true,
     recoveryLocked: data.recovery_locked === true,
     profile,
     passkeys: list(data.passkeys).map((key) => {
@@ -56,6 +58,7 @@ function client(value: unknown) {
     id: text(data.client_id),
     name: text(data.client_name || data.client_id),
     claims: list(data.claims).map(text),
+    management: safeLink(data.management_uri), support: safeLink(data.support_uri),
   };
 }
 
@@ -66,5 +69,7 @@ export async function connections(signal: AbortSignal) {
 
 export async function requestDetails(flow: string, signal: AbortSignal) {
   const data = await api("consent?" + new URLSearchParams({ flow }), signal);
-  return { ...client(data), scopes: list(data.scopes).map(text), email: text(data.email) };
+  return { ...client(data), scopes: list(data.scopes).map(text), email: text(data.email),
+    termsAccount: data.terms_required === true ? text(data.terms_account) : undefined,
+    resource: data.resource ? text(data.resource) : undefined };
 }

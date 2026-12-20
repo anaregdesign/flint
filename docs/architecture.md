@@ -12,13 +12,15 @@ flint/
 │   └── workflows/{ci,verify}.yml
 ├── server/
 │   ├── go.mod
+│   ├── client/
 │   ├── examples/relyingparty/
-│   ├── cmd/flint/main.go
+│   ├── cmd/{flint,flint-checkpoint}/
 │   ├── internal/
 │   │   ├── config/
 │   │   ├── teststore/
 │   │   ├── identity/
 │   │   ├── oidc/
+│   │   ├── externaloidc/
 │   │   ├── webauthn/
 │   │   ├── flashlightstore/
 │   │   ├── outbound/
@@ -27,6 +29,7 @@ flint/
 │   │   ├── httpserver/
 │   │   └── metrics/
 │   └── integration/
+├── sdk/typescript/
 ├── web/
 │   ├── app/
 │   │   ├── root.tsx
@@ -58,7 +61,7 @@ flint/
 └── README.md
 ```
 
-The service follows [Flashlight](https://github.com/anaregdesign/flashlight)'s division between the command, internal packages and deployment assets. [Hitch](https://github.com/anaregdesign/hitch) separates its gateway, Store and public SDK. Flint is one consumer of an existing SDK, so it needs no `go.work`, public Go packages, Protobuf module or SDK of its own. As in [Tarp](https://github.com/anaregdesign/tarp), keep verification and documentation next to the code and unit tests beside the files they cover.
+The service follows [Flashlight](https://github.com/anaregdesign/flashlight)'s division between the command, internal packages and deployment assets. [Hitch](https://github.com/anaregdesign/hitch) separates its gateway, Store and public SDK. Flint consumes the existing Flashlight SDK. Its public [Go and TypeScript clients](clients.md) depend only on the issuer protocol. As in [Tarp](https://github.com/anaregdesign/tarp), keep verification and documentation next to the code and unit tests beside the files they cover.
 
 ## Go server
 
@@ -69,6 +72,7 @@ The service follows [Flashlight](https://github.com/anaregdesign/flashlight)'s d
 | `config` | Read the environment, validate values and reject arguments without logging input. |
 | `identity` | Own account and credential rules, profiles, subject reservations, sessions, withdrawal, recovery, enrollment grants and issuer settings such as registration terms. Keep HTTP and SDK types outside this package. |
 | `oidc` | Manage approved clients, sectors and consent. Validate protocol requests, implement Discovery, authorization, token exchange, UserInfo, JWT signing and JWKS publication. Delegate identity decisions to `identity`. |
+| `externaloidc` | Discover the configured provider, exchange a code and verify fresh external credentials for an explicit binding. |
 | `webauthn` | Validate registration and assertion evidence for passkeys. |
 | `flashlightstore` | Implement identity persistence through the Flashlight Go SDK. Own document encodings, guarded operations and storage error mapping. |
 | `outbound` | Check resolved destinations for administrator-supplied SMTP hosts and sector manifests. |
@@ -97,7 +101,7 @@ The root multi-stage Dockerfile builds the browser assets with Bun and the binar
 
 - **Sign-in.** Direct sign-in and OIDC account selection share a discoverable passkey prompt. The issuer verifies the selected credential before replacing the session. Sign-in never queries accounts by email.
 - **Registration.** Only completion of the first passkey for signup or administrator setup can supply `initial_profile`. The server independently validates `locale` and `zoneinfo` and commits any valid preferences with activation. Recovery and subsequent passkeys leave them alone.
-- **Profile pictures.** The authenticated account response includes a stable drawing seed derived from the random account ID with a keyed digest. The browser renders a geometric SVG locally. For an explicit picture preview the browser requests the HTTPS URL directly with `no-referrer`. The SPA Content Security Policy permits `img-src 'self' https:`. The image host sees the browser request. Flint stores only the optional URL and never fetches the image on the server.
+- **Profile pictures.** The authenticated account response includes a stable drawing seed derived from the random account ID with a keyed digest. The browser renders a geometric SVG locally. For an explicit picture preview the browser requests the HTTPS URL directly with `no-referrer`. The SPA Content Security Policy permits `img-src 'self' https:`. The image host sees the browser request. Flint never fetches the external URL. A separate [upload](platform.md#uploaded-pictures) stores a private, re-encoded thumbnail.
 - **Registration terms.** Public `GET /api/terms` supplies the published translations and fallback language. An empty publication selects the [bundled templates](../web/app/lib/client/usecase/standardTerms.ts). The Web UI offers a retry on read failure. `GET /api/admin/terms` additionally returns a version. `POST /api/admin/terms` checks that version and a fresh administrator proof, then commits the full publication and audit event together. [Publishing and reset](operations.md#publish-registration-terms) are independent of OIDC consent.
 
 Use Compose for local integration and Kubernetes for replicated deployments. Replicas share pending flows, sessions, grants, consent and permanent allocations. A browser can continue on any healthy replica without sticky sessions. Deployments must pass [the same environment settings](configuration.md) to each replica.

@@ -112,7 +112,11 @@ func loadKeys(path string) (signingKeys, error) {
 }
 
 func (ring signingKeys) sign(claims any) (string, error) {
-	header, _ := json.Marshal(map[string]string{"alg": "RS256", "kid": ring.active, "typ": "JWT"})
+	return ring.signAs("JWT", claims)
+}
+
+func (ring signingKeys) signAs(kind string, claims any) (string, error) {
+	header, _ := json.Marshal(map[string]string{"alg": "RS256", "kid": ring.active, "typ": kind})
 	payload, err := json.Marshal(claims)
 	if err != nil {
 		return "", err

@@ -31,6 +31,7 @@ type approval struct {
 	// has no source file row. Live edits never overwrite the baseline.
 	Owner, Sector, Hash string
 	Enabled             bool
+	Public              bool
 	Version             uint64
 	Epoch               uint64
 	Managed             *client `json:",omitempty"`
@@ -53,9 +54,8 @@ type policy struct {
 
 const policyKey = "oidc-policy"
 
-// Older replicas compare ClientsHash on each decision. Tag the fingerprint
-// to fence replicas that would still disclose the retired username.
-const registryFormat = "registry-v2:"
+// Fence older replicas that cannot enforce audience, family or logout.
+const registryFormat = "registry-v3:"
 
 var errPolicy = errors.New("stale or inconsistent OIDC policy")
 
@@ -112,6 +112,9 @@ func New(s *identity.Service, clientsFile, keysFile string) (*Server, error) {
 // known to have been uninterrupted. Preserve the subject in every case.
 func (p *policy) upgrade(tx *identity.Tx, files map[string]*client) error {
 	raw, managed := strings.CutPrefix(p.ClientsHash, "registry-v1:")
+	if !managed {
+		raw, managed = strings.CutPrefix(p.ClientsHash, "registry-v2:")
+	}
 	if hash, ok := decoded(raw); !ok || len(hash) != 32 {
 		return errPolicy
 	}
@@ -195,7 +198,7 @@ func (srv *Server) reconcile(ctx context.Context) error {
 		if slices.Contains(c.Claims, identity.RetiredUsername) {
 			return errClients
 		}
-		if old.Managed != nil || exists && old.Enabled != c.Enabled && old.Hash != hash {
+		if old.Managed != nil || exists && (old.Public != (c.AuthMethod == publicNative) || old.Enabled != c.Enabled && old.Hash != hash) {
 			return errPolicy
 		}
 		if !exists || old.Hash != hash || c.Enabled {
@@ -207,9 +210,19 @@ func (srv *Server) reconcile(ctx context.Context) error {
 			return errPolicy
 		}
 		old.Owner, old.Sector, old.Hash, old.Enabled = c.Owner, c.sector, hash, c.Enabled
+		old.Public = c.AuthMethod == publicNative
 		p.Clients[name] = old
 		if err := tx.Audit("operator", name, "client-registration"); err != nil {
 			return err
+		}
+	}
+	for _, c := range srv.clients {
+		if c.ResourceClientID == "" || p.Clients[c.ID].Managed != nil {
+			continue
+		}
+		target := p.Clients[c.ResourceClientID]
+		if target.Public || target.Sector != c.sector || target.Owner != c.Owner {
+			return errPolicy
 		}
 	}
 	if err := srv.rotate(&p); err != nil {
@@ -295,7 +308,7 @@ func (srv *Server) current(tx *identity.Tx) (*policy, registry, error) {
 		} else if !source.valid() {
 			return nil, nil, errPolicy
 		}
-		if source == nil || source.ID != id || source.sector != row.Sector || source.Owner != row.Owner || row.Version == 0 {
+		if source == nil || source.ID != id || source.sector != row.Sector || source.Owner != row.Owner || row.Version == 0 || (source.AuthMethod == publicNative) != row.Public {
 			return nil, nil, errPolicy
 		}
 		c := *source
@@ -312,12 +325,17 @@ func (srv *Server) begin(ctx context.Context) (*identity.Tx, registry, error) {
 }
 
 func (srv *Server) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /avatar", srv.avatar)
 	for pattern, handler := range map[string]http.HandlerFunc{
 		"GET /.well-known/openid-configuration": srv.discovery,
 		"GET /jwks":                             srv.jwks,
 		"GET /authorize":                        srv.authorize,
 		"POST /authorize":                       srv.authorize,
 		"POST /token":                           srv.token,
+		"POST /introspect":                      srv.introspect,
+		"POST /revoke":                          srv.revoke,
+		"GET /end_session":                      srv.endSession,
+		"POST /end_session":                     srv.endSession,
 		"GET /userinfo":                         srv.userInfo,
 		"POST /userinfo":                        srv.userInfo,
 		"GET /api/flow":                         srv.requester,
@@ -376,14 +394,19 @@ func (srv *Server) discovery(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, map[string]any{
 		"issuer": i, "authorization_endpoint": i + "/authorize", "token_endpoint": i + "/token",
 		"userinfo_endpoint": i + "/userinfo", "jwks_uri": i + "/jwks",
-		"response_types_supported": []string{"code"}, "response_modes_supported": []string{"query"},
-		"grant_types_supported": []string{"authorization_code"}, "subject_types_supported": []string{"pairwise"},
+		"revocation_endpoint": i + "/revoke", "introspection_endpoint": i + "/introspect",
+		"revocation_endpoint_auth_methods_supported":    []string{privateJWT, secretBasic, publicNative},
+		"introspection_endpoint_auth_methods_supported": []string{privateJWT, secretBasic},
+		"end_session_endpoint":                          i + "/end_session", "backchannel_logout_supported": true,
+		"backchannel_logout_session_supported": false,
+		"response_types_supported":             []string{"code"}, "response_modes_supported": []string{"query"},
+		"grant_types_supported": []string{"authorization_code", "refresh_token"}, "subject_types_supported": []string{"pairwise"},
 		"code_challenge_methods_supported":                 []string{"S256"},
 		"id_token_signing_alg_values_supported":            []string{"RS256"},
-		"token_endpoint_auth_methods_supported":            []string{privateJWT, secretBasic},
+		"token_endpoint_auth_methods_supported":            []string{privateJWT, secretBasic, publicNative},
 		"token_endpoint_auth_signing_alg_values_supported": []string{"RS256"},
 		"claims_supported":                                 append([]string{"iss", "aud", "exp", "sub", "iat", "auth_time", "nonce"}, claimNames...),
-		"scopes_supported":                                 scopeNames, "request_parameter_supported": false, "request_uri_parameter_supported": false,
+		"scopes_supported":                                 append(slices.Clone(scopeNames), "api", "offline_access"), "request_parameter_supported": false, "request_uri_parameter_supported": false,
 		"claims_parameter_supported": false,
 	})
 }

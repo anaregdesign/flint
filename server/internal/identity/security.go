@@ -13,7 +13,7 @@ func (a *Account) recoveryPurpose() string {
 	switch {
 	case a.Admin:
 		return "admin"
-	case a.RecoveryLocked:
+	case a.RecoveryLocked || a.Staff != "":
 		return "protected"
 	default:
 		return "recovery"
@@ -129,12 +129,23 @@ func (s *Service) ChangeSecurity(ctx context.Context, raw string, change Securit
 		a.Keys[i].Label = label
 	case "lock-recovery", "unlock-recovery":
 		lock := change.Action == "lock-recovery"
-		if a.Admin || a.RecoveryLocked == lock || lock && len(a.Keys) < 2 {
+		if a.Admin || a.Staff != "" || a.RecoveryLocked == lock || lock && len(a.Keys) < 2 {
 			return ErrInvalid
 		}
 		a.RecoveryLocked = lock
 		purpose := "recovery-unlocked"
 		if lock {
+			if a.ExternalKey != "" {
+				if err := tx.AccountEvent(a.ID, "session.revoked"); err != nil {
+					return err
+				}
+				if err := advanceEpoch(a); err != nil {
+					return err
+				}
+			}
+			if err := tx.ClearAccessOptions(a); err != nil {
+				return err
+			}
 			purpose = "recovery-locked"
 		}
 		if err = s.notifySecurity(tx, a, purpose); err != nil {

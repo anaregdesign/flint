@@ -1,3 +1,4 @@
+import { useCenterText } from "~/lib/client/usecase/centerText";
 import { useLanguage } from "~/lib/client/usecase/localization";
 import { Form } from "react-router";
 import { AccessWindow } from "~/components/account/AccessWindow";
@@ -18,6 +19,7 @@ export function clientAction({ request }: Route.ClientActionArgs) {
 }
 
 export default function Apps({ loaderData: clients, actionData }: Route.ComponentProps) {
+  const label = useCenterText();
   const { t, pageTitle } = useLanguage();
   return (
     <>
@@ -31,7 +33,15 @@ export default function Apps({ loaderData: clients, actionData }: Route.Componen
         <section key={client.id} className="security-entry">
           <h2><bdi>{client.name}</bdi></h2>
           <small>{t("Client ID")} <bdi>{client.id}</bdi></small>
-          {client.claims.length ? <Permissions claims={client.claims} /> : <p>{t("Account identifier only")}</p>}
+          {client.management && <a href={client.management} rel="noreferrer">{label("manage")}</a>}
+          {client.support && <a href={client.support} rel="noreferrer">{label("help")}</a>}
+          {client.claims.length ? <Form method="post" className="stack" key={client.claims.join(",")}>
+            <input type="hidden" name="action" value="withdraw-claims" />
+            <input type="hidden" name="client_id" value={client.id} />
+            <small>{label("withdraw")}</small>
+            <Permissions claims={client.claims} choose="withdraw" />
+            <Submit pending="Withdrawing…" className="secondary">{label("selected")}</Submit>
+          </Form> : <p>{t("Account identifier only")}</p>}
           <div className="security-actions">
             {!!client.claims.length && <Form method="post">
               <input type="hidden" name="action" value="withdraw" />

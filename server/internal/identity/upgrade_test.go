@@ -17,6 +17,8 @@ func TestSharedIssuerMarkerUpgrade(t *testing.T) {
 		reserve, want         bool
 	}{
 		{"original", "h", "", true, true},
+		{"v0.6", "", "h", true, true},
+		{"v0.6 without reservation", "", "h", false, false},
 		{"missing reservation", "h", "", false, false},
 		{"conflicting markers", "h", "h", true, false},
 		{"unknown history", "unrelated", "", true, false},
@@ -30,7 +32,11 @@ func TestSharedIssuerMarkerUpgrade(t *testing.T) {
 				t.Fatal(err)
 			}
 			if test.reserve {
-				if err := tx.Create(identity.Key("history", test.legacy), true, time.Time{}); err != nil {
+				mark := test.legacy
+				if mark == "" {
+					mark = test.current
+				}
+				if err := tx.Create(identity.Key("history", mark), true, time.Time{}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -51,8 +57,8 @@ func TestSharedIssuerMarkerUpgrade(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var old struct{ Issuer, History string }
-			if err := json.Unmarshal(after.Data, &old); err != nil || old.History != "" || old.Issuer != s.Issuer {
+			var old struct{ Issuer, History, HistoryV2, HistoryV3 string }
+			if err := json.Unmarshal(after.Data, &old); err != nil || old.History != "" || old.HistoryV2 != "" || old.HistoryV3 != s.History || old.Issuer != s.Issuer {
 				t.Fatal("legacy reader accepted new history")
 			}
 			if err := db.Apply(ctx, []identity.Change{{Key: "deployment", Kind: "check", Version: before.Version}}); !errors.Is(err, identity.ErrConflict) {

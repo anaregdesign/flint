@@ -1,3 +1,5 @@
+import { ServiceOptions } from "./ServiceOptions";
+import { platformText } from "~/lib/client/usecase/platformText";
 import { useState } from "react";
 import { Form } from "react-router";
 import { Fingerprint } from "lucide-react";
@@ -7,7 +9,7 @@ import { scopes } from "~/lib/client/usecase/clients";
 import { useLanguage } from "~/lib/client/usecase/localization";
 
 export function Registration({ client }: { client?: Client }) {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [method, setMethod] = useState(client?.method ?? "client_secret_basic");
   const [selected, setSelected] = useState(client?.scopes ?? []);
   return (
@@ -60,10 +62,12 @@ export function Registration({ client }: { client?: Client }) {
       </fieldset>
       <label>{t("Client authentication")}
         <select name="method" value={method} onChange={e => setMethod(e.target.value)}>
-          <option value="client_secret_basic">client_secret_basic</option>
-          <option value="private_key_jwt">private_key_jwt</option>
+          <option value="client_secret_basic" disabled={client?.method === "none"}>client_secret_basic</option>
+          <option value="private_key_jwt" disabled={client?.method === "none"}>private_key_jwt</option>
+          <option value="none" disabled={!!client && client.method !== "none"}>{platformText(language)("native")} (none)</option>
         </select>
       </label>
+      <ServiceOptions client={client} />
       {method === "private_key_jwt" && <label>{t("Public RSA JWKS")}
         <textarea name="jwks" spellCheck="false" required defaultValue={client?.jwks && JSON.stringify(client.jwks, null, 2)} />
         <small>{t("Paste only public RS256 keys with a unique kid. Never enter a private key.")}</small>

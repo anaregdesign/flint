@@ -36,14 +36,14 @@ Trim surrounding whitespace and reject a label longer than 64 Unicode code point
 
 By default, an ordinary account can recover by email. Encourage a second passkey with an independent provider. Before enabling protection, arrange an independent verification procedure and a support contact with the operator. The blog and social network decide which users require this protection before granting publishing or moderation rights. Flint never assigns such roles.
 
-Enabling or disabling protection requires the user's current passkey proof. Reject redundant changes. Advance the account revision on change so earlier recovery links and enrollment grants cannot be used even after a second change. The two-key requirement applies when opting in. Losing a key or recovering with one replacement leaves protection enabled. An administrator always requires independent recovery. Reject both policy changes for administrators. On demotion retain independent recovery until the user explicitly re-enables email recovery.
+Enabling or disabling protection requires the user's current passkey proof. Reject redundant changes. Advance the account revision on change so earlier recovery links and enrollment grants cannot be used even after a second change. The two-key requirement applies when opting in. Losing a key or recovering with one replacement leaves protection enabled. Administrators and delegated staff always require independent recovery. Reject both policy changes for those accounts. Enabling recovery protection clears [offline codes and provider links](access-options.md) atomically. If a provider was linked, also advance the account epoch to end existing sessions. On demotion retain independent recovery until the user explicitly re-enables email recovery.
 
 Check the policy on public requests, delivery, link verification, enrollment and completion. Return the same generic response for a protected mailbox as for an ineligible address. Issue no mail recovery grant. Separate the following trusted operator actions and require a matching active account at issuance and completion.
 
 | `POST /operator` action | Account | Stored grant purpose |
 | --- | --- | --- |
 | `recover-admin` | Administrator | `admin` |
-| `recover-protected` | Ordinary account with email recovery disabled | `protected` |
+| `recover-protected` | Delegated staff or ordinary account with email recovery disabled | `protected` |
 
 The operator must verify the requester independently of the mailbox, check the intended account and retain attribution before making the request with the private `account` ID. If identity cannot be established, refuse recovery. Deliver the one-use grant through an independently authenticated channel using `/verify-email?purpose=admin#grant=<grant>` for either operator action. The page selector carries no role or authorization. Only the server checks the stored purpose, account role, policy, history, revision and deadline. Follow the existing [replacement rules](external-specification.md#recovery-suspension-and-deletion) including a fresh sign-in. No key or policy change grants administrator rights.
 

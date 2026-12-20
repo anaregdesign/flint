@@ -78,6 +78,8 @@ func (s *Service) sweepKey(ctx context.Context, sender Sender, k string, cutoff 
 		return nil
 	}
 	switch {
+	case strings.HasPrefix(k, "event-"):
+		return s.dispatch(ctx, tx, k)
 	case strings.HasPrefix(k, "mail-"):
 		var m queuedMessage
 		if _, err = tx.Get(k, &m); err != nil {
@@ -124,6 +126,8 @@ func (s *Service) sweepKey(ctx context.Context, sender Sender, k string, cutoff 
 			return err
 		}
 		return errors.Join(sendErr, done.Commit())
+	case strings.HasPrefix(k, "termspurge-"):
+		return tx.purgeDecisions(k)
 	case strings.HasPrefix(k, "purge-"):
 		return s.purge(tx, k)
 	default:
@@ -143,9 +147,11 @@ func (s *Service) deliverable(tx *Tx, m Message) (bool, error) {
 	}
 	if m.Token == "" {
 		switch m.Purpose {
+		case "login":
+			return a.Status == "active" && a.Email == m.Address && a.Email != "", nil
 		case "changed": // Specifically intended for the previous address.
 			return true, nil
-		case "replaced", "key-added", "key-removed", "recovery-locked", "recovery-unlocked":
+		case "replaced", "key-added", "key-removed", "recovery-locked", "recovery-unlocked", "offline-codes", "external-linked", "external-unlinked":
 			return a.Email == m.Address && a.Email != "", nil
 		}
 		return false, nil
@@ -159,7 +165,7 @@ func (s *Service) deliverable(tx *Tx, m Message) (bool, error) {
 	tx.Before(link.Expires)
 	switch m.Purpose {
 	case "signup":
-		return a.Status == "pending" && m.Address == a.Email, nil
+		return a.Status == "pending" && m.Address == a.Email && (!s.InvitationOnly || link.Invited), nil
 	case "recovery":
 		return a.Status == "active" && a.recoveryPurpose() == "recovery" && m.Address == a.Email, nil
 	case "email":

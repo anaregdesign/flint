@@ -3,7 +3,7 @@ import Flint
 
 open Lean Elab Command System
 
-private def reviewedSpec := "e18f87ca70025e9b6cf0c818b631237938e63d99"
+private def reviewedSpec := "73f89224fbe2845e76f598458314b7272f9016af"
 
 private partial def sourceModules (dir : FilePath) (parent : Name) : IO (Array Name) := do
   let mut result := #[]
@@ -22,14 +22,18 @@ run_cmd do
   unless hash.exitCode == 0 && hash.stdout.trimAscii.toString == reviewedSpec do
     throwError "Review the changed specification against the proofs before updating reviewedSpec."
   for (name, expected) in [
-      ("administration", "45dd6415b5fa844f20d1ea6d8b57bfccf0f92ca3"),
+      ("administration", "97a7b5e4068864cf3db0706cf1080cd47f6dd27f"),
       ("admin-storage", "5fac3ba080bb780a33b5b40981a0c4f890cedf03"),
-      ("client-administration", "89cef378bf0c33b2e62bbf1e2c86d3b8fb8981d3"),
+      ("client-administration", "cf58d895369a8e494d797c082a18950df0d1a634"),
       ("localization", "c9ede7b837e9793b05aa68a42433500398dc2638"),
-      ("connections", "e34c14e0d32fbd3a750e530e3aabf42f786950c0"),
-      ("self-service", "4d0f564507198d2dd09412dad12563f37f584121"),
-      ("shared-issuer", "1d22f13e6af410af8dd9aaa5430653b546a2a8cb"),
-      ("browser-journeys", "64ff83f5882a556e16a1d879abe7e1c5eb530566")] do
+      ("connections", "d0d9f0dcd0585d5fc7e314244b40e703dd077b2b"),
+      ("self-service", "89853e699a630deffba5bf2cfb7756fc9d3b2124"),
+      ("shared-issuer", "07877fb2a2dde03037c2baca06fe22e115cfbd1f"),
+      ("browser-journeys", "517623e6d1947c94f023678738764e1ebfbfc55b"),
+      ("account-center", "7cb7059800d0bda5ff3c01172b6c0cd705b57ce3"),
+      ("access-options", "75766e923289bb11365727af30fb82b96ed09720"),
+      ("oauth", "cd41b405e5513001dcc736633622b4fc7d43bc11"),
+      ("platform", "818fb12630dbeefdc18d04ce3756924bfe9889c2")] do
     let actual ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/" ++ name ++ ".md"]}
     unless actual.exitCode == 0 && actual.stdout.trimAscii.toString == expected do
       throwError "Review {name}.md against the implementation contract and proofs."

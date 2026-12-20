@@ -1,3 +1,6 @@
+import { useCallback, useState } from "react";
+import { AccountCenter } from "~/components/account/AccountCenter";
+import { useCenterText } from "~/lib/client/usecase/centerText";
 import { LocalizedDetail } from "~/components/shared/LocalizedDetail";
 import { useLanguage } from "~/lib/client/usecase/localization";
 import { Form, Link } from "react-router";
@@ -21,6 +24,9 @@ export function clientAction({ request, url }: Route.ClientActionArgs) {
 
 export default function Consent({ loaderData: app, actionData }: Route.ComponentProps) {
   const { t, pageTitle } = useLanguage();
+  const label = useCenterText();
+  const [accepted, setAccepted] = useState(false);
+  const enable = useCallback(() => setAccepted(true), []);
   if (!app) return (
     <>
       <title>{pageTitle(t("Request unavailable"))}</title>
@@ -38,12 +44,16 @@ export default function Consent({ loaderData: app, actionData }: Route.Component
         : "Continue as {value}. This app will receive your account identifier."}>
         <strong>{app.email}</strong>
       </LocalizedDetail></p>
-      <Permissions claims={app.claims} />
+      {app.resource && <p>{label("resource")} <code>{app.resource}</code></p>}
+      {app.scopes.includes("offline_access") && <p>{label("offline")}</p>}
+      {app.termsAccount && <AccountCenter account={app.termsAccount} onAccept={enable} />}
       <p>{t("Approval connects this app for sign-in. Joining the app is a separate decision.")}</p>
       <small>{t("Client ID")} <bdi>{app.id}</bdi><br />{t("Scopes")} <bdi>{app.scopes.join(", ")}</bdi></small>
       <Form method="post" className="stack">
+        {!!app.claims.length && <small>{label("choose")}</small>}
+        <Permissions claims={app.claims} choose="allow" />
         <Notice feedback={actionData} />
-        <Submit name="answer" value="allow" pending="Approving…">{t("Allow and continue")} <ArrowRight size={18} /></Submit>
+        <Submit name="answer" value="allow" disabled={!!app.termsAccount && !accepted} pending="Approving…">{t("Allow and continue")} <ArrowRight size={18} /></Submit>
         <Submit name="answer" value="deny" pending="Declining…" className="secondary">{t("Deny access")}</Submit>
       </Form>
     </>

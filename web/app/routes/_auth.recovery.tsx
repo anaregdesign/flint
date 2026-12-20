@@ -1,3 +1,4 @@
+import { RecoverByCode } from "~/components/authentication/AccessOptions";
 import { RequestLink } from "~/components/authentication/RequestLink";
 import { AppContext } from "~/components/authentication/AppContext";
 import { appContext, sendLink } from "~/lib/client/usecase/authentication";
@@ -10,5 +11,5 @@ export function clientAction({ request, url }: Route.ClientActionArgs) {
 }
 
 export default function Recovery({ loaderData, actionData }: Route.ComponentProps) {
-  return <AppContext app={loaderData}><RequestLink purpose="recovery" result={actionData} /></AppContext>;
+  return <AppContext app={loaderData}><RequestLink purpose="recovery" result={actionData} /><RecoverByCode /></AppContext>;
 }
