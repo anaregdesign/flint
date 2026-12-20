@@ -230,12 +230,12 @@ The following release tests apply together with the administrative qualification
 
 ## Implementation constraints
 
-Follow the [repository architecture](architecture.md). Use one Go module with minimal external dependencies and one Web application. Use the designated Web application skill, Bun and [react-router-clean-architecture](https://github.com/anaregdesign/react-router-clean-architecture) for the Web UI. Package the Go server and static UI together in one runtime image.
+Follow the [repository architecture](architecture.md). Use three Go modules, Core, Server and Worker, and one Web application. The [stateless replicas and Push contract](worker.md) governs initialization, delivery and recovery. Use the designated Web application skill, Bun and [react-router-clean-architecture](https://github.com/anaregdesign/react-router-clean-architecture) for the Web UI. Package the Server and static UI together. Ship Worker as an independent image.
 
 ### Runtime configuration
 
 - Supply runtime tuning parameters exclusively through the process environment. Invoke Flint with **no arguments**. Reject any argument after the executable, including an empty string, before reading configuration. Abort startup before opening listeners or contacting dependencies on any configuration error. Diagnostics must omit argument and environment values.
 - Resolve `FLINT_FLASHLIGHT_DATABASE` once at startup. If the variable is absent, default to `flint`. An explicit value must match `^[0-9A-Za-z][0-9A-Za-z._/-]{0,63}$` exactly. Preserve case and reject empty, padded or malformed values.
-- Require both `FLINT_SESSION_IDLE_TIMEOUT` and `FLINT_SESSION_MAX_LIFETIME` at startup. Each is a positive Go duration with an optional leading `+` and one or more unsigned integer components in `h`, `m` or `s`. Reject missing, empty, malformed, zero or overflowing values. Supply the resulting whole seconds to the [browser session policy](#browser-flow) without defaults, clamping or reordering.
+- On Server require both `FLINT_SESSION_IDLE_TIMEOUT` and `FLINT_SESSION_MAX_LIFETIME` at startup. Each is a positive Go duration with an optional leading `+` and one or more unsigned integer components in `h`, `m` or `s`. Reject missing, empty, malformed, zero or overflowing values. Supply the resulting whole seconds to the [browser session policy](#browser-flow) without defaults, clamping or reordering.
 - Changed limits apply to new sessions. To enforce shorter limits immediately, invalidate existing Flint sessions before putting the new policy into service.
 - Keep protocol and authentication requirements fixed. Runtime tuning cannot enable public subjects, disable PKCE or bypass required passkey checks for registration and protected edits. All replicas of one issuer must enforce the same limits. See [configuration](configuration.md) for examples.

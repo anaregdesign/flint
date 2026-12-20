@@ -2,7 +2,7 @@
 
 Use an OIDC library with Authorization Code Flow and PKCE `S256`. For [local development](architecture.md#local-development-and-production), configure the issuer as `https://localhost:8443`. Trust the local certificate in both the browser and the Web application's server. Keep the client secret or client signing key on that server.
 
-The [Go client](../server/client/client.go) and [TypeScript client](../sdk/typescript/index.ts) implement confidential server-side sign-in with `client_secret_basic`, `openid`, a query-free callback and live revalidation. See [native applications](oauth.md#native-applications) for the public client profile.
+The [Go client](../core/client/client.go) and [TypeScript client](../sdk/typescript/index.ts) implement confidential server-side sign-in with `client_secret_basic`, `openid`, a query-free callback and live revalidation. See [native applications](oauth.md#native-applications) for the public client profile.
 
 ## Register a client
 
@@ -81,7 +81,7 @@ The `picture` claim can be a user-supplied HTTPS URL or, when that field is abse
 
 Register the blog and social network separately. Start with `scope=openid`. Use the [shared sign-in rules](shared-issuer.md) for local membership and permissions. Ask the person to choose their public name when joining. Keep role changes and local restrictions separate from authentication.
 
-After validating the ID token, use the [Go example](../server/examples/relyingparty/session.go) as a reference for admission and revalidation. Keep the access token behind the application's own session cookie. Supply `Begin` with the configured issuer, validated principal and the earlier of the local deadline and a conservative access token deadline. Calculate the latter from the start of the exchange and `expires_in`, allowing for timestamp precision and clock uncertainty. Discard the session on logout, leave, expiry or failed validation.
+After validating the ID token, use the [Go example](../core/examples/relyingparty/session.go) as a reference for admission and revalidation. Keep the access token behind the application's own session cookie. Supply `Begin` with the configured issuer, validated principal and the earlier of the local deadline and a conservative access token deadline. Calculate the latter from the start of the exchange and `expires_in`, allowing for timestamp precision and clock uncertainty. Discard the session on logout, leave, expiry or failed validation.
 
 Call `Authorize(ctx, false)` before a protected read and `Authorize(ctx, true)` on every write. Reads may reuse a successful check for less than 60 seconds from its **start**. Deny access on failure. Check local membership, CSRF and permissions for the operation separately. Use fresh authentication with `max_age=0` and verify `auth_time` and the original principal for privileged changes. For a new login create a new transaction and local session. Public reading can continue independently.
 

@@ -3,7 +3,7 @@ import Flint
 
 open Lean Elab Command System
 
-private def reviewedSpec := "73f89224fbe2845e76f598458314b7272f9016af"
+private def reviewedSpec := "0311551c3bd0c98678b3b9ae417581917b9af5af"
 
 private partial def sourceModules (dir : FilePath) (parent : Name) : IO (Array Name) := do
   let mut result := #[]
@@ -23,17 +23,18 @@ run_cmd do
     throwError "Review the changed specification against the proofs before updating reviewedSpec."
   for (name, expected) in [
       ("administration", "97a7b5e4068864cf3db0706cf1080cd47f6dd27f"),
-      ("admin-storage", "5fac3ba080bb780a33b5b40981a0c4f890cedf03"),
+      ("admin-storage", "125f0494947504ac5713b5593503389b9eea1e85"),
       ("client-administration", "cf58d895369a8e494d797c082a18950df0d1a634"),
       ("localization", "c9ede7b837e9793b05aa68a42433500398dc2638"),
       ("connections", "d0d9f0dcd0585d5fc7e314244b40e703dd077b2b"),
       ("self-service", "89853e699a630deffba5bf2cfb7756fc9d3b2124"),
-      ("shared-issuer", "07877fb2a2dde03037c2baca06fe22e115cfbd1f"),
+      ("shared-issuer", "1c50971369ddb7ddc6bfb341afa2613ca0de60d4"),
       ("browser-journeys", "517623e6d1947c94f023678738764e1ebfbfc55b"),
-      ("account-center", "7cb7059800d0bda5ff3c01172b6c0cd705b57ce3"),
+      ("account-center", "cc8a6166c67764fe895b0a1a00d40a74ec40705b"),
       ("access-options", "75766e923289bb11365727af30fb82b96ed09720"),
       ("oauth", "cd41b405e5513001dcc736633622b4fc7d43bc11"),
-      ("platform", "818fb12630dbeefdc18d04ce3756924bfe9889c2")] do
+      ("worker", "7f7fe772875257a5048955e583d15bfafa9bb1d7"),
+      ("platform", "fcb68d2eb9af0f308e34372450d39313b7a748e1")] do
     let actual ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/" ++ name ++ ".md"]}
     unless actual.exitCode == 0 && actual.stdout.trimAscii.toString == expected do
       throwError "Review {name}.md against the implementation contract and proofs."

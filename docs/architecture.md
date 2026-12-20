@@ -1,6 +1,6 @@
 # Repository architecture
 
-Flint uses one repository, one Go module, one browser application and one runtime image. A deployment can run multiple replicas behind one issuer URL. Each replica serves the same UI and protocol endpoints and shares durable and short-lived state through Flashlight.
+Flint uses one repository, three peer Go modules, one browser application and separate Server and Worker images. A deployment can run multiple replicas behind one issuer URL. Each replica serves the same UI and protocol endpoints and shares durable and short-lived state through Flashlight.
 
 The [implementation plan](https://github.com/anaregdesign/flint/issues/12) follows the layout adopted in [Issue #6](https://github.com/anaregdesign/flint/issues/6).
 
@@ -10,25 +10,21 @@ The [implementation plan](https://github.com/anaregdesign/flint/issues/12) follo
 flint/
 ├── .github/
 │   └── workflows/{ci,verify}.yml
+├── core/
+│   ├── go.mod
+│   ├── identity/ flashlightstore/ config/ teststore/
+│   ├── oidc/ webauthn/ outbound/ smtptls/
+│   └── client/ examples/relyingparty/
 ├── server/
 │   ├── go.mod
-│   ├── client/
-│   ├── examples/relyingparty/
-│   ├── cmd/{flint,flint-checkpoint}/
-│   ├── internal/
-│   │   ├── config/
-│   │   ├── teststore/
-│   │   ├── identity/
-│   │   ├── oidc/
-│   │   ├── externaloidc/
-│   │   ├── webauthn/
-│   │   ├── flashlightstore/
-│   │   ├── outbound/
-│   │   ├── smtptls/
-│   │   ├── mail/
-│   │   ├── httpserver/
-│   │   └── metrics/
+│   ├── cmd/{flint,flint-init,flint-checkpoint}/
+│   ├── internal/{config,externaloidc,httpserver,metrics}/
 │   └── integration/
+├── worker/
+│   ├── go.mod
+│   ├── Dockerfile
+│   ├── cmd/
+│   └── internal/
 ├── sdk/typescript/
 ├── web/
 │   ├── app/
@@ -63,11 +59,18 @@ flint/
 
 The service follows [Flashlight](https://github.com/anaregdesign/flashlight)'s division between the command, internal packages and deployment assets. [Hitch](https://github.com/anaregdesign/hitch) separates its gateway, Store and public SDK. Flint consumes the existing Flashlight SDK. Its public [Go and TypeScript clients](clients.md) depend only on the issuer protocol. As in [Tarp](https://github.com/anaregdesign/tarp), keep verification and documentation next to the code and unit tests beside the files they cover.
 
+## Module and process boundaries
+
+[Worker contract](worker.md). Server and Worker each import Core. Only the
+Worker image receives Whistle pushes and sends email and RP notifications.
+Run the initializer once offline before starting the replicas. Run CI in
+each module. The Go RP client is published from core/client.
+
 ## Go server
 
 `cmd/flint` calls `config.LoadRuntime()` first, constructs services explicitly, owns resources and handles signals and exits. The binary always starts in server mode and accepts no arguments. Read [runtime tuning](configuration.md) once at startup. Pass typed settings into constructors.
 
-| Package in `server/internal` | Responsibility |
+| Package across the three modules | Responsibility |
 | --- | --- |
 | `config` | Read the environment, validate values and reject arguments without logging input. |
 | `identity` | Own account and credential rules, profiles, subject reservations, sessions, withdrawal, recovery, enrollment grants and issuer settings such as registration terms. Keep HTTP and SDK types outside this package. |
@@ -81,7 +84,7 @@ The service follows [Flashlight](https://github.com/anaregdesign/flashlight)'s d
 | `httpserver` | Route protocol endpoints and UI requests, enforce browser and operator boundaries, authorize administrator transactions, select language, serve assets and handle readiness. |
 | `metrics` | Expose Prometheus metrics without personal data or unbounded identifiers in labels. |
 
-The [identity transaction](../server/internal/identity/store.go) assembles guards, writes and receipts against the consumer's Store interface. The [encrypted adapter](../server/internal/identity/encrypted.go) protects each record before the Flashlight SDK sees it. The in-memory teststore is excluded from the image.
+The [identity transaction](../core/identity/store.go) assembles guards, writes and receipts against the consumer's Store interface. The [encrypted adapter](../core/identity/encrypted.go) protects each record before the Flashlight SDK sees it. The in-memory teststore is excluded from the image.
 
 ### Persistence boundary
 
@@ -91,13 +94,13 @@ Resolve the database name in `config` and bind one `sdk.Database` in `flashlight
 
 The adapter uses the SDK's Go type aliases for `MapValue`, `Value`, `Range`, `Scalar`, their `oneof` variants and `CommitOutcomeUnknown`. These names refer to the original generated types, so the adapter passes them directly to the SDK. It still uses the Go Protobuf runtime for timestamp validation and encoded size checks.
 
-Only [the RPC test](../server/internal/flashlightstore/rpc_test.go) imports the generated Flashlight messages and Connect handler. It runs a DocumentService to check database routing and a wire error after a replica loses its registration. This test keeps `github.com/anaregdesign/flashlight/pb` as a direct requirement in [go.mod](../server/go.mod).
+Only [the RPC test](../core/flashlightstore/rpc_test.go) imports the generated Flashlight messages and Connect handler. It runs a DocumentService to check database routing and a wire error after a replica loses its registration. This test keeps `github.com/anaregdesign/flashlight/pb` as a direct requirement in [go.mod](../core/go.mod).
 
 ## Web application and image
 
 Use Bun and React Router Framework Mode in SPA mode (`ssr: false`) with the [React Router architecture](https://github.com/anaregdesign/react-router-clean-architecture). Keep route modules for login, signup, email verification, recovery, consent, account, profile and passkeys thin. Delegate browser interactions from `clientLoader` and `clientAction` to client use cases. Isolate API calls and browser APIs such as WebAuthn under `lib/client/infrastructure`. Go makes all authorization decisions.
 
-The root multi-stage Dockerfile builds the browser assets with Bun and the binary with Go. Ship both in one image with the Flint executable as its sole entry point. Go serves them from the same origin. Reserve OIDC endpoints, `/.well-known/`, API routes and probes before matching UI navigation. Only recognized UI routes may fall back to the SPA document. An unknown API path or missing asset must retain its HTTP error.
+The Server multi-stage Dockerfile builds the browser assets with Bun and the binary with Go. Ship both in one image with the Flint executable as its sole entry point. Go serves them from the same origin. Reserve OIDC endpoints, `/.well-known/`, API routes and probes before matching UI navigation. Only recognized UI routes may fall back to the SPA document. An unknown API path or missing asset must retain its HTTP error.
 
 - **Sign-in.** Direct sign-in and OIDC account selection share a discoverable passkey prompt. The issuer verifies the selected credential before replacing the session. Sign-in never queries accounts by email.
 - **Registration.** Only completion of the first passkey for signup or administrator setup can supply `initial_profile`. The server independently validates `locale` and `zoneinfo` and commits any valid preferences with activation. Recovery and subsequent passkeys leave them alone.
