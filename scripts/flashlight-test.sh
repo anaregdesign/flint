@@ -23,15 +23,18 @@ fi
 # Canonical Keyspace names contain no quotes or JSON escapes.
 databases=$(printf '"%s",' "${provision[@]}")
 databases="[${databases%,}]"
+# Only the Flashlight coordinator needs access to the provisioned Keyspaces.
+grants=$(printf 'coordinator/flint-fixture=%s,' "${provision[@]}")
+grants=${grants%,}
 host=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
 if [[ "$host" != unix://* ]]; then
     echo 'The test fixture requires a local Docker daemon.' >&2
     exit 1
 fi
 
-# Multi-platform indexes from the Flashlight v0.11.0 / Hitch Store v0.16.0 release.
-flashlight=ghcr.io/anaregdesign/flashlight@sha256:0af05b25dc85a955f25fa3ef9bd946d88cdb811e6225d6c238e2e3c869d0fec0
-store=ghcr.io/anaregdesign/hitch-store@sha256:d3cb3b51d1c17b857cdba26c062d15dbbcd80b4121ca3661240a10cedfb24306
+# Multi-platform indexes from the Flashlight v0.12.0 / Hitch Store v0.17.0 release.
+flashlight=ghcr.io/anaregdesign/flashlight@sha256:146933be9014af6debfa5d5a7a5a4df3f11d7dca9464a8c5a49aefe7013d71f8
+store=ghcr.io/anaregdesign/hitch-store@sha256:9af1616d5a366f1915c548eb8eab54d7c9136f3f5b8c13456670278eee96f87b
 seeds=1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
 name="flint-test-$(openssl rand -hex 8)"
 work=$(mktemp -d "${TMPDIR:-/tmp}/flint-test.XXXXXXXX")
@@ -87,7 +90,11 @@ EOF
 }
 
 certificates
-network=$(docker network create "$name")
+network_args=(network create)
+if [[ -n ${HITCH_FIXTURE_SUBNET:-} ]]; then
+    network_args+=(--subnet "$HITCH_FIXTURE_SUBNET")
+fi
+network=$(docker "${network_args[@]}" "$name")
 run=(docker run --network "$name" --label "flint.fixture=$name")
 incarnation=$(openssl rand -hex 16)
 for id in 1 2 3; do
@@ -95,6 +102,7 @@ for id in 1 2 3; do
         --mount type=volume,target=/var/lib/hitch \
         --mount "type=bind,source=$work/store-$id,target=/tls,readonly" \
         --env HITCH_STORE_ID="$id" --env HITCH_STORE_DATA_DIR=/var/lib/hitch \
+        --env HITCH_STORE_KEYSPACE_GRANTS="$grants" \
         --env HITCH_STORE_SEEDS="$seeds" --env HITCH_STORE_BOOTSTRAP=true \
         --env HITCH_CLUSTER_INCARNATION="$incarnation" --env HITCH_STORE_SPLITS="$selected:03" \
         --env HITCH_TLS_CA_FILE=/tls/ca.pem --env HITCH_TLS_CERT_FILE=/tls/cert.pem \
@@ -102,7 +110,7 @@ for id in 1 2 3; do
 done
 
 database=("${run[@]}" --mount "type=bind,source=$work/coordinator,target=/hitch,readonly"
-    --env FLASHLIGHT_HITCH_SEEDS="$seeds"
+    --env FLASHLIGHT_HITCH_MODE=direct --env FLASHLIGHT_HITCH_SEEDS="$seeds"
     --env FLASHLIGHT_HITCH_CA_FILE=/hitch/ca.pem --env FLASHLIGHT_HITCH_CERT_FILE=/hitch/cert.pem
     --env FLASHLIGHT_HITCH_KEY_FILE=/hitch/key.pem)
 

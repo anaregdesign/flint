@@ -11,7 +11,7 @@ Use the [disposable Compose deployment](../deploy/compose/README.md) for develop
 
 ## Upgrading an existing issuer
 
-When upgrading from Flashlight v0.9.0, [register the existing database](flashlight.md#upgrade-from-flashlight-v090) and deploy compatible Flashlight servers first. Verify `FLINT_FLASHLIGHT_DATABASE` on all Flint replicas before enabling writes.
+When [changing the storage deployment](flashlight.md#changing-the-storage-deployment), verify database registration, the Hitch connection mode and the matching Keyspace grants first. Verify `FLINT_FLASHLIGHT_DATABASE` on all Flint replicas before enabling writes.
 
 Before first startup, stop old replicas and workers. Reconcile existing administrators, including suspended or deleted accounts, and verify current client files and ownership. Follow the [roster migration](admin-storage.md#upgrade-and-restore) and [client registry migration](integration.md#upgrade-from-a-file-only-registry). Use one isolated replica for the first startup. Allow time for a paginated scan of all account records before starting health checks. Each page has a 30-second budget. Preserve the resulting marker, client policy and revocation epochs in backups. Never mix old and new writers or downgrade in place.
 
