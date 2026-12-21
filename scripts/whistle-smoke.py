@@ -54,9 +54,32 @@ def call(method, body, token=operator):
         conn.close()
 
 
+def check_auth_mail():
+    # One initial signup, one with SMTP unavailable, five queued while
+    # Whistle was stopped and one during failover. The 503 must not cause
+    # an extra publication. The disposable topics start at offset zero.
+    expected = 1 + 1 + 5 + 1
+    auth = "flint.mail.auth.worker"
+    token = (fixture / "coordinator/mail.auth.operator").read_text().strip()
+    subscription = call("GetSubscription", {"subscription": auth}, token)
+    check(subscription["maxInFlight"] == 4, "Unexpected mail.auth concurrency limit")
+    while True:
+        rows = [call("GetProgress", {"subscription": auth, "lane": "LANE_NORMAL",
+                                     "partition": partition}, token) for partition in range(4)]
+        check(all(row["partitions"] == 4 for row in rows), "Unexpected mail.auth partition count")
+        check(sum(int(row.get("endOffset", 0)) for row in rows) == expected,
+              "Expected exactly one mail.auth publication per signup")
+        if sum(int(row.get("settledNext", 0)) for row in rows) == expected:
+            break
+        time.sleep(0.2)
+    check(not call("ListDeadLetters", {"subscription": auth}, token).get("deadLetters"),
+          "Unexpected mail.auth dead letter after SMTP recovery")
+    print(f"Whistle settled exactly {expected} mail.auth publications across four partitions")
+
+
 def set_paused(paused):
     before = call("GetSubscription", {"subscription": group})
-    check(before.get("paused", False) != paused and before["maxInFlight"] == 1
+    check(before.get("paused", False) != paused and before["maxInFlight"] == 2
           and not before.get("inFlight"), "Unexpected Whistle subscription state")
     request = {"subscription": group, "paused": paused, "operationId": secrets.token_hex(16),
                "expectedRevision": before.get("revision", "0")}
@@ -92,6 +115,8 @@ def resolve(cycle, method, reason, outcome):
     check(result == call(method, request) and result["action"]["outcome"] == outcome
           and result["action"]["actor"] == "ops", f"Unconfirmed Whistle {method}")
 
+
+check_auth_mail()
 
 # A valid Whistle message containing {} cannot name a business job. Only
 # the isolated events subscription is paused. Periodic reconciliation runs on.

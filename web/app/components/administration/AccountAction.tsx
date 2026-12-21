@@ -13,7 +13,7 @@ const actions = {
   "remove-key": ["Remove passkey", "Remove this passkey and invalidate previous sessions and UserInfo tokens."],
   "cancel-recovery": ["Cancel recovery", "Invalidate pending recovery links, grants and enrollment attempts."],
   withdraw: ["Withdraw access", "Stop sharing approved details with this client. The shared account ID stays the same."],
-} satisfies Record<Exclude<Change, "retry-mail">, [Message, Message]>;
+} satisfies Record<Change, [Message, Message]>;
 
 type Props = { action: keyof typeof actions; target: string; id?: string };
 

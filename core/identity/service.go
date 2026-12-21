@@ -27,17 +27,17 @@ type Service struct {
 	OnLogin                    func(success bool)
 	OnLimited                  func()
 
-	PrivacyKey                                                       []byte
-	bound                                                            time.Time
-	initializing, jobsChecked                                        bool
-	Store                                                            Store
-	Issuer, History, DefaultDisplayName                              string
-	Now                                                              func() time.Time
-	CodeTTL, FlowTTL, IDTokenTTL, AccessTokenTTL                     time.Duration
-	Idle, Lifetime, LinkTTL, GrantTTL, ChallengeTTL, ProofTTL        time.Duration
-	AuditTTL, ReceiptTTL, NotificationTTL, RetryInterval, RateWindow time.Duration
-	RateLimit, MaxKeys                                               int
-	Auth                                                             Authenticator
+	PrivacyKey                                                []byte
+	bound                                                     time.Time
+	initializing, jobsChecked                                 bool
+	Store                                                     Store
+	Issuer, History, DefaultDisplayName                       string
+	Now                                                       func() time.Time
+	CodeTTL, FlowTTL, IDTokenTTL, AccessTokenTTL              time.Duration
+	Idle, Lifetime, LinkTTL, GrantTTL, ChallengeTTL, ProofTTL time.Duration
+	AuditTTL, ReceiptTTL, NotificationTTL, RateWindow         time.Duration
+	RateLimit, MaxKeys                                        int
+	Auth                                                      Authenticator
 }
 
 type Account struct {

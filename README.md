@@ -2,7 +2,7 @@
 
 Flint is a self-hosted OpenID Connect Provider for server-side Web applications and native clients. All clients of an issuer receive the same opaque public subject for an account. Each app needs its own user approval, even for identifier-only sign-in. Each issuer controls its own accounts, passkeys and keys.
 
-The Go server and React Router UI run together on one HTTPS origin. Flint keeps issuer state and pending jobs in Flashlight. A separate [Worker](docs/worker.md) receives HTTP Push from [Whistle v0.3.0](https://github.com/anaregdesign/whistle/releases/tag/v0.3.0) for mail, RP notifications and cleanup. The initial implementation is for local development. [Production enrollment](docs/operations.md#before-launch) has separate acceptance checks. `id.anareg.design` is a provisional choice for Anareg.
+The Go server and React Router UI run together on one HTTPS origin. Flint commits issuer state and pending jobs together in Flashlight. A separate [Worker](docs/worker.md) processes HTTP Push for mail, RP notifications and cleanup. [Whistle v0.3.0](https://github.com/anaregdesign/whistle/releases/tag/v0.3.0) schedules delivery attempts, handles retries and keeps delivery history and dead letters. The initial implementation is for local development. [Production enrollment](docs/operations.md#before-launch) has separate acceptance checks. `id.anareg.design` is a provisional choice for Anareg.
 
 For [shared sign-in](docs/shared-issuer.md), start each application with its own client and `scope=openid`. Sign-in leaves membership, publication rights and public names to the application. Users can [review connected apps](docs/connections.md), withdraw claim sharing, disconnect one service and [manage sessions and lost passkeys](docs/self-service.md). The [Go application example](core/examples/relyingparty/) illustrates the revalidation needed for revocation to reach local sessions.
 
@@ -12,7 +12,7 @@ The [Go and TypeScript SDKs](docs/clients.md) cover sign-in, linking existing me
 
 Sign in and open **Account → Developers** (`/account/clients`). [Register your Web app](docs/integration.md#register-a-client) with a name and an exact HTTPS callback on a host you control. Verify with your passkey. Copy the client ID and one-time secret into your server's secret manager. Use the issuer's Discovery document, `client_secret_basic`, Authorization Code with PKCE S256 and `scope=openid`. The page also lets you rotate the secret, revoke grants and disable sign-in.
 
-This is a breaking change. Use a [fresh deployment](docs/operations.md#deploy-the-public-identity-contract). Older databases, registrations and credentials are incompatible.
+**Breaking changes.** Public subjects, self-service registration and the [v2 outbox](docs/worker.md#job-and-outbox) require a [fresh deployment](docs/operations.md#deploy-the-public-identity-contract). Use a new database, issuer identity, registrations, credentials and clean Whistle topics. Resolve outstanding deletion work and fence old writers before switching.
 
 ## Try it locally
 
@@ -40,21 +40,24 @@ Review the [registration terms](docs/operations.md#publish-registration-terms) i
 
 ## Container releases
 
-The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. Pull both at the same version.
+The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. The v0.8.0 images predate public subjects, self-service registration and the v2 delivery format. Build both `:local` images from this checkout for the disposable Compose fixture.
+
+For a compatible release, set the shell variable `version` to the reviewed Git tag and pull both images at that version.
 
 ```sh
-docker pull ghcr.io/anaregdesign/flint:v0.8.0
-docker pull ghcr.io/anaregdesign/flint-worker:v0.8.0
-docker buildx imagetools inspect ghcr.io/anaregdesign/flint:v0.8.0
-docker buildx imagetools inspect ghcr.io/anaregdesign/flint-worker:v0.8.0
+for image in flint flint-worker; do
+  ref="ghcr.io/anaregdesign/$image:${version:?Set version to a compatible release tag}"
+  docker pull "$ref" && docker buildx imagetools inspect "$ref"
+done
 ```
 
-The v0.8.0 images above predate public subjects and self-service registration. Build this checkout for the new behavior. Use the index digest from the inspection output for a [Kubernetes deployment](deploy/kubernetes/README.md). The disposable Compose fixture uses a separate `:local` image. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.
+For [Kubernetes](deploy/kubernetes/README.md), pin each index digest from the inspection output. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.
 
 ## Guides
 
 - [Connect a client](docs/integration.md) explains shared identity, client authentication, PKCE, UserInfo and key rotation.
-- [Administration](docs/administration.md) covers roles, [client management](docs/client-administration.md), [audit and delivery](docs/admin-storage.md) and [language selection](docs/localization.md).
+- [Administration](docs/administration.md) covers roles, [client management](docs/client-administration.md), [audit and pending mail](docs/admin-storage.md) and [language selection](docs/localization.md).
+- [Configure Whistle](docs/operations.md#configure-whistle) and [troubleshoot delivery](docs/operations.md#delivery-and-cleanup) cover the five subscriptions, SMTP health and Redrive.
 - [Configure Flint](docs/configuration.md) lists the environment variables. Flint takes no arguments.
 - [Provision Flashlight](docs/flashlight.md) and [operate Flint](docs/operations.md) cover storage, account administration and recovery.
 - [Architecture](docs/architecture.md) and [Web development](web/README.md) describe the code and build.
@@ -62,7 +65,7 @@ The v0.8.0 images above predate public subjects and self-service registration. B
 
 ## Local checks
 
-Use the Go version in [go.mod](server/go.mod), Elan for [Lean](formal/lean-toolchain), Node.js 24 and Bun 1.3.14. See [browser prerequisites](web/README.md#browser-checks) for Chromium. Install Buf 1.72.0 and build both local images above before the final command.
+Use the Go version in [go.mod](server/go.mod), Elan for [Lean](formal/lean-toolchain), Node.js 24 and Bun 1.3.14. See [browser prerequisites](web/README.md#browser-checks) for Chromium and WebKit. Install Buf 1.72.0 and build both local images above before the final command.
 
 ```sh
 for module in core server worker; do
@@ -70,7 +73,9 @@ for module in core server worker; do
 done
 (cd worker && ./generate.sh && git diff --exit-code -- internal/pb && ./check-sdk.sh)
 (cd formal && lake build && lake env lean -DwarningAsError=true Verify.lean && lake env leanchecker -v Flint)
-(cd web && bun install --frozen-lockfile && bun run typecheck && bun run build && bunx playwright install chromium && bun run e2e && bun run e2e:integrated)
+(cd formal && lake env lean -DwarningAsError=true --run OutboxOracle.lean | diff -u ../core/identity/testdata/outbox.tsv -)
+(cd formal && lake env lean -DwarningAsError=true --run JobsOracle.lean | diff -u ../core/identity/testdata/jobs.tsv -)
+(cd web && bun install --frozen-lockfile && bun run typecheck && bun run build && bunx playwright install chromium webkit && bun run e2e && bun run e2e:integrated && bun run e2e:integrated --browser=webkit --grep @issuer-origin)
 (cd sdk/typescript && bun install --frozen-lockfile && bun run test)
 bun test deploy/kubernetes/manifest.test.ts
 FLINT_TEST_FLASHLIGHT_OTHER_DATABASE=isolation-test scripts/flashlight-test.sh

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/anaregdesign/flint/core/identity"
-	"github.com/anaregdesign/flint/core/teststore"
 	"github.com/anaregdesign/flint/core/webauthn"
 )
 
@@ -157,13 +156,10 @@ func TestAppearanceBindsRegistrationAndMail(t *testing.T) {
 	}
 	save("予約時", "harbor")
 	f.ok(f.s.RequestLink(identity.WithLanguage(f.ctx, "ja"), "signup", address, "", ""))
-	f.outage = true
-	f.now = f.now.Add(time.Second)
-	f.ok(teststore.Sweep(f.ctx, f.s, f))
+	retry := f.failMail()[0]
 	save("登録時", "dawn")
-	f.outage = false
-	f.now = f.now.Add(f.s.RetryInterval)
-	msg := f.delivered("signup")
+	f.ok(f.s.RunJob(f.ctx, retry, f))
+	msg := f.mail[len(f.mail)-1]
 	if msg.DisplayName != "予約時" || msg.Language != "ja" {
 		t.Fatal("retry lost the original service name or language")
 	}

@@ -21,6 +21,8 @@ By default, the fixture provisions only the `flint` database. To choose a differ
 
 For a durable issuer use [separate credentials and storage](../../docs/flashlight.md#provision-an-issuer) and the [Kubernetes example](../kubernetes/README.md).
 
+Whistle schedules retries on five [separately configured routes](../kubernetes/README.md#prepare-the-issuer). Each has a dedicated redrive topic. Links use `flint.mail.auth` and all other mail uses `flint.mail.notification`. The fixture leaves payload access and Discard disabled for every Whistle operator.
+
 ## Enroll the local administrator
 
 Keep Compose running. In a second terminal, set the directory containing the **certificate** printed by `scripts/local.sh`. Use only the disposable fixture.
@@ -43,9 +45,13 @@ scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
 
 The script verifies TLS, readiness, the web UI and Discovery. It checks that only the monitoring credential reads `/metrics` and that it cannot call `/operator`. It submits a signup, reads its message through Mailpit, redeems the verification link once and checks that replay fails. It also checks the private administrator setup link and file permissions, then removes that file. The test never prints a link or grant.
 
+The script stops Mailpit before a fresh signup, checks for HTTP 503 on `mail.auth`, restarts Mailpit and waits for the message without submitting another signup. It also shuts down Whistle while queuing signups and verifies delivery after recovery with both Server replicas stopped. Across all four `mail.auth` partitions, the script checks for one settled publication per signup and an empty DLQ.
+
+Only the disposable smoke run enables Discard on `flint.events.worker` and shortens its policy to two attempts with a fixed 250 ms delay. The test pauses that subscription, publishes a malformed job, resumes it, checks both attempts in each of two cycles and discards the synthetic dead letter.
+
 The smoke test enables the `failover` profile. Both replicas share the test issuer, keys and database. A temporary Compose override lets Docker assign separate loopback ports for both replicas and Mailpit. The script discovers those ports while preserving the original TLS name, `Host` and browser `Origin`. Only the smoke test passes `FLINT_TEST_SMOKE_PORT` to the setup helper.
 
-1. Submit a second signup to the first replica. Stop it after the confirmation message arrives.
+1. Submit another signup to the first replica. Stop it after the confirmation message arrives.
 2. Check the second replica's readiness and exchange the link for an enrollment grant.
 3. Restart the first replica, wait for readiness and stop the second. Confirm that the recovered process rejects the spent link and accepts the grant for WebAuthn registration.
 

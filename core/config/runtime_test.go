@@ -27,7 +27,7 @@ func TestWorkerRole(t *testing.T) {
 		"FLINT_DATA_KEY_FILE": write("data", base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))),
 		"FLINT_CLIENTS_FILE":  "/clients", "FLINT_SIGNING_KEYS_FILE": "/keys",
 		"FLINT_SMTP_ADDR": "smtp.example:587", "FLINT_SMTP_FROM": "notify@example.org",
-		"FLINT_ID_TOKEN_TTL": "5m", "FLINT_NOTIFICATION_TTL": "24h", "FLINT_RETRY_INTERVAL": "30s", "FLINT_RECEIPT_TTL": "1m",
+		"FLINT_ID_TOKEN_TTL": "5m", "FLINT_NOTIFICATION_TTL": "24h", "FLINT_RECEIPT_TTL": "1m",
 	}
 	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 	if _, err := workerSettings([]string{"private"}, func(string) (string, bool) { t.Fatal("read settings before rejecting arguments"); return "", false }); err == nil || strings.Contains(err.Error(), "private") {

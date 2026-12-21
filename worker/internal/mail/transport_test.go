@@ -58,7 +58,7 @@ func startRelay(t *testing.T, sender *SMTP, cfg identity.SMTPTransport) (net.Con
 	t.Helper()
 	msg := identity.Message{
 		Purpose: "changed", Address: "user@example.org", Transport: &cfg,
-		From: "before@queued.example", DisplayName: "Équipe",
+		From: "before@queued.example", DisplayName: "Équipe", Language: "fr",
 		Deadline: time.Now().Add(10 * time.Second),
 	}
 	client, conn := net.Pipe()
@@ -238,7 +238,7 @@ func TestSMTPRefusesUnconfiguredLoopback(t *testing.T) {
 	cfg := sender.Defaults()
 	cfg.Port++
 	msg := identity.Message{
-		Purpose: "changed", Address: "user@example.org", DisplayName: "Test",
+		Purpose: "changed", Address: "user@example.org", DisplayName: "Test", From: cfg.From, Language: "en",
 		Transport: &cfg, Deadline: time.Now().Add(10 * time.Second),
 	}
 	if err := sender.Send(t.Context(), msg); err == nil || !strings.Contains(err.Error(), "private relay requires operator configuration") {
@@ -385,9 +385,86 @@ func TestSMTPRejectedLogin(t *testing.T) {
 		relay.expect("QUIT")
 		relay.reply("221 bye")
 		relay.disconnected()
-		if err := <-done; err == nil || strings.Contains(err.Error(), cfg.Password) {
-			t.Fatal("unexpected success or leaked credential after LOGIN failure")
+		if err := <-done; err == nil || errors.Is(err, identity.ErrRejectedDelivery) || strings.Contains(err.Error(), cfg.Password) {
+			t.Fatal("unexpected success, recipient rejection or leaked credential after LOGIN failure")
 		}
+	}
+}
+
+func TestOnlyPermanentRecipientRejectionIsTerminal(t *testing.T) {
+	server, trust := relayCertificate(t, "127.0.0.1")
+	sender, err := New(config.Runtime{SMTPAddr: "127.0.0.1:465", SMTPCA: trust, From: "test@example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := sender.Defaults()
+	cfg.TLSMode = "implicit"
+	cfg.AuthMethod, cfg.Username, cfg.Password = "login", "lease@example.org", "app-password"
+	for _, tc := range []struct {
+		name, mail, rcpt string
+		terminal         bool
+	}{
+		{"sender rejected", "550 rejected", "", false},
+		{"recipient temporary", "250 accepted", "450 unavailable", false},
+		{"recipient permanent", "250 accepted", "550 unknown user@example.org", true},
+		{"data rejected", "250 accepted", "250 accepted", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conn, done := startRelay(t, sender, cfg)
+			secure := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{server}})
+			relay := relaySession{t, textproto.NewConn(secure)}
+			relay.login(cfg)
+			relay.reply("235 authenticated")
+			relay.expect("MAIL FROM:<before@queued.example>")
+			relay.reply(tc.mail)
+			if tc.rcpt != "" {
+				relay.expect("RCPT TO:<user@example.org>")
+				relay.reply(tc.rcpt)
+			}
+			if tc.rcpt == "250 accepted" {
+				relay.expect("DATA")
+				relay.reply("554 transaction failed")
+			}
+			relay.disconnected()
+			err := <-done
+			if err == nil || errors.Is(err, identity.ErrRejectedDelivery) != tc.terminal {
+				t.Fatalf("unexpected failure classification: %v", err)
+			}
+			if tc.terminal && strings.Contains(err.Error(), "user@example.org") {
+				t.Fatal("classification includes recipient")
+			}
+		})
+	}
+}
+
+func TestRejectIncompleteDeliveryBeforeDial(t *testing.T) {
+	sender, err := New(config.Runtime{SMTPAddr: "smtp.example:25", RPName: "Example", From: "sender@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := sender.Defaults()
+	for name, edit := range map[string]func(*identity.Message){
+		"missing sender":    func(m *identity.Message) { m.From = "" },
+		"invalid sender":    func(m *identity.Message) { m.From = "Name <other@example.org>" },
+		"missing name":      func(m *identity.Message) { m.DisplayName = "" },
+		"sender injection":  func(m *identity.Message) { m.DisplayName = "x\r\nBcc: other@example.org" },
+		"missing language":  func(m *identity.Message) { m.Language = "" },
+		"unknown language":  func(m *identity.Message) { m.Language = "unknown" },
+		"unexpected token":  func(m *identity.Message) { m.Token = "invalid" },
+		"missing transport": func(m *identity.Message) { m.Transport = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			msg := identity.Message{Purpose: "replaced", Address: "user@example.org", From: "before@queued.example",
+				DisplayName: "Équipe", Language: "fr", Deadline: time.Now().Add(time.Minute), Transport: &cfg}
+			edit(&msg)
+			err := sender.send(t.Context(), msg, func(context.Context, string, int) (net.Conn, error) {
+				t.Fatal("attempted delivery with an invalid message")
+				return nil, nil
+			})
+			if err != identity.ErrInvalid {
+				t.Fatalf("expected invalid message, got %v", err)
+			}
+		})
 	}
 }
 
@@ -396,7 +473,9 @@ func TestReserveTimeForCompletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg := identity.Message{Purpose: "changed", Address: "user@example.org", Deadline: time.Now().Add(time.Minute)}
+	cfg := m.Defaults()
+	msg := identity.Message{Purpose: "changed", Address: "user@example.org", Deadline: time.Now().Add(time.Minute),
+		From: cfg.From, DisplayName: "Example", Language: "en", Transport: &cfg}
 	ctx, cancel := context.WithTimeout(t.Context(), 4900*time.Millisecond)
 	defer cancel()
 	if err := m.send(ctx, msg, func(context.Context, string, int) (net.Conn, error) {

@@ -30,7 +30,7 @@ type codec struct {
 // continuation hints and immutable jobs without sending issuer secrets.
 func digest(key []byte, domain string, parts ...string) string {
 	mac := hmac.New(sha256.New, key)
-	fmt.Fprintf(mac, "flint.worker.%s.v1/", domain)
+	fmt.Fprintf(mac, "flint.worker.%s.v2/", domain)
 	for _, part := range parts {
 		fmt.Fprintf(mac, "%d:%s", len(part), part)
 	}
@@ -41,10 +41,9 @@ func newCodec(key []byte, issuer, history string) codec {
 }
 
 type reference struct {
-	Kind       string `json:"kind"`
-	Key        string `json:"key"`
-	Scope      string `json:"scope"`
-	Generation uint64 `json:"generation"`
+	Key   string `json:"key"`
+	Scope string `json:"scope"`
+	Step  uint64 `json:"step,omitempty"`
 }
 
 func opaque(s string) bool {
@@ -55,14 +54,22 @@ func opaque(s string) bool {
 	return err == nil && len(b) == 32
 }
 
-func (r reference) route() string {
+// The job key selects a closed set of routes. Only fan-out and deletion
+// work may introduce a new step. The topic binds the mail class to the ID.
+func (r reference) route(authMail bool) string {
 	kind, suffix, _ := strings.Cut(r.Key, "-")
-	if kind != r.Kind || !opaque(suffix) || !opaque(r.Scope) || r.Generation == 0 {
+	if !opaque(suffix) || !opaque(r.Scope) || authMail && kind != "mail" {
 		return ""
 	}
 	switch kind {
 	case "mail":
-		return "mail"
+		if r.Step != 0 {
+			return ""
+		}
+		if authMail {
+			return "mail.auth"
+		}
+		return "mail.notification"
 	case "event":
 		return "events"
 	case "purge", "termspurge":
@@ -71,8 +78,8 @@ func (r reference) route() string {
 	return ""
 }
 
-func (c codec) job(r reference, due, end int64) (*pb.Message, error) {
-	name := r.route()
+func (c codec) job(r reference, authMail bool, due, end int64) (*pb.Message, error) {
+	name := r.route(authMail)
 	if name == "" || due <= 0 || name == "purge" && end != 0 || name != "purge" && end <= due {
 		return nil, identity.ErrInvalid
 	}
@@ -80,9 +87,9 @@ func (c codec) job(r reference, due, end int64) (*pb.Message, error) {
 	if err != nil {
 		return nil, err
 	}
-	id := digest(c.key, "job", string(data), fmt.Sprint(due), fmt.Sprint(end))
+	id := digest(c.key, "job", topic(name), string(data), fmt.Sprint(due), fmt.Sprint(end))
 	return &pb.Message{
-		Topic: topic(name), Id: "job-" + id, Source: "flint", Type: "flint.job.v1",
+		Topic: topic(name), Id: "job-" + id, Source: "flint", Type: "flint.job.v2",
 		Data: data, ContentType: "application/json", NotBefore: due, ExpiresAt: end,
 	}, nil
 }
@@ -98,9 +105,11 @@ func (c codec) message(ref identity.JobRef) (*pb.Message, error) {
 	var end int64
 	if !ref.Deadline.IsZero() {
 		end = ref.Deadline.UnixMilli()
+		if end <= 0 { // A real deadline must never become the no-expiry sentinel.
+			return nil, identity.ErrInvalid
+		}
 	}
-	kind, _, _ := strings.Cut(ref.Key, "-")
-	return c.job(reference{kind, ref.Key, c.scope, ref.Generation}, first.UnixMilli(), end)
+	return c.job(reference{Key: ref.Key, Scope: c.scope, Step: ref.Step}, ref.AuthMail, first.UnixMilli(), end)
 }
 
 // The full canonical message binds every field, including the window.
@@ -110,14 +119,15 @@ func (c codec) parseJob(m *pb.Message) (identity.JobRef, bool, error) {
 	if json.Unmarshal(m.Data, &r) != nil {
 		return identity.JobRef{}, false, identity.ErrInvalid
 	}
-	expected, err := c.job(r, m.NotBefore, m.ExpiresAt)
+	authMail := m.Topic == topic("mail.auth")
+	expected, err := c.job(r, authMail, m.NotBefore, m.ExpiresAt)
 	if err != nil || !proto.Equal(m, expected) {
 		return identity.JobRef{}, false, identity.ErrInvalid
 	}
 	if r.Scope != c.scope {
 		return identity.JobRef{}, false, nil
 	}
-	ref := identity.JobRef{Key: r.Key, History: c.history, Generation: r.Generation, DueAt: time.UnixMilli(m.NotBefore).UTC()}
+	ref := identity.JobRef{Key: r.Key, History: c.history, Step: r.Step, AuthMail: authMail, DueAt: time.UnixMilli(m.NotBefore).UTC()}
 	if m.ExpiresAt != 0 {
 		ref.Deadline = time.UnixMilli(m.ExpiresAt).UTC()
 	}
@@ -132,8 +142,8 @@ type hint struct {
 func (c codec) continuation(h hint) *pb.Message {
 	data, _ := json.Marshal(h)
 	return &pb.Message{
-		Topic: topic(reconcile), Id: "next-" + digest(c.key, "next", string(data)),
-		Type: "flint.continue.v1", Source: "flint", ContentType: "application/json", Data: data,
+		Topic: topic(reconcile), Id: "next-" + digest(c.key, "next", topic(reconcile), string(data)),
+		Type: "flint.continue.v2", Source: "flint", ContentType: "application/json", Data: data,
 	}
 }
 
@@ -144,7 +154,7 @@ type tick struct {
 
 // A tick is a wake-up only. The cutoff and cursor come from Core.
 func (c codec) wake(m *pb.Message) (bool, error) {
-	if m.Type == "flint.continue.v1" {
+	if m.Type == "flint.continue.v2" {
 		var h hint
 		if json.Unmarshal(m.Data, &h) != nil || !opaque(h.Scope) || !opaque(h.Parent) || !proto.Equal(m, c.continuation(h)) {
 			return false, identity.ErrInvalid

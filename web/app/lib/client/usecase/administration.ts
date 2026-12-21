@@ -26,7 +26,7 @@ export function field(form: FormData | undefined, key: string) {
   return String(form?.get(key) ?? "").trim() || undefined;
 }
 
-export async function change(signal: AbortSignal, form: FormData, account?: string): Promise<Feedback> {
+export async function change(signal: AbortSignal, form: FormData, account: string): Promise<Feedback> {
   if (field(form, "action") === "set-staff" && account) {
     try {
       await service.delegate(signal, account, field(form, "id"), await reauthenticate(signal));
@@ -34,7 +34,7 @@ export async function change(signal: AbortSignal, form: FormData, account?: stri
     } catch (error) { return changeFailure(error); }
   }
   const action = service.changes.find(change => change === field(form, "action"));
-  if (!action || (action === "retry-mail" ? !!account : !account) ||
+  if (!action || !account ||
       (action === "delete" && field(form, "confirm") !== account)) {
     return { error: "Check the selected item and entered values, then try again." };
   }

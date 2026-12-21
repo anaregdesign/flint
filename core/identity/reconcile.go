@@ -11,17 +11,45 @@ import (
 type Publisher interface {
 	Publish(context.Context, JobRef) (string, error)
 	Lookup(context.Context, JobRef) (string, error)
-	Status(context.Context, JobRef, string) (DeliveryStatus, error)
 }
 
-type DeliveryStatus uint8
+const admissionBudget = 4 * time.Second
+
+type admissionEvidence uint8
 
 const (
-	DeliveryPending DeliveryStatus = iota
-	DeliveryDead
-	DeliveryGone
-	DeliveryDone
+	needLookup admissionEvidence = iota
+	firstSend
+	confirmedMissing
 )
+
+type admissionAction string
+
+const (
+	actionLookup  admissionAction = "lookup"
+	actionLatch   admissionAction = "latch"
+	actionPublish admissionAction = "publish"
+	actionStop    admissionAction = "stop"
+)
+
+// Matches Flint.Outbox.plan. Only the writer of the first-send fence can
+// submit without a confirmed Lookup miss. Reserve the whole item budget.
+func admissionPlan(state PublishState, first, now time.Time, evidence admissionEvidence) admissionAction {
+	switch state {
+	case PublishPending:
+		if now.Before(first) || !now.Add(admissionBudget).Before(first.Add(7*24*time.Hour)) {
+			return actionLatch
+		}
+		if evidence == firstSend || evidence == confirmedMissing {
+			return actionPublish
+		}
+		return actionLookup
+	case PublishLookupOnly:
+		return actionLookup
+	default:
+		return actionStop
+	}
+}
 
 var ErrContinuation = errors.New("invalid discovery continuation")
 
@@ -90,7 +118,7 @@ func (s *Service) Reconcile(ctx context.Context, p Publisher) (bool, error) {
 			return false, err
 		}
 		// Keep a separate budget for the checkpoint even on a slow dependency.
-		stop := time.Now().Add(4 * time.Second)
+		stop := time.Now().Add(admissionBudget)
 		if deadline, ok := ctx.Deadline(); ok {
 			if time.Until(deadline) < 2500*time.Millisecond {
 				break
@@ -174,59 +202,9 @@ func (s *Service) reconcileItem(ctx context.Context, key string, cutoff time.Tim
 	if due := tx.ops[key].Expires; due.IsZero() || !due.Before(cutoff) {
 		return nil
 	}
-	persist := func(next time.Time) error {
-		if !ref.Deadline.IsZero() && ref.Deadline.Before(next) {
-			next = ref.Deadline
-		}
-		if err := save(next); err != nil {
-			return err
-		}
-		return tx.Commit()
-	}
 	now := s.Now().UTC()
-	if j.Quarantined {
-		slog.Warn("publication quarantined, operator reconciliation required")
-		return persist(now.Add(time.Hour))
-	}
-	if j.Lease != "" {
-		if now.Before(j.LeaseUntil) {
-			return nil
-		}
-		// The claim may have won the race with storing the publication.
-		// A redrive acknowledges this durable lease without sending again.
-		id := j.Publication
-		if id == "" {
-			id, err = p.Lookup(ctx, ref)
-			if err != nil {
-				return err
-			}
-		}
-		if id == "" {
-			slog.Warn("missing publication for abandoned lease")
-			return ErrUnavailable
-		}
-		status, err := p.Status(ctx, ref, id)
-		if err != nil {
-			return err
-		}
-		if status != DeliveryDone {
-			if status != DeliveryPending {
-				slog.Warn("abandoned lease requires transport reconciliation", "delivery_status", status)
-			}
-			return nil
-		}
-		now = s.Now().UTC()
-		if now.Before(j.LeaseUntil) {
-			return nil
-		}
-		due := j.ClaimedAt.Add(s.RetryInterval)
-		if now.After(due) {
-			due = now
-		}
-		if err := j.Reschedule(due); err != nil {
-			return err
-		}
-		return persist(now)
+	if j.PublishState == PublishAccepted || j.PublishState == PublishQuarantined {
+		return nil
 	}
 	if !ref.Deadline.IsZero() {
 		start := ref.DueAt.Truncate(time.Millisecond)
@@ -235,82 +213,125 @@ func (s *Service) reconcileItem(ctx context.Context, key string, cutoff time.Tim
 		}
 		end := ref.Deadline.Truncate(time.Millisecond)
 		if !start.Before(end) || !now.Before(end) {
-			return persist(ref.Deadline)
+			return commitAdmission(tx, save, ref.Deadline)
 		}
 	}
-	if j.Publication != "" {
-		state, err := p.Status(ctx, ref, j.Publication)
-		if err != nil {
-			return err
-		}
-		// A retained receipt, DLQ or lost event is never permission to reset
-		// Whistle's attempt budget. The operator reconciles unresolved jobs.
-		if state != DeliveryPending {
-			slog.Warn("publication requires reconciliation", "delivery_status", state)
-		}
-		return persist(now.Add(30 * time.Second))
-	}
-	var id string
+
+	evidence := firstSend
 	if j.FirstPublish.IsZero() {
 		j.FirstPublish = now
-		if err := persist(now); err != nil {
+		if err := commitAdmission(tx, save, now); err != nil {
 			return err
 		}
 	} else {
-		id, err = p.Lookup(ctx, ref)
-		if err != nil && !errors.Is(err, ErrInvalid) {
-			return err
-		}
-	}
-	if err == nil && id == "" {
-		now = s.Now().UTC()
-		// Leave the entire possible network budget inside the dedup window.
-		if j.LookupOnly || now.Before(j.FirstPublish) || !now.Add(4*time.Second).Before(j.FirstPublish.Add(7*24*time.Hour)) {
-			slog.Warn("publication unresolved outside deduplication window")
-			if !j.LookupOnly && !j.FirstPublish.IsZero() && !tx.done {
-				// Once the clock has left the safe window, never reopen it
-				// after a later rollback, even if Lookup still returns absent.
-				j.LookupOnly = true
-				if err := persist(now.Add(30 * time.Second)); err != nil {
-					return err
-				}
+		// Latch an unsafe observation even if Lookup itself fails or the
+		// clock returns to the safe interval during the request.
+		if admissionPlan(j.PublishState, j.FirstPublish, now, needLookup) == actionLatch {
+			j.PublishState = PublishLookupOnly
+			if err := commitAdmission(tx, save, tx.ops[key].Expires); err != nil {
+				return err
 			}
-			return ErrUnavailable
 		}
-		if !ref.Deadline.IsZero() && !now.Before(ref.Deadline.Truncate(time.Millisecond)) {
-			return ErrLate
+		id, err := p.Lookup(ctx, ref)
+		if err != nil || id != "" {
+			return s.rememberAdmission(ctx, ref, j.FirstPublish, id, err)
 		}
-		id, err = p.Publish(ctx, ref)
-		if err != nil && !errors.Is(err, ErrInvalid) {
-			return err
-		}
-		if err == nil && id == "" {
-			return ErrUnavailable
-		}
+		evidence = confirmedMissing
 	}
-	// A Push can complete before Publish replies. Never update a lease's
-	// observed version or restore a row removed by that Push.
-	quarantine := errors.Is(err, ErrInvalid)
-	done := s.Begin(ctx)
-	current, observed, remember, err := s.InspectJob(done, key)
+
+	// The first write or Lookup may have raced another reconciler, a
+	// verified Push, or a rollback. Recheck the exact step before sending.
+	check := s.Begin(ctx)
+	current, err := check.admissionRecord(ref, j.FirstPublish)
 	if err != nil || current == nil {
 		return err
 	}
-	if current.Quarantined || current.Lease != "" || current.Publication != "" || observed.Generation != ref.Generation || observed.History != ref.History || !current.FirstPublish.Equal(j.FirstPublish) {
+	if current.PublishState == PublishPending {
+		eligible, err := s.jobEligible(check, current, s.Now())
+		if err != nil {
+			return err
+		}
+		if !eligible {
+			return check.removeJob(key)
+		}
+	}
+	now = s.Now().UTC()
+	switch admissionPlan(current.PublishState, current.FirstPublish, now, evidence) {
+	case actionStop:
 		return nil
+	case actionLatch:
+		current.PublishState = PublishLookupOnly
+		if err := check.Put(key, current.body, check.ops[key].Expires); err != nil {
+			return err
+		}
+		if err := check.Commit(); err != nil {
+			return err
+		}
+		return ErrUnavailable
+	case actionPublish:
+		if !ref.Deadline.IsZero() && !now.Before(ref.Deadline.Truncate(time.Millisecond)) {
+			return ErrLate
+		}
+		id, err := p.Publish(ctx, ref)
+		return s.rememberAdmission(ctx, ref, j.FirstPublish, id, err)
+	default:
+		// An absent Lookup cannot clear a durable lookup-only fence.
+		return ErrUnavailable
 	}
-	if quarantine {
-		current.Quarantined = true
-		slog.Warn("conflicting publication quarantined")
-	} else {
-		current.Publication = id
-	}
-	next := s.Now().UTC().Add(30 * time.Second)
-	if !ref.Deadline.IsZero() && ref.Deadline.Before(next) {
-		next = ref.Deadline
-	}
-	if err := remember(next); err != nil {
+}
+
+func commitAdmission(tx *Tx, save func(time.Time) error, next time.Time) error {
+	if err := save(next); err != nil {
 		return err
 	}
-	return done.Commit()
+	return tx.Commit()
+}
+
+// Unlike discovery this read must never clean up a different or already
+// accepted step. The exact version stays in the transaction's guard set.
+func (tx *Tx) admissionRecord(ref JobRef, first time.Time) (*jobRecord, error) {
+	r, err := tx.jobRecord(ref.Key)
+	if err != nil || r == nil || r.ref() != ref || !r.FirstPublish.Equal(first) {
+		return nil, err
+	}
+	if !r.valid(tx.s.History) {
+		return nil, ErrUnavailable
+	}
+	return r, nil
+}
+
+// Push can bind the publication, advance a step or remove the job before
+// Publish replies. No late receipt or conflict may overwrite that outcome.
+func (s *Service) rememberAdmission(ctx context.Context, ref JobRef, first time.Time, id string, result error) error {
+	if result != nil && !errors.Is(result, ErrInvalid) {
+		return result
+	}
+	if result == nil && !publicationID.MatchString(id) {
+		return ErrUnavailable
+	}
+	tx := s.Begin(ctx)
+	j, err := tx.admissionRecord(ref, first)
+	if err != nil || j == nil {
+		return err
+	}
+	if j.PublishState != PublishPending && j.PublishState != PublishLookupOnly {
+		return nil
+	}
+	if result != nil {
+		j.PublishState = PublishQuarantined
+	} else {
+		j.PublishState, j.Publication = PublishAccepted, id
+	}
+	// Notifications remain indexed solely for expiry. Purge obligations
+	// have no deadline and remain in primary storage until Push progresses.
+	if err := tx.Put(ref.Key, j.body, ref.Deadline); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if result != nil {
+		slog.Warn("conflicting publication quarantined")
+	}
+	return nil
 }

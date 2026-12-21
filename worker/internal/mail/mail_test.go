@@ -14,11 +14,12 @@ import (
 )
 
 func TestTranslatedMessage(t *testing.T) {
-	smtp := &SMTP{issuer: "https://id.example", from: "flint@example.org", defaultDisplayName: "Example ID"}
+	smtp := &SMTP{issuer: "https://id.example"}
 	expires := time.Date(2030, 1, 1, 17, 0, 0, 0, time.FixedZone("JST", 9*60*60))
 	for _, purpose := range []string{"signup", "email", "recovery", "changed", "replaced",
 		"key-added", "key-removed", "recovery-locked", "recovery-unlocked"} {
-		m := identity.Message{Purpose: purpose, Address: "user@example.net", Deadline: expires}
+		m := identity.Message{Purpose: purpose, Address: "user@example.net", Deadline: expires,
+			From: "flint@example.org", DisplayName: "Example ID"}
 		link := purpose == "signup" || purpose == "email" || purpose == "recovery"
 		if link {
 			m.Token = identity.Random()
@@ -28,7 +29,6 @@ func TestTranslatedMessage(t *testing.T) {
 			{"en", "Confirm your email", "Expires"},
 			{"es", "Confirma tu correo electrónico", "Este enlace caduca"},
 			{"fr", "Confirmez votre adresse e-mail", "Ce lien expire"},
-			{"", "Confirm your email", "Expires"},
 		} {
 			m.Language = tc.language
 			data, err := smtp.render(m)
@@ -44,7 +44,7 @@ func TestTranslatedMessage(t *testing.T) {
 			}
 			subject, err := new(mime.WordDecoder).DecodeHeader(message.Header.Get("Subject"))
 			if err != nil || subject == "" || (purpose == "signup" && subject != tc.signup) ||
-				(tc.language != "" && tc.language != "en" && subject == translations["en"].subjects[purpose]) {
+				(tc.language != "en" && subject == translations["en"].subjects[purpose]) {
 				t.Fatalf("subject %s %s %q", purpose, tc.language, subject)
 			}
 			b, err := io.ReadAll(quotedprintable.NewReader(message.Body))
@@ -52,7 +52,7 @@ func TestTranslatedMessage(t *testing.T) {
 				t.Fatal(err)
 			}
 			body := string(b)
-			if !link && tc.language != "" && !strings.Contains(body, translations[tc.language].alert) {
+			if !link && !strings.Contains(body, translations[tc.language].alert) {
 				t.Fatal("security notice missing localized contact instructions")
 			}
 			if !strings.Contains(body, subject) || strings.Contains(body, "https://") != link {
@@ -63,15 +63,14 @@ func TestTranslatedMessage(t *testing.T) {
 			}
 		}
 	}
-	if _, err := smtp.render(identity.Message{Purpose: "replaced", Token: "invalid"}); err == nil {
-		t.Fatal("unexpected authorization link")
-	}
 }
 
 func TestServiceNameInFromHeader(t *testing.T) {
-	smtp := &SMTP{from: "noreply@example.org", defaultDisplayName: "Initial ID"}
-	for _, name := range []string{"", "テストサービス", "ID, \"Friends\" <other@example.net>", "🦊 ID", strings.Repeat("海", 64)} {
-		data, err := smtp.render(identity.Message{Purpose: "replaced", Address: "user@example.org", DisplayName: name})
+	smtp := &SMTP{}
+	for _, name := range []string{"テストサービス", "ID, \"Friends\" <other@example.net>", "🦊 ID", strings.Repeat("海", 64)} {
+		msg := identity.Message{Purpose: "replaced", Address: "user@example.org", Language: "ja",
+			From: "noreply@example.org", DisplayName: name}
+		data, err := smtp.render(msg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -80,15 +79,8 @@ func TestServiceNameInFromHeader(t *testing.T) {
 			t.Fatal(err)
 		}
 		addresses, err := m.Header.AddressList("From")
-		want := name
-		if want == "" {
-			want = smtp.defaultDisplayName
-		}
-		if err != nil || len(addresses) != 1 || addresses[0].Name != want || addresses[0].Address != smtp.from {
+		if err != nil || len(addresses) != 1 || addresses[0].Name != name || addresses[0].Address != msg.From {
 			t.Fatalf("malformed sender for %q: %v", name, err)
 		}
-	}
-	if _, err := smtp.render(identity.Message{Purpose: "replaced", DisplayName: "x\r\nBcc: other@example.org"}); err != identity.ErrInvalid {
-		t.Fatal("sender injection")
 	}
 }

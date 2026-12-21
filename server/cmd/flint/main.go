@@ -80,7 +80,7 @@ func run() error {
 		Idle: c.SessionIdleTimeout, Lifetime: c.SessionMaxLifetime, CodeTTL: c.CodeTTL, FlowTTL: c.FlowTTL,
 		IDTokenTTL: c.IDTokenTTL, AccessTokenTTL: c.AccessTokenTTL, LinkTTL: c.LinkTTL, GrantTTL: c.GrantTTL,
 		ChallengeTTL: c.ChallengeTTL, ProofTTL: c.ProofTTL, AuditTTL: c.AuditTTL, ReceiptTTL: c.ReceiptTTL,
-		NotificationTTL: c.NotificationTTL, RetryInterval: c.RetryInterval, RateWindow: c.RateWindow,
+		NotificationTTL: c.NotificationTTL, RateWindow: c.RateWindow,
 		RateLimit: c.RateLimit, MaxKeys: c.MaxKeys,
 	}
 	if err = s.OpenReplica(setup); err != nil {

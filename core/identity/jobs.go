@@ -5,41 +5,74 @@ import (
 	"encoding/base64"
 	"errors"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 )
 
-// Job is embedded in each sealed business record. The store's expiry is a
-// discovery hint and can change independently of the immutable JobRef.
+// PublishState describes admission only. Whistle owns the subsequent delivery.
+type PublishState string
+
+const (
+	PublishPending     PublishState = ""
+	PublishLookupOnly  PublishState = "lookup-only"
+	PublishQuarantined PublishState = "quarantined"
+	PublishAccepted    PublishState = "accepted"
+)
+
+// ErrRejectedDelivery identifies a definitive permanent recipient rejection.
+var ErrRejectedDelivery = errors.New("delivery rejected by recipient")
+
+var publicationID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
+
+// DeliveryPosition is a replay fence supplied by Whistle. Only Whistle
+// allocates attempts and redrive cycles. Flint never advances this value.
+type DeliveryPosition struct {
+	Cycle   uint64
+	Attempt uint32
+}
+
+func (p DeliveryPosition) after(last DeliveryPosition) bool {
+	return p.Cycle > last.Cycle || (p.Cycle == last.Cycle && p.Attempt > last.Attempt)
+}
+
+type ExecutionClaim struct {
+	DeliveryID string
+	Until      time.Time
+}
+
+// Job is embedded in the encrypted business document. A step identifies
+// new bounded work. Delivery retries do not mutate the step or its timing.
 type Job struct {
-	Generation   uint64
-	JobHistory   string
+	JobHistory   string `json:"OutboxHistory"`
+	Step         uint64
 	DueAt        time.Time
-	FirstPublish time.Time `json:",omitzero"`
-	Publication  string    `json:",omitempty"`
-	LookupOnly   bool      `json:",omitempty"`
-	Quarantined  bool      `json:",omitempty"`
-	Lease        string    `json:",omitempty"`
-	ClaimedAt    time.Time `json:",omitzero"`
-	LeaseUntil   time.Time `json:",omitzero"`
+	FirstPublish time.Time        `json:",omitzero"`
+	PublishState PublishState     `json:",omitempty"`
+	Publication  string           `json:",omitempty"`
+	LastAttempt  DeliveryPosition `json:",omitzero"`
+	Claim        *ExecutionClaim  `json:",omitempty"`
 }
 
 type JobRef struct {
 	Key, History    string
-	Generation      uint64
+	Step            uint64
+	AuthMail        bool
 	DueAt, Deadline time.Time
+	// Only present on the authenticated delivery, never in its Message.
+	PublicationID, DeliveryID string
+	DeliveryPosition
 }
 
 func (s *Service) newJob(due time.Time) Job {
-	return Job{Generation: 1, JobHistory: s.History, DueAt: due.UTC()}
+	return Job{JobHistory: s.History, DueAt: due.UTC()}
 }
 
-// Reschedule retires the prior publication and lease in the same row update.
-func (j *Job) Reschedule(due time.Time) error {
-	if j.Generation == 0 || j.Generation == math.MaxUint64 || due.IsZero() {
-		return ErrUnavailable
+func (j *Job) advanceStep(due time.Time) error {
+	if j.Step == math.MaxUint64 || due.IsZero() {
+		return ErrInvalid
 	}
-	*j = Job{Generation: j.Generation + 1, JobHistory: j.JobHistory, DueAt: due.UTC()}
+	*j = Job{Step: j.Step + 1, JobHistory: j.JobHistory, DueAt: due.UTC()}
 	return nil
 }
 
@@ -60,9 +93,10 @@ func jobKind(key string) string {
 // Decode the business record as well as its outbox fields.
 type jobRecord struct {
 	*Job
-	key      string
-	deadline time.Time
-	body     any
+	key        string
+	deliveryID string
+	deadline   time.Time
+	body       any
 }
 
 func (tx *Tx) jobRecord(key string) (*jobRecord, error) {
@@ -87,9 +121,6 @@ func (tx *Tx) jobRecord(key string) (*jobRecord, error) {
 	if err != nil || !found {
 		return nil, err
 	}
-	if tx.ops[key].Expires.IsZero() {
-		return nil, ErrUnavailable
-	}
 	switch v := r.body.(type) {
 	case *queuedMessage:
 		if v.Deadline.IsZero() || v.History == "" || v.Account == "" {
@@ -110,22 +141,47 @@ func (tx *Tx) jobRecord(key string) (*jobRecord, error) {
 			return nil, ErrUnavailable
 		}
 	}
+	// Accepted and quarantined deletion work has no expiry and is not
+	// discoverable for another submission. Only its primary row is needed.
+	unindexed := r.deadline.IsZero() && (r.PublishState == PublishAccepted || r.PublishState == PublishQuarantined)
+	if tx.ops[key].Expires.IsZero() != unindexed {
+		return nil, ErrUnavailable
+	}
 	return r, nil
 }
 
 func (r *jobRecord) ref() JobRef {
-	return JobRef{Key: r.key, History: r.JobHistory, Generation: r.Generation, DueAt: r.DueAt, Deadline: r.deadline}
+	m, isMail := r.body.(*queuedMessage)
+	return JobRef{Key: r.key, History: r.JobHistory, Step: r.Step, AuthMail: isMail && m.Token != "", DueAt: r.DueAt, Deadline: r.deadline}
 }
 
 func (r *jobRecord) valid(history string) bool {
-	if r.Generation == 0 || r.JobHistory != history || r.DueAt.IsZero() {
+	if r.JobHistory != history || history == "" || !r.DueAt.After(time.Unix(0, 0)) {
 		return false
 	}
-	if r.Lease == "" {
-		return r.ClaimedAt.IsZero() && r.LeaseUntil.IsZero()
+	if m, ok := r.body.(*queuedMessage); ok && (r.Step != 0 || m.History != history) {
+		return false
 	}
-	return !r.deadline.IsZero() && !r.ClaimedAt.Before(r.DueAt) && r.ClaimedAt.Before(r.LeaseUntil) &&
-		r.LeaseUntil.Equal(minTime(r.ClaimedAt.Add(30*time.Second), r.deadline))
+	if n, ok := r.body.(*Notice); ok && n.History != history {
+		return false
+	}
+	if r.LastAttempt != (DeliveryPosition{}) && (r.PublishState != PublishAccepted || r.deadline.IsZero() ||
+		r.LastAttempt.Attempt == 0 || r.LastAttempt.Attempt > 32) {
+		return false
+	}
+	switch r.PublishState {
+	case PublishPending:
+		return r.Publication == "" && r.Claim == nil
+	case PublishLookupOnly, PublishQuarantined:
+		return !r.FirstPublish.IsZero() && r.Publication == "" && r.Claim == nil
+	case PublishAccepted:
+		if r.FirstPublish.IsZero() || !publicationID.MatchString(r.Publication) {
+			return false
+		}
+		return r.Claim == nil || (r.Claim.DeliveryID != "" && r.LastAttempt.Attempt > 0 && !r.deadline.IsZero() &&
+			r.Claim.Until.After(r.DueAt) && !r.Claim.Until.After(r.deadline))
+	}
+	return false
 }
 
 func minTime(a, b time.Time) time.Time {
@@ -157,7 +213,7 @@ func (s *Service) InspectJob(tx *Tx, key string) (*Job, JobRef, func(time.Time) 
 		return nil, JobRef{}, nil, ErrUnavailable
 	}
 	now := s.Now()
-	if r.Lease == "" || !now.Before(r.LeaseUntil) {
+	if r.Claim == nil || !now.Before(r.Claim.Until) {
 		eligible, err := s.jobEligible(tx, r, now)
 		if err != nil {
 			return nil, JobRef{}, nil, err
@@ -167,7 +223,7 @@ func (s *Service) InspectJob(tx *Tx, key string) (*Job, JobRef, func(time.Time) 
 		}
 	}
 	return r.Job, r.ref(), func(next time.Time) error {
-		if next.IsZero() || !r.valid(s.History) {
+		if next.IsZero() != (r.deadline.IsZero() && (r.PublishState == PublishAccepted || r.PublishState == PublishQuarantined)) || !r.valid(s.History) {
 			return ErrUnavailable
 		}
 		return tx.Put(key, r.body, next)
@@ -228,13 +284,14 @@ func (r *jobRecord) matches(ref JobRef) bool {
 		(ref.DueAt.Equal(r.DueAt) && ref.Deadline.Equal(r.deadline))
 }
 
-// RunJob executes only the referenced generation. An authenticated duplicate
-// can safely acknowledge a durable lease as its expiry stays indexed.
+// RunJob handles one authenticated Push. A live claim is not completion
+// evidence. Redelivery is the only path that can reclaim expired work.
 func (s *Service) RunJob(ctx context.Context, ref JobRef, sender Sender) error {
 	if s.bound.IsZero() || s.initializing {
 		return ErrUnavailable
 	}
-	if ref.Generation == 0 || ref.History == "" || ref.DueAt.IsZero() || jobKind(ref.Key) == "" {
+	if ref.History == "" || !publicationID.MatchString(ref.PublicationID) || ref.DeliveryID == "" ||
+		ref.Attempt == 0 || ref.Attempt > 32 || ref.DueAt.IsZero() || jobKind(ref.Key) == "" {
 		return ErrInvalid
 	}
 	if ref.History != s.History {
@@ -248,25 +305,33 @@ func (s *Service) RunJob(ctx context.Context, ref JobRef, sender Sender) error {
 	if !r.valid(s.History) {
 		return ErrUnavailable
 	}
-	if ref.Generation < r.Generation {
+	if ref.Step < r.Step {
 		return nil
 	}
-	if r.Quarantined {
+	if ref.Step != r.Step || !r.matches(ref) || ref.AuthMail != r.ref().AuthMail {
+		return ErrInvalid
+	}
+	if r.PublishState == PublishQuarantined || r.FirstPublish.IsZero() {
 		return ErrUnavailable
 	}
-	if ref.Generation > r.Generation || !r.matches(ref) {
+	if r.Publication != "" && ref.PublicationID != r.Publication {
 		return ErrInvalid
 	}
 	now := s.Now()
-	if r.Lease != "" {
-		return nil
+	if r.Claim != nil && now.Before(r.Claim.Until) {
+		return ErrUnavailable
 	}
 	if !r.deadline.IsZero() && !now.Before(r.deadline) {
 		return tx.removeJob(ref.Key)
 	}
-	if now.Before(r.DueAt) {
+	if now.Before(r.DueAt) || !ref.after(r.LastAttempt) {
 		return ErrUnavailable
 	}
+	// The Push can win the race against the Publish response. Bind its
+	// receipt in the same transaction as the claim or the split.
+	r.PublishState, r.Publication = PublishAccepted, ref.PublicationID
+	r.deliveryID = ref.DeliveryID
+	r.LastAttempt = ref.DeliveryPosition
 	switch v := r.body.(type) {
 	case *queuedMessage:
 		return s.sendMail(ctx, tx, r, v, sender)
@@ -285,76 +350,82 @@ func (s *Service) RunJob(ctx context.Context, ref JobRef, sender Sender) error {
 func (s *Service) deliver(ctx context.Context, tx *Tx, r *jobRecord, send func(context.Context) error) error {
 	now := s.Now().UTC()
 	until := minTime(now.Add(30*time.Second), r.deadline)
+	if limit, ok := ctx.Deadline(); ok {
+		until = minTime(until, now.Add(time.Until(limit)))
+	}
 	if now.Before(r.DueAt) || until.Sub(now) < 5*time.Second {
 		return ErrUnavailable
 	}
-	if limit, ok := ctx.Deadline(); ok && time.Until(limit) < 5*time.Second {
-		return ErrUnavailable
-	}
-	r.Lease, r.ClaimedAt, r.LeaseUntil = Random(), now, until
+	r.Claim = &ExecutionClaim{DeliveryID: r.deliveryID, Until: until.UTC()}
 	tx.Before(until)
-	if err := tx.Put(r.key, r.body, until); err != nil {
+	if err := tx.Put(r.key, r.body, r.deadline); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	start := s.Now()
-	if start.Before(now) || until.Sub(start) < 5*time.Second {
+	if start.Before(now) || until.Sub(start) <= 5*time.Second {
 		return ErrUnavailable
 	}
 	call, cancel := context.WithTimeout(ctx, until.Sub(start))
 	defer cancel()
-	if limit, _ := call.Deadline(); call.Err() != nil || time.Until(limit) < 5*time.Second {
+	if limit, _ := call.Deadline(); call.Err() != nil || time.Until(limit) <= 5*time.Second {
 		return ErrUnavailable
 	}
-	ok := send(call) == nil
-	return s.finishJob(ctx, r, ok, s.Now().UTC())
+	outcome := send(call)
+	return s.finishJob(ctx, r, outcome, start, s.Now().UTC())
 }
 
-// Re-read the exact lease on each definite conflict. A concurrent SMTP
-// observation may contend with this completion. Never repeat the external call.
-func (s *Service) finishJob(ctx context.Context, held *jobRecord, ok bool, at time.Time) error {
+// Re-read the exact attempt on definite contention over the shared SMTP
+// observation. Never replay the external call or ACK an uncertain outcome.
+func (s *Service) finishJob(ctx context.Context, held *jobRecord, outcome error, start, at time.Time) error {
+	if at.Before(start) {
+		return ErrUnavailable
+	}
 	for range 8 {
 		tx := s.Begin(ctx)
 		r, err := tx.jobRecord(held.key)
-		if err != nil || r == nil {
+		if err != nil {
 			return err
 		}
-		if r.JobHistory != held.JobHistory || r.Generation != held.Generation || r.Lease != held.Lease {
-			return nil
-		}
-		now := s.Now()
-		if !r.valid(s.History) || !r.DueAt.Equal(held.DueAt) || !r.deadline.Equal(held.deadline) ||
-			!r.ClaimedAt.Equal(held.ClaimedAt) || !r.LeaseUntil.Equal(held.LeaseUntil) ||
-			at.Before(r.ClaimedAt) || now.Before(at) || !now.Before(r.LeaseUntil) {
+		if r == nil || !r.valid(held.JobHistory) || r.Step != held.Step ||
+			r.Publication != held.Publication || r.LastAttempt != held.LastAttempt ||
+			r.Claim == nil || r.Claim.DeliveryID != held.Claim.DeliveryID ||
+			!r.Claim.Until.Equal(held.Claim.Until) || !r.DueAt.Equal(held.DueAt) || !r.deadline.Equal(held.deadline) {
 			return ErrUnavailable
 		}
-		tx.Before(r.LeaseUntil)
-		if m, isMail := r.body.(*queuedMessage); isMail {
-			m.Failed = !ok
-			if err = s.observeSMTP(tx, at, ok); err != nil {
+		now := s.Now()
+		if now.Before(at) || !now.Before(r.Claim.Until) {
+			return ErrUnavailable
+		}
+		tx.Before(r.Claim.Until)
+		_, mail := r.body.(*queuedMessage)
+		if mail {
+			if err = s.observeSMTP(tx, at, outcome == nil); err != nil {
 				return err
 			}
 		}
-		if ok {
+		terminal := outcome == nil || (mail && errors.Is(outcome, ErrRejectedDelivery))
+		if terminal {
 			err = tx.Delete(r.key)
 		} else {
-			err = r.Reschedule(r.ClaimedAt.Add(s.RetryInterval))
-			if err == nil {
-				next := now
-				if !r.DueAt.Before(r.deadline) {
-					next = r.deadline
-				}
-				err = tx.Put(r.key, r.body, next)
-			}
+			r.Claim = nil
+			err = tx.Put(r.key, r.body, r.deadline)
 		}
 		if err != nil {
 			return err
 		}
-		if err = tx.Commit(); !errors.Is(err, ErrConflict) {
+		if err = tx.Commit(); errors.Is(err, ErrConflict) {
+			continue
+		}
+		if err != nil {
 			return err
 		}
+		if !terminal {
+			return ErrUnavailable
+		}
+		return nil
 	}
 	return ErrConflict
 }

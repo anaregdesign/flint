@@ -10,14 +10,14 @@ import (
 
 func TestIncompatibleDeploymentRemainsUntouched(t *testing.T) {
 	ctx := t.Context()
-	for _, name := range []string{"History", "HistoryV2", "HistoryV3", "HistoryV4", "mixed", "no-phase"} {
+	for _, name := range []string{"History", "HistoryV2", "HistoryV3", "HistoryV4", "PublicHistory", "mixed", "no-phase"} {
 		t.Run(name, func(t *testing.T) {
 			db := &observedStore{Store: teststore.New()}
 			s := &identity.Service{Store: db, Issuer: "https://id.example", History: "h", Now: time.Now, ReceiptTTL: time.Hour}
 			marker := map[string]any{"Issuer": s.Issuer, "Ready": true, name: "h"}
 			if name == "mixed" || name == "no-phase" {
 				delete(marker, name)
-				marker["PublicHistory"] = "h"
+				marker["DeliveryHistory"] = "h"
 				if name == "mixed" {
 					marker["HistoryV4"] = "h"
 				} else {

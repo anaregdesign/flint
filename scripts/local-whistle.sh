@@ -37,20 +37,27 @@ def credential(directory, name):
     return "/" + str(path)
 
 policy, topics = [], []
-for lane in ("reconcile", "mail", "events", "purge"):
+# Each source and its private redrive topic have the same partition count.
+# Each partition processes one head at a time, including its retry delay.
+for lane, partitions, attempts, first, maximum in (
+    ("reconcile", 1, 5, "1s", "8s"),
+    ("mail.auth", 4, 6, "1s", "15s"),
+    ("mail.notification", 2, 8, "2s", "60s"),
+    ("events", 2, 10, "5s", "5m"),
+    ("purge", 2, 12, "5s", "10m"),
+):
     source = "flint." + lane
     group = source + ".worker"
     retry = source + ".redrive"
     for name in (source, retry):
-        policy.append(dict(keyspace="whistle", id=name, partitions=1, publishers=["whistle-fixture"],
+        policy.append(dict(keyspace="whistle", id=name, partitions=partitions, publishers=["whistle-fixture"],
                            groups={group: ["whistle-fixture"]}, retention_bytes=1048576, retain_until_ack=True))
     push = dict(endpoint="https://worker:8443/push/" + lane, timeout="20s",
                 token_file=credential("credentials", lane+".push"))
     operator = dict(name="ops", token_file=credential("coordinator", lane+".operator"))
-    subscription = dict(name=group, redrive_topic=retry, push=push, operators=[operator], max_in_flight=1)
-    if lane == "events":
-        subscription["retry"] = dict(max_attempts=2, initial_backoff="250ms", max_backoff="250ms")
-        operator["discard"] = True
+    subscription = dict(name=group, redrive_topic=retry, push=push, operators=[operator],
+                        max_in_flight=partitions, retry=dict(max_attempts=attempts, initial_backoff=first,
+                                                          max_backoff=maximum, multiplier=2, jitter=True))
     topic = dict(name=source, publish_token_file=credential("credentials", lane+".publish"),
                  subscriptions=[subscription])
     if lane == "reconcile":

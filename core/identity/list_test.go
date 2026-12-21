@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -218,132 +217,198 @@ func TestAuditPageFiltersAndExpiration(t *testing.T) {
 	}
 }
 
-func TestFailedMailRetryPreservesOriginalLinkAndLanguage(t *testing.T) {
-	for _, language := range []string{"ja", "en", "es", "fr"} {
-		t.Run(language, func(t *testing.T) {
-			failedMailRetry(t, language)
+// Match the D4 visibility and redaction examples in Flint.AdminStorage.
+// Read the production message shape only in a private test fixture.
+type storedMail struct {
+	identity.Job
+	identity.Message
+}
+
+func adminMailFixture(t *testing.T, f *lifecycle) (string, storedMail) {
+	t.Helper()
+	f.ok(f.s.RequestLink(f.ctx, "signup", "private@example.test", "", ""))
+	keys := f.jobKeys("mail")
+	if len(keys) != 1 {
+		t.Fatal("missing mail fixture")
+	}
+	var m storedMail
+	tx := f.s.Begin(f.ctx)
+	found, err := tx.Get(keys[0], &m)
+	f.ok(err)
+	f.ok(tx.Commit())
+	if !found {
+		t.Fatal("missing mail document")
+	}
+	return keys[0], m
+}
+
+func TestAdminMailProjectionAndGuards(t *testing.T) {
+	f := newLifecycle(t)
+	key, m := adminMailFixture(t, f)
+	q := identity.AdminFilter{ActorID: "viewer"}
+	read := func(tx *identity.Tx) []identity.AdminMessage {
+		t.Helper()
+		rows, _, err := f.s.AdminMail(tx, q)
+		f.ok(err)
+		return rows
+	}
+	stale := f.s.Begin(f.ctx)
+	rows := read(stale)
+	if len(rows) != 1 || rows[0].PublicationState != "pending" || rows[0].PublicationID != "" ||
+		rows[0].Purpose != "signup" || rows[0].Topic != "mail.auth" || !rows[0].Deadline.Equal(m.Deadline) {
+		t.Fatalf("unexpected pending projection: %+v", rows)
+	}
+	data, err := json.Marshal(rows[0])
+	f.ok(err)
+	var fields map[string]string
+	f.ok(json.Unmarshal(data, &fields))
+	if len(fields) != 4 || fields["topic"] != "mail.auth" || fields["publication_state"] != "pending" ||
+		fields["purpose"] != "signup" || fields["deadline"] == "" {
+		t.Fatal("unexpected public mail fields")
+	}
+	ref := f.admit(key)
+	if !errors.Is(stale.Commit(), identity.ErrConflict) {
+		t.Fatal("stale publication evidence released")
+	}
+	stale = f.s.Begin(f.ctx)
+	rows = read(stale)
+	if len(rows) != 1 || rows[0].PublicationState != "accepted" || rows[0].PublicationID != ref.PublicationID {
+		t.Fatalf("missing admission evidence: %+v", rows)
+	}
+	expired := f.s.Begin(f.ctx)
+	read(expired)
+	live := f.now
+	f.now = m.Deadline
+	if !errors.Is(expired.Commit(), identity.ErrUnauthorized) {
+		t.Fatal("released mail at its deadline")
+	}
+	tx := f.s.Begin(f.ctx)
+	if len(read(tx)) != 0 {
+		t.Fatal("expired mail visible")
+	}
+	f.ok(tx.Commit())
+	f.now = live
+	f.verify(m.Message)
+	if !errors.Is(stale.Commit(), identity.ErrConflict) {
+		t.Fatal("a consumed link did not invalidate the guarded page")
+	}
+	tx = f.s.Begin(f.ctx)
+	if len(read(tx)) != 0 {
+		t.Fatal("obsolete mail visible")
+	}
+	f.ok(tx.Commit())
+}
+
+func TestAdminMailHistoryAndCorruptReceipt(t *testing.T) {
+	f := newLifecycle(t)
+	key, m := adminMailFixture(t, f)
+	write := func() {
+		t.Helper()
+		tx := f.s.Begin(f.ctx)
+		_, err := tx.Get(key, nil)
+		f.ok(err)
+		f.ok(tx.Put(key, m, m.Deadline))
+		f.ok(tx.Commit())
+	}
+	q := identity.AdminFilter{ActorID: "viewer"}
+	m.History, m.JobHistory = "old", "old"
+	write()
+	tx := f.s.Begin(f.ctx)
+	rows, _, err := f.s.AdminMail(tx, q)
+	f.ok(err)
+	f.ok(tx.Commit())
+	if len(rows) != 0 || !f.exists(key) {
+		t.Fatal("admin inventory exposed or changed a historical message")
+	}
+	m.History, m.JobHistory = f.s.History, f.s.History
+	m.PublishState, m.FirstPublish, m.Publication = identity.PublishAccepted, f.now, m.Address
+	write()
+	if rows, _, err = f.s.AdminMail(f.s.Begin(f.ctx), q); !errors.Is(err, identity.ErrUnavailable) || len(rows) > 0 {
+		t.Fatal("accepted a malformed publication ID")
+	}
+}
+
+func TestAdminMailUnconfirmedStates(t *testing.T) {
+	for state, label := range map[identity.PublishState]string{
+		identity.PublishPending: "pending", identity.PublishLookupOnly: "lookup-only", identity.PublishQuarantined: "quarantined",
+	} {
+		t.Run(label, func(t *testing.T) {
+			f := newLifecycle(t)
+			key, _ := adminMailFixture(t, f)
+			tx := f.s.Begin(f.ctx)
+			job, ref, save, err := f.s.InspectJob(tx, key)
+			f.ok(err)
+			job.FirstPublish, job.PublishState = f.now, state
+			f.ok(save(ref.Deadline))
+			f.ok(tx.Commit())
+			tx = f.s.Begin(f.ctx)
+			rows, _, err := f.s.AdminMail(tx, identity.AdminFilter{ActorID: "viewer"})
+			f.ok(err)
+			f.ok(tx.Commit())
+			if len(rows) != 1 || rows[0].PublicationState != label || rows[0].PublicationID != "" {
+				t.Fatalf("invalid unconfirmed projection: %+v", rows)
+			}
 		})
 	}
 }
 
-func failedMailRetry(t *testing.T, language string) {
-	t.Helper()
+func TestAdminMailNotificationAuthority(t *testing.T) {
 	f := newLifecycle(t)
-	var outcomes []bool
-	f.s.OnDelivery = func(ok bool) { outcomes = append(outcomes, ok) }
-	f.ok(f.s.RequestLink(identity.WithLanguage(f.ctx, language), "signup", "private@example.test", "", ""))
-	f.now = f.now.Add(time.Second)
-	f.outage = true
-	f.ok(teststore.Sweep(f.ctx, f.s, f))
+	id := f.signup(address, "primary")
+	f.s.LoginAlerts = true
+	f.login(id, "primary")
 	q := identity.AdminFilter{ActorID: "viewer"}
+	stale := f.s.Begin(f.ctx)
+	rows, _, err := f.s.AdminMail(stale, q)
+	f.ok(err)
+	if len(rows) != 1 || rows[0].Topic != "mail.notification" || rows[0].Purpose != "login" {
+		t.Fatalf("missing login notification: %+v", rows)
+	}
+	f.operator("suspend", id)
+	if !errors.Is(stale.Commit(), identity.ErrConflict) {
+		t.Fatal("suspension did not invalidate the notification page")
+	}
 	tx := f.s.Begin(f.ctx)
-	mail, _, err := f.s.AdminMail(tx, q)
+	stats, _, err := f.s.AdminDashboard(tx, q)
 	f.ok(err)
 	f.ok(tx.Commit())
-	if len(mail) != 1 || mail[0].Attempts != 1 || !mail[0].Failed {
-		t.Fatal("missing failed message")
+	if stats.MailPending != 0 {
+		t.Fatal("counted a suspended account's login notification")
 	}
-	msg := mail[0]
-	body, err := json.Marshal(msg)
-	f.ok(err)
-	if strings.Contains(string(body), "private") || strings.Contains(string(body), "token") {
-		t.Fatal("private mail in admin response")
-	}
-	f.now = msg.NextAttempt.Add(4 * time.Second)
-	tx = f.s.Begin(f.ctx)
-	totals, _, err := f.s.AdminDashboard(tx, q)
-	f.ok(err)
-	f.ok(tx.Commit())
-	if totals.MailFailed != 1 || totals.MailPending != 1 || totals.OldestDueSeconds != 4 {
-		t.Fatalf("queue totals: %+v", totals)
-	}
-	for _, bad := range []string{"deployment", identity.Key("session", "x"), "mail-bad"} {
-		f.rejected(f.s.RetryMail(f.s.Begin(f.ctx), bad))
-	}
-	first, second := f.s.Begin(f.ctx), f.s.Begin(f.ctx)
-	f.ok(f.s.RetryMail(first, msg.ID))
-	f.ok(f.s.RetryMail(second, msg.ID))
-	f.ok(first.Commit())
-	if err := second.Commit(); !errors.Is(err, identity.ErrConflict) {
-		t.Fatal("duplicate retry won a stale lease")
-	}
-	f.rejected(f.s.RetryMail(f.s.Begin(f.ctx), msg.ID))
-	f.outage = false
-	got := f.delivered("signup")
-	if got.Language != language || !got.Deadline.Equal(msg.Deadline) || len(outcomes) != 2 || outcomes[0] || !outcomes[1] {
-		t.Fatal("delivery changed language, expiry or outcome tracking")
-	}
-	_, err = f.s.Verify(f.ctx, "signup", got.Token)
-	f.ok(err)
 }
 
-type deliveryFunc func(context.Context, identity.Message) error
-
-func (fn deliveryFunc) Send(ctx context.Context, msg identity.Message) error {
-	return fn(ctx, msg)
-}
-
-func TestSlowDeliveryCannotDiscardNewerFailure(t *testing.T) {
+func TestAdminMailPageBudget(t *testing.T) {
 	f := newLifecycle(t)
-	f.ok(f.s.RequestLink(f.ctx, "signup", "recipient@example.test", "", ""))
-	f.now = f.now.Add(time.Second)
-	filter := identity.AdminFilter{ActorID: "viewer"}
-	inspect := func() identity.AdminMessage {
-		t.Helper()
-		tx := f.s.Begin(f.ctx)
-		rows, _, err := f.s.AdminMail(tx, filter)
-		f.ok(err)
-		f.ok(tx.Commit())
-		if len(rows) != 1 {
-			t.Fatal("expected one queued message")
+	for i := range 8 {
+		f.ok(f.s.RequestLink(f.ctx, "signup", fmt.Sprintf("mail%d@example.test", i), "", ""))
+	}
+	for _, view := range []string{"mail", "dashboard"} {
+		q := identity.AdminFilter{ActorID: "viewer"}
+		total := 0
+		for range 30 {
+			tx := f.s.Begin(f.ctx)
+			before := total
+			if view == "mail" {
+				rows, next, err := f.s.AdminMail(tx, q)
+				f.ok(err)
+				total += len(rows)
+				q.Cursor = next
+			} else {
+				stats, next, err := f.s.AdminDashboard(tx, q)
+				f.ok(err)
+				total = stats.MailPending
+				q.Cursor = next
+			}
+			f.ok(tx.Commit())
+			if total-before > 7 {
+				t.Fatalf("%s exceeded the guarded mail budget", view)
+			}
+			if q.Cursor == "" {
+				break
+			}
 		}
-		return rows[0]
+		if q.Cursor != "" || total != 8 {
+			t.Fatalf("%s counted %d eligible messages", view, total)
+		}
 	}
-	f.ok(teststore.Sweep(f.ctx, f.s, deliveryFunc(func(context.Context, identity.Message) error {
-		item := inspect()
-		f.rejected(f.s.RetryMail(f.s.Begin(f.ctx), item.ID))
-		f.now = item.NextAttempt.Add(time.Second)
-		f.outage = true
-		f.ok(teststore.Sweep(f.ctx, f.s, f))
-		return nil // late success for the superseded lease
-	})))
-	item := inspect()
-	if item.Attempts != 2 || !item.Failed {
-		t.Fatal("the older completion erased the newer failure")
-	}
-	stale := f.s.Begin(f.ctx)
-	f.ok(f.s.RetryMail(stale, item.ID))
-	f.now = item.Deadline
-	f.rejected(stale.Commit())
-	f.rejected(f.s.RetryMail(f.s.Begin(f.ctx), item.ID))
-}
-
-func TestRetryCannotReviveUsedLink(t *testing.T) {
-	f := newLifecycle(t)
-	f.ok(f.s.RequestLink(f.ctx, "signup", "recipient@example.test", "", ""))
-	f.now = f.now.Add(time.Second)
-	// SMTP could deliver a message and lose its acknowledgement.
-	var token string
-	err := teststore.Sweep(f.ctx, f.s, deliveryFunc(func(_ context.Context, m identity.Message) error {
-		token = m.Token
-		return identity.ErrUnavailable
-	}))
-	if err != nil || token == "" {
-		t.Fatal("expected a lost acknowledgement")
-	}
-	tx := f.s.Begin(f.ctx)
-	items, _, err := f.s.AdminMail(tx, identity.AdminFilter{ActorID: "viewer"})
-	f.ok(err)
-	f.ok(tx.Commit())
-	if len(items) != 1 {
-		t.Fatal("expected one failed mail")
-	}
-	stale := f.s.Begin(f.ctx)
-	f.ok(f.s.RetryMail(stale, items[0].ID))
-	_, err = f.s.Verify(f.ctx, "signup", token)
-	f.ok(err)
-	if err = stale.Commit(); !errors.Is(err, identity.ErrConflict) {
-		t.Fatal("the missing link did not invalidate the retry")
-	}
-	f.rejected(f.s.RetryMail(f.s.Begin(f.ctx), items[0].ID))
 }

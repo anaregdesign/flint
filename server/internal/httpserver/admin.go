@@ -67,7 +67,7 @@ func auditAction(action string, client bool) string {
 		return "client-change"
 	}
 	switch action {
-	case "set-staff", "promote", "demote", "suspend", "reinstate", "delete", "revoke-session", "revoke-all", "remove-key", "withdraw", "cancel-recovery", "retry-mail":
+	case "set-staff", "promote", "demote", "suspend", "reinstate", "delete", "revoke-session", "revoke-all", "remove-key", "withdraw", "cancel-recovery":
 		return action
 	}
 	return "admin-change"
@@ -360,7 +360,7 @@ func safeSettings(s *identity.Service) map[string]string {
 		"session_idle_timeout": s.Idle, "session_max_lifetime": s.Lifetime, "code_ttl": s.CodeTTL, "flow_ttl": s.FlowTTL,
 		"id_token_ttl": s.IDTokenTTL, "access_token_ttl": s.AccessTokenTTL, "link_ttl": s.LinkTTL, "grant_ttl": s.GrantTTL,
 		"challenge_ttl": s.ChallengeTTL, "proof_ttl": s.ProofTTL, "audit_ttl": s.AuditTTL, "receipt_ttl": s.ReceiptTTL,
-		"notification_ttl": s.NotificationTTL, "retry_interval": s.RetryInterval, "rate_window": s.RateWindow,
+		"notification_ttl": s.NotificationTTL, "rate_window": s.RateWindow,
 	} {
 		settings[k] = d.String()
 	}

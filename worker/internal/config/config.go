@@ -98,7 +98,7 @@ func load(base shared.Runtime, lookup shared.Lookup) (Runtime, error) {
 		return v, nil
 	}
 	c.Whistle.Routes = make(map[string]Credentials)
-	for _, name := range []string{"reconcile", "mail", "events", "purge"} {
+	for _, name := range []string{"reconcile", "mail.auth", "mail.notification", "events", "purge"} {
 		var cred Credentials
 		cred.Publish, err = token(name + ".publish")
 		if err != nil {

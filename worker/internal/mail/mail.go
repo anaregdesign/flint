@@ -15,6 +15,7 @@ import (
 	stdmail "net/mail"
 	"net/netip"
 	"net/smtp"
+	"net/textproto"
 	"os"
 	"strconv"
 	"strings"
@@ -29,9 +30,9 @@ import (
 )
 
 type SMTP struct {
-	from, issuer, defaultDisplayName string
-	defaults                         identity.SMTPTransport
-	roots                            *x509.CertPool
+	issuer   string
+	defaults identity.SMTPTransport
+	roots    *x509.CertPool
 }
 
 func New(c config.Runtime) (*SMTP, error) {
@@ -39,7 +40,7 @@ func New(c config.Runtime) (*SMTP, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &SMTP{from: c.From, issuer: c.Issuer, defaultDisplayName: c.RPName, defaults: defaults}
+	m := &SMTP{issuer: c.Issuer, defaults: defaults}
 	if c.SMTPCA != "" {
 		m.roots = x509.NewCertPool()
 		certs, e := os.ReadFile(c.SMTPCA)
@@ -139,7 +140,15 @@ var translations = map[string]translation{
 func (m *SMTP) render(msg identity.Message) ([]byte, error) {
 	text, ok := translations[msg.Language]
 	if !ok {
-		text = translations["en"]
+		return nil, identity.ErrInvalid
+	}
+	from, err := stdmail.ParseAddress(msg.From)
+	if err != nil || from.Address != msg.From {
+		return nil, identity.ErrInvalid
+	}
+	from.Name, err = identity.NormalizeDisplayName(msg.DisplayName)
+	if err != nil || from.Name != msg.DisplayName {
+		return nil, identity.ErrInvalid
 	}
 	title, ok := text.subjects[msg.Purpose]
 	link := msg.Purpose == "signup" || msg.Purpose == "email" || msg.Purpose == "recovery"
@@ -153,17 +162,6 @@ func (m *SMTP) render(msg identity.Message) ([]byte, error) {
 	} else {
 		body += "\r\n\r\n" + text.alert
 	}
-	// Legacy deliveries predate the name snapshot. Keep the envelope
-	// sender independent of the administrator's display name.
-	name := msg.DisplayName
-	if name == "" {
-		name = m.defaultDisplayName
-	}
-	name, err := identity.NormalizeDisplayName(name)
-	if err != nil {
-		return nil, err
-	}
-	from := (&stdmail.Address{Name: name, Address: m.from}).String()
 	var data bytes.Buffer
 	fmt.Fprintf(&data, "From: %s\r\nTo: %s\r\nDate: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", from, msg.Address, time.Now().UTC().Format(time.RFC1123Z), mime.BEncoding.Encode("UTF-8", title))
 	w := quotedprintable.NewWriter(&data)
@@ -186,7 +184,7 @@ func checkRelay(_ string, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-func (m SMTP) dial(ctx context.Context, host string, port int) (net.Conn, error) {
+func (m *SMTP) dial(ctx context.Context, host string, port int) (net.Conn, error) {
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 	if host != m.defaults.Host || port != m.defaults.Port {
 		dialer.Control = checkRelay
@@ -196,7 +194,7 @@ func (m SMTP) dial(ctx context.Context, host string, port int) (net.Conn, error)
 
 // Prepare a fresh configuration per delivery. No administrator-selected
 // trust anchors or client credentials are shared with other leases.
-func (m SMTP) tlsConfig(cfg identity.SMTPTransport, presented *bool) (*tls.Config, error) {
+func (m *SMTP) tlsConfig(cfg identity.SMTPTransport, presented *bool) (*tls.Config, error) {
 	if cfg.TLSMode != "" && cfg.TLSMode != "starttls" && cfg.TLSMode != "implicit" {
 		return nil, identity.ErrInvalid
 	}
@@ -239,18 +237,15 @@ func (m SMTP) tlsConfig(cfg identity.SMTPTransport, presented *bool) (*tls.Confi
 	return t, nil
 }
 
-func (m SMTP) Send(ctx context.Context, msg identity.Message) error {
+func (m *SMTP) Send(ctx context.Context, msg identity.Message) error {
 	return m.send(ctx, msg, m.dial)
 }
 
-func (m SMTP) send(ctx context.Context, msg identity.Message, dial func(context.Context, string, int) (net.Conn, error)) error {
-	cfg := m.defaults
-	if msg.Transport != nil {
-		cfg = *msg.Transport
+func (m *SMTP) send(ctx context.Context, msg identity.Message, dial func(context.Context, string, int) (net.Conn, error)) error {
+	if msg.Transport == nil {
+		return identity.ErrInvalid
 	}
-	if msg.From != "" {
-		m.from = msg.From
-	}
+	cfg := *msg.Transport
 	var presented bool
 	secure, err := m.tlsConfig(cfg, &presented)
 	if err != nil {
@@ -290,7 +285,7 @@ func (m SMTP) send(ctx context.Context, msg identity.Message, dial func(context.
 	}
 	defer c.Close()
 	// Public relays may reject the standard library's default "localhost".
-	if _, domain, ok := strings.Cut(m.from, "@"); ok && strings.Contains(domain, ".") {
+	if _, domain, ok := strings.Cut(msg.From, "@"); ok && strings.Contains(domain, ".") {
 		if err = c.Hello(domain); err != nil {
 			return err
 		}
@@ -309,10 +304,16 @@ func (m SMTP) send(ctx context.Context, msg identity.Message, dial func(context.
 	if err = authenticate(c, cfg); err != nil {
 		return err
 	}
-	if err = c.Mail(m.from); err != nil {
+	if err = c.Mail(msg.From); err != nil {
 		return err
 	}
 	if err = c.Rcpt(msg.Address); err != nil {
+		// Only an explicit recipient rejection can terminate this job.
+		// Keep addresses and server diagnostics out of the classification.
+		var reply *textproto.Error
+		if errors.As(err, &reply) && reply.Code >= 500 && reply.Code < 600 {
+			return fmt.Errorf("SMTP RCPT %d: %w", reply.Code, identity.ErrRejectedDelivery)
+		}
 		return err
 	}
 	w, err := c.Data()

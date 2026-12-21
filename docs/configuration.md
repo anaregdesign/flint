@@ -7,7 +7,7 @@ Flint takes **no application arguments**. Set tuning parameters in the process e
 - **Server** runs `/flint` from the Server image. Only this service needs the Web bundle, public TLS identity, management and monitoring credentials, interactive authentication settings and admission limits.
 - **Checkpoint** runs `/flint-checkpoint` from the same image. Give it the Flashlight URL, optional database name, mTLS files and data key.
 - **Initializer** runs `/flint-init` offline. Add the issuer, history, client and signing files, ID token TTL, receipt TTL and audit TTL to the checkpoint settings. Set the two restore variables only as described under [recovery](operations.md#backup-and-restore). Both serving roles reject these variables, even if empty.
-- **Worker** runs `/flint-worker` from its own image. Use the same issuer, history, client and signing files, storage settings, data key, ID token and receipt TTLs as the initializer. Provide `FLINT_RP_NAME`, SMTP defaults, `FLINT_NOTIFICATION_TTL`, `FLINT_RETRY_INTERVAL` and the same optional `FLINT_INVITATION_ONLY` as the Server. The Worker requires a separate listener and the following transport settings. Keep all administrator, Whistle operator and restore credentials off the Worker.
+- **Worker** runs `/flint-worker` from its own image. Use the same issuer, history, client and signing files, storage settings, data key, ID token and receipt TTLs as the initializer. Provide `FLINT_RP_NAME`, SMTP defaults, `FLINT_NOTIFICATION_TTL` and the same optional `FLINT_INVITATION_ONLY` as the Server. The Worker requires a separate listener and the following transport settings. Keep all administrator and restore credentials off the Worker. Keep Whistle operator credentials outside both services.
 
 | Worker environment variable | Requirement |
 | --- | --- |
@@ -16,9 +16,11 @@ Flint takes **no application arguments**. Set tuning parameters in the process e
 | `FLINT_PUSH_AUTH` | Defaults to `bearer`. Select `ingress` only if an exclusive upstream verifies the sender and there is no direct path to the listener. |
 | `FLINT_WHISTLE_URL` | HTTPS origin of Whistle without a path. HTTP requires a literal loopback IP. |
 | `FLINT_WHISTLE_CA_FILE` | Optional PEM trust roots for this HTTPS origin. Omit for system trust. |
-| `FLINT_WHISTLE_CREDENTIAL_DIR` | Read-only directory. For each of `reconcile`, `mail`, `events`, `purge`, provide `NAME.publish` and in bearer mode `NAME.push`. Use distinct Whistle bearer values of 32–4096 bytes, one per file. |
+| `FLINT_WHISTLE_CREDENTIAL_DIR` | Read-only directory. For each of `reconcile`, `mail.auth`, `mail.notification`, `events` and `purge`, provide `NAME.publish` for Publish and LookupPublish. In bearer mode also provide `NAME.push` for the matching Push route. Use distinct Whistle bearer values of 32–4096 bytes, one per file. |
 
-See the [Worker loader](../worker/internal/config/config.go), [shared settings](../core/config/runtime.go), [Whistle provisioning](operations.md#configure-whistle) and [deployment example](../deploy/kubernetes/README.md). A private service can terminate TLS and authenticate the Whistle caller at its ingress. For Cloud Run restrict invocation to Whistle's identity and match the service audience. Do not expose an unauthenticated route to the container. The application uses standard HTTP on all platforms.
+See the [Worker loader](../worker/internal/config/config.go), [shared settings](../core/config/runtime.go) and [Kubernetes Secrets](../deploy/kubernetes/README.md#prepare-the-issuer). A private service can terminate TLS and authenticate the Whistle caller at its ingress. For Cloud Run restrict invocation to Whistle's identity and match the service audience. Do not expose an unauthenticated route to the container. Disable request replay and automatic proxy retries on every Push path. Whistle owns each delivery attempt.
+
+Configure partitions, concurrency, backoff and maximum attempts [per subscription in Whistle](operations.md#configure-whistle). Flint has no retry interval setting. Deploy the [v2 outbox](worker.md#job-and-outbox) with fresh storage and a clean set of topics. Follow the [cutover procedure](operations.md#deploy-the-public-identity-contract) before enabling writers.
 
 ## Session limits
 
@@ -107,8 +109,7 @@ Use the same syntax and bounds as the session settings. All are required. Set an
 | `FLINT_PROOF_TTL` | `2m` | Reauthentication for a protected edit |
 | `FLINT_AUDIT_TTL` | `168h` | Retention of audit events |
 | `FLINT_RECEIPT_TTL` | `24h` | Commit reconciliation records, minimum `1m` |
-| `FLINT_NOTIFICATION_TTL` | `24h` | Maximum notification delivery period, shortened by link expiry |
-| `FLINT_RETRY_INTERVAL` | `30s` | Mail and lifecycle delivery lease and retry delay |
+| `FLINT_NOTIFICATION_TTL` | `24h` | Maximum notification delivery period, shortened by link expiry. Whistle retries and Redrive preserve this deadline. |
 | `FLINT_SEND_COOLDOWN` | `30s` | Minimum interval per normalized address within each pool, including across window boundaries |
 | `FLINT_RATE_WINDOW` | `1m` | Fixed window for request and send limits |
 

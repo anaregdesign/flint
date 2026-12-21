@@ -111,7 +111,7 @@ func (t *Tx) purgeDecisions(key string, job *decisionPurge) error {
 		err = t.Delete(key)
 	} else {
 		now := t.s.Now()
-		if err = job.Reschedule(now); err != nil {
+		if err = job.advanceStep(now); err != nil {
 			return err
 		}
 		err = t.Put(key, job, now)

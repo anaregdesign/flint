@@ -11,16 +11,16 @@ import (
 // A distinct marker prevents either generation from binding the other's
 // database. Attempt distinguishes concurrent offline initializers.
 type deployment struct {
-	Issuer, PublicHistory string
-	Ready                 bool
-	Attempt               string `json:",omitempty"`
+	Issuer, DeliveryHistory string
+	Ready                   bool
+	Attempt                 string `json:",omitempty"`
 }
 
 func (d *deployment) UnmarshalJSON(b []byte) error {
 	type marker deployment
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
-	if dec.Decode((*marker)(d)) != nil || d.PublicHistory == "" || d.Ready == (d.Attempt != "") {
+	if dec.Decode((*marker)(d)) != nil || d.DeliveryHistory == "" || d.Ready == (d.Attempt != "") {
 		return ErrUnavailable
 	}
 	return nil
@@ -52,7 +52,7 @@ func (s *Service) BeginBootstrap(ctx context.Context, previous string) error {
 		return err
 	}
 	if found {
-		history := old.PublicHistory
+		history := old.DeliveryHistory
 		if old.Issuer != s.Issuer || history != cmp.Or(previous, s.History) {
 			return ErrUnavailable
 		}
@@ -67,7 +67,7 @@ func (s *Service) BeginBootstrap(ctx context.Context, previous string) error {
 			return err
 		}
 	}
-	target := deployment{Issuer: s.Issuer, PublicHistory: s.History, Attempt: Random()}
+	target := deployment{Issuer: s.Issuer, DeliveryHistory: s.History, Attempt: Random()}
 	if err := tx.Put("deployment", target, time.Time{}); err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func (s *Service) FinishBootstrap(ctx context.Context) error {
 	if _, err := s.ClientIDsTx(tx); err != nil {
 		return err
 	}
-	if err := tx.Put("deployment", deployment{Issuer: s.Issuer, PublicHistory: s.History, Ready: true}, time.Time{}); err != nil {
+	if err := tx.Put("deployment", deployment{Issuer: s.Issuer, DeliveryHistory: s.History, Ready: true}, time.Time{}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -133,7 +133,7 @@ func (s *Service) OpenReplica(ctx context.Context) error {
 	if _, err := tx.Get("deployment", &d); err != nil {
 		return err
 	}
-	if d != (deployment{Issuer: s.Issuer, PublicHistory: s.History, Ready: true}) {
+	if d != (deployment{Issuer: s.Issuer, DeliveryHistory: s.History, Ready: true}) {
 		return ErrUnavailable
 	}
 	if err := reservedHistory(tx, s.History); err != nil {

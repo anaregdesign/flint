@@ -2,7 +2,6 @@ package identity
 
 import (
 	"context"
-	"math"
 	"sort"
 	"time"
 )
@@ -16,8 +15,6 @@ type Message struct {
 type queuedMessage struct {
 	Job
 	Message
-	Attempts int
-	Failed   bool
 }
 type Sender interface {
 	Send(context.Context, Message) error
@@ -60,10 +57,6 @@ func (s *Service) sendMail(ctx context.Context, tx *Tx, r *jobRecord, m *queuedM
 	if err != nil {
 		return err
 	}
-	if m.Attempts < math.MaxInt {
-		m.Attempts++
-	}
-	m.Failed = false
 	return s.deliver(ctx, tx, r, func(call context.Context) error {
 		m.Transport = &transport
 		err := sender.Send(call, m.Message)
@@ -140,42 +133,6 @@ func (s *Service) deliverable(tx *Tx, m Message) (bool, error) {
 	}
 }
 
-func (m *queuedMessage) canRetry(now time.Time) bool {
-	return m.Failed && m.Lease == "" && !m.Quarantined && !m.LookupOnly && (m.FirstPublish.IsZero() || now.Before(m.DueAt))
-}
-
-// RetryMail only reschedules a failed, unleased delivery. The enclosing admin
-// transaction consumes the proof and records the action with this guarded put.
-func (s *Service) RetryMail(tx *Tx, id string) error {
-	if jobKind(id) != "mail" {
-		return ErrInvalid
-	}
-	var m queuedMessage
-	found, err := tx.Get(id, &m)
-	if err != nil {
-		return err
-	}
-	if !found || !m.canRetry(s.Now()) || m.JobHistory != s.History {
-		return ErrInvalid
-	}
-	eligible, err := s.deliverable(tx, m.Message)
-	if err != nil {
-		return err
-	}
-	if !eligible {
-		return ErrInvalid
-	}
-	if !m.FirstPublish.IsZero() {
-		tx.Before(m.DueAt)
-	}
-	now := s.Now()
-	if err := m.Reschedule(now); err != nil {
-		return err
-	}
-	m.Failed = false
-	return tx.Put(id, m, now)
-}
-
 // Cleanup is idempotent. The next sweep re-reads candidates after a lost
 // response. Deleting a receipt must not create another receipt.
 func (s *Service) discard(tx *Tx, key string) error {
@@ -212,7 +169,7 @@ func (s *Service) purge(tx *Tx, key string, job *purgeJob) error {
 		}
 		if n == 20 {
 			now := s.Now()
-			if err := job.Reschedule(now); err != nil {
+			if err := job.advanceStep(now); err != nil {
 				return err
 			}
 			if err := tx.Put(key, job, now); err != nil {

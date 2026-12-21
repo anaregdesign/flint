@@ -62,7 +62,7 @@ func (f *lifecycle) service(db identity.Store, history string, privacyKey []byte
 		Store:                 db, History: history, DefaultDisplayName: "Example ID", Issuer: "https://id.example", Now: func() time.Time { return f.now },
 		PrivacyKey: privacyKey, Auth: testAuthenticator{}, MaxKeys: 4, Idle: time.Hour, Lifetime: 4 * time.Hour,
 		LinkTTL: 10 * time.Minute, GrantTTL: 5 * time.Minute, ChallengeTTL: time.Minute, ProofTTL: time.Minute,
-		AuditTTL: time.Hour, ReceiptTTL: time.Hour, NotificationTTL: time.Hour, RetryInterval: time.Minute,
+		AuditTTL: time.Hour, ReceiptTTL: time.Hour, NotificationTTL: time.Hour,
 		RateLimit: 100, RateWindow: time.Minute, SendLimit: 200, RecoveryReserve: 100,
 	}
 }
@@ -480,23 +480,19 @@ func TestSparseProfile(t *testing.T) {
 	}
 }
 
-func TestMailFailureBackoffAndSignIn(t *testing.T) {
+func TestMailFailureAndSignIn(t *testing.T) {
 	f := newLifecycle(t)
 	id := f.signup(address, "key")
-	f.outage = true
 	f.ok(f.s.RequestLink(f.ctx, "signup", "other@example.org", "", ""))
-	f.now = f.now.Add(time.Second)
-	f.ok(teststore.Sweep(f.ctx, f.s, f))
+	retry := f.failMail()[0]
 	f.login(id, "key")
-	f.outage = false
 	f.sweep()
 	if len(f.mail) != 1 {
-		t.Fatal("premature mail retry")
+		t.Fatal("local retry")
 	}
-	f.now = f.now.Add(f.s.RetryInterval)
-	m := f.delivered("signup")
-	if m.Address != "other@example.org" || m.Token == "" {
-		t.Fatal("retry lost intended recipient or link")
+	f.ok(f.s.RunJob(f.ctx, retry, f))
+	if len(f.mail) != 2 || f.mail[1].Address != "other@example.org" || f.mail[1].Token == "" {
+		t.Fatal("retry lost recipient or link")
 	}
 	f.sweep()
 	if len(f.mail) != 2 {

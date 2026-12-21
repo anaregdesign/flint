@@ -37,7 +37,7 @@ func fixture(t *testing.T, ingress bool) settings {
 		s["FLINT_PUSH_AUTH"] = "ingress"
 		s["FLINT_LISTEN"] = ":8080"
 	}
-	for _, name := range []string{"mail", "events", "purge", "reconcile"} {
+	for _, name := range []string{"mail.auth", "mail.notification", "events", "purge", "reconcile"} {
 		for _, suffix := range []string{".publish", ".push"} {
 			if ingress && suffix == ".push" {
 				continue
@@ -53,7 +53,7 @@ func TestWorkerAuth(t *testing.T) {
 	for _, ingress := range []bool{false, true} {
 		s := fixture(t, ingress)
 		c, err := load(base, s.lookup)
-		if err != nil || c.Whistle.TrustedIngress != ingress || c.TLS != nil || c.Base.History != base.History || len(c.Whistle.Routes) != 4 {
+		if err != nil || c.Whistle.TrustedIngress != ingress || c.TLS != nil || c.Base.History != base.History || len(c.Whistle.Routes) != 5 {
 			t.Fatalf("loopback/ingress %v: %v", ingress, err)
 		}
 		for name, cred := range c.Whistle.Routes {
@@ -106,11 +106,26 @@ func TestRejectTransportSettings(t *testing.T) {
 		}
 	}
 	s := fixture(t, false)
-	file := filepath.Join(s["FLINT_WHISTLE_CREDENTIAL_DIR"], "mail.push")
-	for _, v := range []string{"", strings.Repeat("x", 31), strings.Repeat("x", 4097), strings.Repeat("x ", 33), strings.Repeat("mail.publish", 4), strings.Repeat("events.push", 4)} {
+	file := filepath.Join(s["FLINT_WHISTLE_CREDENTIAL_DIR"], "mail.auth.push")
+	for _, v := range []string{"", strings.Repeat("x", 31), strings.Repeat("x", 4097), strings.Repeat("x ", 33), strings.Repeat("mail.auth.publish", 4), strings.Repeat("events.push", 4)} {
 		write(t, file, []byte(v))
 		if _, err := load(shared.Runtime{}, s.lookup); err == nil || len(v) > 0 && strings.Contains(err.Error(), v) {
 			t.Error("accepted or disclosed invalid credential")
+		}
+	}
+}
+
+func TestNoSharedMailRoute(t *testing.T) {
+	for _, lane := range []string{"mail.auth", "mail.notification"} {
+		s := fixture(t, false)
+		dir := s["FLINT_WHISTLE_CREDENTIAL_DIR"]
+		for _, suffix := range []string{".publish", ".push"} {
+			if err := os.Rename(filepath.Join(dir, lane+suffix), filepath.Join(dir, "mail"+suffix)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := load(shared.Runtime{}, s.lookup); err == nil {
+			t.Fatalf("accepted shared mail credentials instead of %s", lane)
 		}
 	}
 }
