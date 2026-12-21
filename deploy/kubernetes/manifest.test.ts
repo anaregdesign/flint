@@ -129,12 +129,12 @@ test("the issuer, private Push routes and credentials are separated", () => {
   expect(reserved).toBeLessThan(Number(web.FLINT_SEND_LIMIT));
 });
 
-test("all roles share the Carabiner origin, trust bundle and explicit issuer database", () => {
+test("all roles share the Carabiner origin, trust bundle and explicit issuer Namespace", () => {
   for (const workload of [init, server, worker]) {
     const env = environment(workload);
     expect(env.FLINT_CARABINER_URL).toBe("https://carabiner.storage.svc:8080");
     expect(env.FLINT_CARABINER_CA_FILE).toBe("/issuer/carabiner-ca.pem");
-    expect(env.FLINT_FLASHLIGHT_DATABASE).toBe("prod.flint.flashlight.main");
+    expect(env.FLINT_NAMESPACE).toBe("flint");
     expect(env.FLINT_FLASHLIGHT_CERT_FILE).toBe("/issuer/flashlight-cert.pem");
     expect(env.FLINT_FLASHLIGHT_KEY_FILE).toBe("/issuer/flashlight-key.pem");
     for (const product of ["FLASHLIGHT", "WHISTLE"]) {
@@ -152,7 +152,7 @@ test("Compose supplies the required settings and gates both replicas on the init
     ...Array.from(fixture.matchAll(/^(FLINT_[A-Z_]+)=/gm), ([, key]) => key),
   ]);
   common.delete("FLINT_TEST_FLASHLIGHT_NETWORK");
-  expect(compose["x-flint"].environment.FLINT_FLASHLIGHT_DATABASE).toBeNull();
+  expect(compose["x-flint"].environment.FLINT_NAMESPACE).toBeNull();
   expect(compose.services["flint-init"].entrypoint).toEqual(["/flint-init"]);
   for (const [role, deployment] of [["flint", server], ["worker", worker]]) {
     const local = compose.services[role];

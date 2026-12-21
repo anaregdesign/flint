@@ -25,7 +25,7 @@ import (
 )
 
 // Start at an authenticated session. Each replica has a separate OIDC server
-// and Flashlight client connected to a distinct Carabiner replica, and only shares the signing files and database.
+// and Flashlight client connected to a distinct Carabiner replica, and only shares the signing files and namespace.
 func TestFlashlightOIDC(t *testing.T) {
 	first, second := openFlashlightPair(t)
 	check := func(err error) {
@@ -67,11 +67,11 @@ func TestFlashlightOIDC(t *testing.T) {
 	var dataKey, privacyKey [32]byte
 	rand.Read(dataKey[:])
 	rand.Read(privacyKey[:])
-	replica := func(store identity.Store, init bool) (*http.ServeMux, *identity.Service, *oidc.Server) {
+	replica := func(store identity.Store, issuer string, init bool) (*http.ServeMux, *identity.Service, *oidc.Server) {
 		sealed, err := identity.SealStore(store, dataKey[:])
 		check(err)
 		service := &identity.Service{
-			Store: sealed, PrivacyKey: privacyKey[:], Issuer: "https://localhost:8443", History: "local", Now: time.Now, DefaultDisplayName: "Example ID",
+			Store: sealed, PrivacyKey: privacyKey[:], Issuer: issuer, History: "local", Now: time.Now, DefaultDisplayName: "Example ID",
 			CodeTTL: time.Minute, FlowTTL: time.Minute, IDTokenTTL: time.Minute, AccessTokenTTL: time.Minute,
 			AuditTTL: time.Hour, ReceiptTTL: time.Hour, RateLimit: 60, RateWindow: time.Minute,
 		}
@@ -91,8 +91,8 @@ func TestFlashlightOIDC(t *testing.T) {
 		srv.Register(mux)
 		return mux, service, srv
 	}
-	a, service, admin := replica(first, true)
-	b, peer, peerOIDC := replica(second, false)
+	a, service, admin := replica(first, "https://localhost:8443", true)
+	b, peer, peerOIDC := replica(second, "https://localhost:8443", false)
 	// Seed an authenticated account and its mailbox reservation so the
 	// operator's normal deletion path exercises the release and tombstone.
 	seed := func(s *identity.Service) (string, string) {
@@ -114,6 +114,30 @@ func TestFlashlightOIDC(t *testing.T) {
 		return id, sid
 	}
 	id, session := seed(service)
+	if name := os.Getenv("FLINT_TEST_OTHER_NAMESPACE"); name != "" {
+
+		other, err := openFlashlight(t, os.Getenv("FLINT_TEST_FLASHLIGHT_PEER_URL"), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, preview, _ := replica(other, "https://preview.localhost:8443", true)
+		// Use identical keys and reserve the same email to isolate the Namespace property.
+		otherID, _ := seed(preview)
+		for _, pair := range []struct {
+			service        *identity.Service
+			local, foreign string
+		}{{peer, id, otherID}, {preview, otherID, id}} {
+			tx := pair.service.Begin(t.Context())
+			var account identity.Account
+			if ok, err := tx.Get(identity.Key("account", pair.local), &account); err != nil || !ok || account.ID != pair.local {
+				t.Fatalf("missing local account: %v", err)
+			}
+			if ok, err := tx.Get(identity.Key("account", pair.foreign), &account); err != nil || ok {
+				t.Fatalf("account crossed Namespaces: %v", err)
+			}
+		}
+		t.Log("Independent issuers reserved the same email without sharing accounts")
+	}
 
 	connections := func(mux *http.ServeMux, want ...client) {
 		t.Helper()

@@ -29,26 +29,26 @@ const (
 var validID = regexp.MustCompile(`^[a-zA-Z0-9._~-]{1,256}$`)
 
 type Store struct {
-	db        *sdk.Database
+	namespace *sdk.Namespace
 	transport *http.Transport
 }
 
 var _ identity.Store = (*Store)(nil)
 
-// Open binds all operations, including both index probes, to one database.
-func Open(ctx context.Context, endpoint, database, caFile, certFile, keyFile string) (*Store, error) {
+// Open binds all operations, including both index probes, to one namespace.
+func Open(ctx context.Context, endpoint, namespace, caFile, certFile, keyFile string) (*Store, error) {
 	id, err := config.LoadClientIdentity(caFile, certFile, keyFile)
 	if err != nil {
 		return nil, err
 	}
-	return OpenWithIdentity(ctx, endpoint, database, id)
+	return OpenWithIdentity(ctx, endpoint, namespace, id)
 }
 
 // OpenWithIdentity uses the exact identity checked against the Worker's
 // publisher certificate. Startup never has to reread a rotating client key.
-func OpenWithIdentity(ctx context.Context, endpoint, database string, id config.ClientIdentity) (*Store, error) {
-	if !config.ValidOrigin(endpoint) || database == "" || id.URI() == "" {
-		return nil, errors.New("invalid Carabiner origin, Flashlight database or client identity")
+func OpenWithIdentity(ctx context.Context, endpoint, namespace string, id config.ClientIdentity) (*Store, error) {
+	if !config.ValidOrigin(endpoint) || !config.ValidNamespace(namespace) || id.URI() == "" {
+		return nil, errors.New("invalid Carabiner origin, Flashlight namespace or client identity")
 	}
 	tr := &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: id.TLS()}
 	httpClient := &http.Client{
@@ -57,7 +57,7 @@ func OpenWithIdentity(ctx context.Context, endpoint, database string, id config.
 	}
 	client := sdk.NewClient(httpClient, endpoint,
 		connect.WithReadMaxBytes(maxMessage), connect.WithSendMaxBytes(maxMessage))
-	s := &Store{db: client.Database(database), transport: tr}
+	s := &Store{namespace: client.Namespace(namespace), transport: tr}
 	if _, err := s.Expired(ctx, time.Unix(0, 0), 1); err != nil {
 		tr.CloseIdleConnections()
 		return nil, errors.New("Flashlight expiry index probe failed")
@@ -146,9 +146,9 @@ func (s *Store) Get(ctx context.Context, id string) (identity.Record, error) {
 		return identity.Record{}, identity.ErrInvalid
 	}
 	key := sdk.Key{Collection: collection, ID: sdk.ID(id)}
-	// Get returns NOT_FOUND for both an unregistered database and a missing
+	// Get returns NOT_FOUND for both an unregistered namespace and a missing
 	// document. BatchGet represents only the latter as a successful result.
-	rows, err := s.db.BatchGet(ctx, []sdk.Key{key})
+	rows, err := s.namespace.BatchGet(ctx, []sdk.Key{key})
 	if err != nil || len(rows) != 1 || rows[0].Key != key {
 		return identity.Record{}, identity.ErrUnavailable
 	}
@@ -208,13 +208,13 @@ func (s *Store) Apply(ctx context.Context, changes []identity.Change) error {
 	}
 	// Only Flashlight knows the final Hitch transaction size after expansion.
 	// One call, including every guard. Never partition or retry this decision.
-	_, err := s.db.Apply(ctx, ops...)
+	_, err := s.namespace.Apply(ctx, ops...)
 	outcome := applyError(err)
 	if outcome == identity.ErrConflict && connect.CodeOf(err) == connect.CodeNotFound {
-		// A failed update-time guard and a removed database share this status.
+		// A failed update-time guard and a removed namespace share this status.
 		// Confirm routing with a read, never by repeating the mutation.
 		key := sdk.Key{Collection: collection, ID: sdk.ID(changes[0].Key)}
-		if _, probeErr := s.db.BatchGet(ctx, []sdk.Key{key}, sdk.DocumentMask{}); probeErr != nil {
+		if _, probeErr := s.namespace.BatchGet(ctx, []sdk.Key{key}, sdk.DocumentMask{}); probeErr != nil {
 			return identity.ErrUnavailable
 		}
 	}
@@ -273,7 +273,7 @@ func (s *Store) keys(ctx context.Context, index sdk.Index, cutoff time.Time, lim
 	var keys []string
 	for len(keys) < limit {
 		query.PageSize = uint32(min(100, limit-len(keys)))
-		page, err := s.db.Query(ctx, query)
+		page, err := s.namespace.Query(ctx, query)
 		if err != nil || len(page.Documents) > int(query.PageSize) {
 			return nil, identity.ErrUnavailable
 		}
@@ -315,11 +315,11 @@ func (s *Store) PageKeys(ctx context.Context, auditAfter time.Time, token string
 	var page sdk.Page
 	var err error
 	if auditAfter.IsZero() {
-		page, err = s.db.List(ctx, collection, uint32(limit), token, sdk.DocumentMask{})
+		page, err = s.namespace.List(ctx, collection, uint32(limit), token, sdk.DocumentMask{})
 	} else {
 		// The exact deadline is checked after reading the primary document.
 		upper := &sdk.Scalar{Value: &sdk.Scalar_IntegerValue{IntegerValue: 1 - auditAfter.UnixMilli()}}
-		page, err = s.db.Query(ctx, sdk.Query{
+		page, err = s.namespace.Query(ctx, sdk.Query{
 			Collection: collection, Index: auditIndex, Mask: sdk.DocumentMask{},
 			PageSize: uint32(limit), PageToken: token, NextRange: &sdk.Range{Upper: upper},
 		})
@@ -346,7 +346,7 @@ func (s *Store) DuePage(ctx context.Context, cutoff time.Time, token string, lim
 		return nil, "", identity.ErrInvalid
 	}
 	upper := &sdk.Scalar{Value: &sdk.Scalar_IntegerValue{IntegerValue: cutoff.UnixMilli()}}
-	page, err := s.db.Query(ctx, sdk.Query{Collection: collection, Index: expiryIndex, Mask: sdk.DocumentMask{},
+	page, err := s.namespace.Query(ctx, sdk.Query{Collection: collection, Index: expiryIndex, Mask: sdk.DocumentMask{},
 		PageSize: uint32(limit), PageToken: token, NextRange: &sdk.Range{Upper: upper}})
 	if token != "" && (connect.CodeOf(err) == connect.CodeInvalidArgument || connect.CodeOf(err) == connect.CodeFailedPrecondition || err == nil && token == page.NextPageToken) {
 		return nil, "", identity.ErrContinuation

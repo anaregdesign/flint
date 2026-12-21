@@ -1,4 +1,4 @@
-// Command flint-checkpoint fingerprints an isolated issuer database for
+// Command flint-checkpoint fingerprints an isolated issuer namespace for
 // operator-managed backup verification. It never binds or modifies state.
 package main
 
@@ -18,9 +18,9 @@ func main() {
 		log.Fatal(err)
 	}
 	ctx := context.Background()
-	db, err := flashlightstore.Open(ctx, c.CarabinerURL, c.FlashlightDatabase, c.CAFile, c.CertFile, c.KeyFile)
+	db, err := flashlightstore.Open(ctx, c.CarabinerURL, c.Namespace, c.CAFile, c.CertFile, c.KeyFile)
 	if err != nil {
-		log.Fatal("cannot open checkpoint database")
+		log.Fatal("cannot open checkpoint namespace")
 	}
 	defer db.Close()
 	sealed, err := identity.SealStore(db, c.DataKey)

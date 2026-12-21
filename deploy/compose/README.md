@@ -12,13 +12,13 @@ scripts/flashlight-test.sh scripts/local.sh docker compose -f deploy/compose/com
 
 If your network requires a private npm mirror, add `--secret id=npmrc,src=/path/to/registry-only.npmrc` to the Docker build command. Use a file containing only the approved registry setting. BuildKit mounts it during dependency installation. Keep TLS verification enabled.
 
-The fixture sets `FLINT_FLASHLIGHT_DATABASE=local.flint.flashlight.main`. To choose another name, prefix the entire command with `FLINT_FLASHLIGHT_DATABASE=local.flint.flashlight.dev`. An explicitly empty value is invalid. Only the fixture supplies a default. Outside the fixture each Flint role needs an explicit database name.
+The fixture sets `FLINT_NAMESPACE=flint`. To choose another name, prefix the entire command with `FLINT_NAMESPACE=flint-dev`. An explicitly empty value is invalid. Only the fixture supplies a default. Outside the fixture each Flint role needs an explicit Namespace name.
 
-1. The [fixture](../../scripts/flashlight-test.sh) creates three Hitch Stores. The Flashlight and Whistle coordinators have separate grants for the database and `local.flint.whistle.main`. The [Whistle script](../../scripts/local-whistle.sh) prepares the messaging policy before bootstrap. After one-time initialization the fixture starts two Carabiner RPC replicas. Each hosts both products.
+1. The [fixture](../../scripts/flashlight-test.sh) creates three Hitch Stores. The Flashlight and Whistle coordinators have separate grants for `flashlight.flint` and `whistle.flint` with the default name. The [Whistle script](../../scripts/local-whistle.sh) prepares the messaging policy before bootstrap. After one-time initialization the fixture starts two Carabiner RPC replicas. Each hosts both products.
 2. The local script generates disposable issuer settings, keys and certificates. Compose runs `/flint-init`, then starts the issuer, Flint Worker and a separate Carabiner Worker for Whistle delivery. The Document and Publish clients use different mTLS identities on one origin. Whistle sends authenticated HTTPS Push to Flint. The Worker and Store ports stay private. Allow time for election, the five-second reconciliation tick, Push and mail delivery.
 3. Open [Flint](https://localhost:8443) using the generated certificate in a private test profile. The script prints its path and the file path for the `blog` client's secret. Keep the hostname `localhost` and port `8443` for the OIDC issuer and WebAuthn origin. The RP ID is `localhost`.
 4. Use [Mailpit](http://localhost:8025) to read the signup or recovery link. [Mailpit requires STARTTLS](https://mailpit.axllent.org/docs/configuration/runtime-options/#smtp-server) in this setup. Only the mailbox UI and API are published. The SMTP listener stays inside the fixture network.
-5. Stop the foreground command with Ctrl+C. The fixture removes its labeled containers and test storage. Do not use `up -d` alone because teardown begins when the wrapped command exits. Every run starts a fresh database. Test passkeys saved on your device can outlive that database.
+5. Stop the foreground command with Ctrl+C. The fixture removes its labeled containers and test storage. Do not use `up -d` alone because teardown begins when the wrapped command exits. Every run starts a fresh Namespace. Test passkeys saved on your device can outlive that Namespace.
 
 For a durable issuer use [separate credentials and storage](../../docs/flashlight.md#provision-an-issuer) and the [Kubernetes example](../kubernetes/README.md).
 
@@ -50,7 +50,7 @@ The script stops Mailpit before a fresh signup, checks for HTTP 503 on `mail.aut
 
 Only the disposable smoke run enables Discard on `flint.events.worker` and shortens its policy to two attempts with a fixed 250 ms delay. The test pauses that subscription, publishes a malformed job, resumes it, checks both attempts in each of two cycles and discards the synthetic dead letter.
 
-The smoke test enables the `failover` profile. The two Flint Servers use different Carabiner replicas and share the test issuer, keys and database. A temporary Compose override lets Docker assign separate loopback ports for both replicas and Mailpit. The script discovers those ports while preserving the original TLS name, `Host` and browser `Origin`. Only the smoke test passes `FLINT_TEST_SMOKE_PORT` to the setup helper.
+The smoke test enables the `failover` profile. With five queued jobs, it stops the issuer replicas and Worker, restarts the primary Carabiner replica and resumes delivery with both Servers still stopped. The two Flint Servers use different Carabiner replicas and share the test issuer, keys and Namespace. A temporary Compose override lets Docker assign separate loopback ports for both replicas and Mailpit. The script discovers those ports while preserving the original TLS name, `Host` and browser `Origin`. Only the smoke test passes `FLINT_TEST_SMOKE_PORT` to the setup helper.
 
 1. Submit another signup to the first replica. Stop it after the confirmation message arrives.
 2. Check the second replica's readiness and exchange the link for an enrollment grant.

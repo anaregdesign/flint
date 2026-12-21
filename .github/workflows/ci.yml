@@ -108,11 +108,11 @@ jobs:
           cache: false
       - name: Test two Carabiner replicas and three Hitch Stores
         env:
-          FLINT_TEST_FLASHLIGHT_OTHER_DATABASE: "local.flint.flashlight.isolation"
+          FLINT_TEST_OTHER_NAMESPACE: "isolation"
         run: scripts/flashlight-test.sh
       - name: Exercise the packaged issuer and test mailbox
         env:
-          FLINT_FLASHLIGHT_DATABASE: "local.flint.flashlight.ci"
+          FLINT_NAMESPACE: "ci"
         run: |
           docker build -t ghcr.io/anaregdesign/flint:local .
           docker build -f worker/Dockerfile -t ghcr.io/anaregdesign/flint-worker:local .

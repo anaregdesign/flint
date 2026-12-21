@@ -57,9 +57,9 @@ func runtimeEnv(t *testing.T) map[string]string {
 		"FLINT_ISSUER": "https://id.example.test:8443", "FLINT_HISTORY": "generation-a",
 		"FLINT_RP_NAME": "Example", "FLINT_LISTEN": ":8443", "FLINT_WEB_DIR": "/web",
 		"FLINT_TLS_CERT_FILE": cert, "FLINT_TLS_KEY_FILE": key,
-		"FLINT_FLASHLIGHT_DATABASE": "local.flint.flashlight.main",
-		"FLINT_CARABINER_URL":       "https://carabiner.example.test:8080",
-		"FLINT_CARABINER_CA_FILE":   "/client/ca", "FLINT_FLASHLIGHT_CERT_FILE": "/client/cert",
+		"FLINT_NAMESPACE":         "flint",
+		"FLINT_CARABINER_URL":     "https://carabiner.example.test:8080",
+		"FLINT_CARABINER_CA_FILE": "/client/ca", "FLINT_FLASHLIGHT_CERT_FILE": "/client/cert",
 		"FLINT_FLASHLIGHT_KEY_FILE": "/client/key", "FLINT_CLIENTS_FILE": "/clients.json",
 		"FLINT_SIGNING_KEYS_FILE": "/keys.json", "FLINT_DATA_KEY_FILE": secret(1),
 		"FLINT_OPERATOR_TOKEN_FILE": secret(2), "FLINT_METRICS_TOKEN_FILE": secret(3),
@@ -82,7 +82,7 @@ func TestLoadRuntime(t *testing.T) {
 		t.Setenv(key, value)
 	}
 	t.Setenv("FLINT_RP_NAME", "　Example ID ")
-	t.Setenv("FLINT_FLASHLIGHT_DATABASE", "ID/Accounts_v2.0-prod")
+	t.Setenv("FLINT_NAMESPACE", "issuer-prod")
 	t.Setenv("FLINT_SMTP_USER", "mailer")
 	t.Setenv("FLINT_SMTP_PASSWORD_FILE", runtimeFile(t, "private-password\r\n"))
 	t.Setenv("FLINT_SMTP_CA_FILE", "/smtp/ca")
@@ -90,8 +90,8 @@ func TestLoadRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if db, err := LoadFlashlightDatabase(); err != nil || db != "ID/Accounts_v2.0-prod" || got.FlashlightDatabase != db {
-		t.Fatal("runtime and standalone checks must preserve the configured database name")
+	if db, err := LoadNamespace(); err != nil || db != "issuer-prod" || got.Namespace != db {
+		t.Fatal("runtime and standalone checks must preserve the configured namespace name")
 	}
 	if got.RPName != "Example ID" || got.History != "generation-a" ||
 		got.TLS.Leaf == nil || got.User != "mailer" || got.Password != "" || got.SMTPCA != "" ||
@@ -112,17 +112,17 @@ func TestLoadRuntime(t *testing.T) {
 	}
 }
 
-func TestRuntimeFlashlightDatabase(t *testing.T) {
+func TestRuntimeNamespace(t *testing.T) {
 	env := runtimeEnv(t)
 	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
-	delete(env, "FLINT_FLASHLIGHT_DATABASE")
+	delete(env, "FLINT_NAMESPACE")
 	if _, err := runtimeSettings(nil, lookup); err == nil {
-		t.Fatal("missing database was accepted")
+		t.Fatal("missing namespace was accepted")
 	}
-	for _, name := range []string{"0", "A", "a", strings.Repeat("z", 64)} {
-		env["FLINT_FLASHLIGHT_DATABASE"] = name
-		if c, err := runtimeSettings(nil, lookup); err != nil || c.FlashlightDatabase != name {
-			t.Errorf("valid database name %q was rejected or changed: %v", name, err)
+	for _, name := range []string{"a", "tenant-1", strings.Repeat("z", 53)} {
+		env["FLINT_NAMESPACE"] = name
+		if c, err := runtimeSettings(nil, lookup); err != nil || c.Namespace != name {
+			t.Errorf("valid namespace name %q was rejected or changed: %v", name, err)
 		}
 	}
 }
@@ -157,8 +157,8 @@ func TestRuntimeInvalidSettings(t *testing.T) {
 			"https://id.example.test:443", "https://id.example.test:0", "https://id.example.test:65536",
 			"https://id.example.test:01", "https://id.example.test:", "https://ID.example.test", "https://id.example.test?private"},
 		"RP_NAME": {"private\u2067", "\u200b", strings.Repeat("名", 65)},
-		"FLASHLIGHT_DATABASE": {"", " ", " private", "private ", "private\n", "private:value", "private名",
-			"_private", ".private", "-private", "/private", strings.Repeat("a", 65)},
+		"NAMESPACE": {"", " ", " private", "private ", "private\n", "private:value", "private名",
+			"0", "A", "flashlight.flint", "two_words", strings.Repeat("a", 54), "_private", ".private", "-private", "/private", strings.Repeat("a", 65)},
 		"HISTORY": {" ", "private\nvalue", " private"}, "LISTEN": {":0", ":123456", "private"},
 		"PREVIOUS_HISTORY": {"generation-a", "private\rvalue", "private "},
 		"SMTP_ADDR":        {":587", "private:abc"}, "SMTP_FROM": {"private <user@example.test>"},

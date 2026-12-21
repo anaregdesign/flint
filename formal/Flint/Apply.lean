@@ -2,7 +2,7 @@ import Flint.Startup
 
 /-!
 Projection of one Flashlight history onto document presence and update times.
-Fixed issuer and database incarnation. A key includes its collection. The server
+Fixed issuer and Namespace incarnation. A key includes its collection. The server
 supplies a fresh stamp for all puts. Its hidden deletion markers, payloads, and
 transaction implementation are outside this projection. We model only Flint's
 guarded operations. A definite rejection is distinct from a lost reply.
@@ -137,38 +137,38 @@ theorem effect (ok : commit db stamp b ops = some next) (mem : op ∈ ops) :
   rw [(committed ok).2.2.2.2.2]
   exact changed (committed ok).2.2.2.1 mem
 
-/-- One endpoint serves multiple databases. Only a registered database
+/-- One endpoint serves multiple Namespaces. Only a registered Namespace
 can return an observation, including an explicit observation of absence. -/
 abbrev Endpoint := String → Option DB
 
 def readAt (server : Endpoint) (cfg : Startup.Runtime) (key : Key) : Option (Option Nat) :=
-  (server cfg.database).map (fun rows => rows key)
+  (server cfg.namespaceName).map (fun rows => rows key)
 
 def commitAt (server : Endpoint) (cfg : Startup.Runtime)
     (stamp : Nat) (b : Budget) (ops : List Op) : Option Endpoint := do
-  let rows ← server cfg.database
+  let rows ← server cfg.namespaceName
   let updated ← commit rows stamp b ops
-  return fun name => if name = cfg.database then some updated else server name
+  return fun name => if name = cfg.namespaceName then some updated else server name
 
 variable {server updated : Endpoint} {cfg : Startup.Runtime}
 
-theorem unregistered (missing : server cfg.database = none) (key : Key) :
+theorem unregistered (missing : server cfg.namespaceName = none) (key : Key) :
     readAt server cfg key = none ∧ commitAt server cfg stamp b ops = none := by
   simp [readAt, commitAt, missing]
 
 theorem observed_absence {key : Key} :
     readAt server cfg key = some none ↔
-      ∃ rows, server cfg.database = some rows ∧ rows key = none := by
-  cases h : server cfg.database <;> simp [readAt, h]
+      ∃ rows, server cfg.namespaceName = some rows ∧ rows key = none := by
+  cases h : server cfg.namespaceName <;> simp [readAt, h]
 
-/-- All guards use the selected database, the batch has exactly its
-specified effect there and every other database stays unchanged. -/
+/-- All guards use the selected Namespace, the batch has exactly its
+specified effect there and every other Namespace stays unchanged. -/
 theorem scoped_commit (ok : commitAt server cfg stamp b ops = some updated) :
     (∀ x ∈ ops, readAt server cfg x.key = some x.expected) ∧
-    (∃ rows, server cfg.database = some rows ∧
-      updated cfg.database = some (changes rows stamp ops)) ∧
-    (∀ name, name ≠ cfg.database → updated name = server name) := by
-  cases found : server cfg.database with
+    (∃ rows, server cfg.namespaceName = some rows ∧
+      updated cfg.namespaceName = some (changes rows stamp ops)) ∧
+    (∀ name, name ≠ cfg.namespaceName → updated name = server name) := by
+  cases found : server cfg.namespaceName with
   | none => simp [commitAt, found] at ok
   | some rows =>
     cases result : commit rows stamp b ops with

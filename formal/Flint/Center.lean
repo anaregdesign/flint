@@ -2,7 +2,7 @@ import Flint.Connection
 
 /-!
 Model the edition visible under the guarded issuer snapshot. A version includes
-the issuer and database history. The translation is checked against that edition
+the issuer and Namespace history. The translation is checked against that edition
 before recording a decision. The deletion case stores only the services under
 review. A successful new exchange always adds or reopens its service.
 -/

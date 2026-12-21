@@ -5,7 +5,7 @@ Flint takes **no application arguments**. Set tuning parameters in the process e
 ## Process settings
 
 - **Server** runs `/flint` from the Server image. Only this service needs the Web bundle, public TLS identity, management and monitoring credentials, interactive authentication settings and admission limits.
-- **Checkpoint** runs `/flint-checkpoint` from the same image. Give it the Carabiner origin and CA, explicit Flashlight database name, Document certificate and key, and data key.
+- **Checkpoint** runs `/flint-checkpoint` from the same image. Give it the Carabiner origin and CA, explicit Flashlight Namespace name, Document certificate and key, and data key.
 - **Initializer** runs `/flint-init` offline. Add the issuer, history, client and signing files, ID token TTL, receipt TTL and audit TTL to the checkpoint settings. Set the two restore variables only as described under [recovery](operations.md#backup-and-restore). Both serving roles reject these variables, even if empty.
 - **Worker** runs `/flint-worker` from its own image. Use the same issuer, history, client and signing files, storage settings, data key, ID token and receipt TTLs as the initializer. Provide `FLINT_RP_NAME`, SMTP defaults, `FLINT_NOTIFICATION_TTL` and the same optional `FLINT_INVITATION_ONLY` as the Server. The Worker requires a separate listener and the following transport settings. Keep all administrator and restore credentials off the Worker. Keep Whistle operator credentials outside both services.
 
@@ -42,13 +42,13 @@ All entries are required unless marked optional. Values in the [local fixture](.
 | --- | --- |
 | `FLINT_ISSUER` | Canonical HTTPS origin such as `https://localhost:8443`. Use a lowercase host, no trailing slash, no explicit default port, no path, query, credentials or fragment. Its host is the RP ID. |
 | `FLINT_RP_NAME` | Initial public service name, for example `Anareg ID`. See [display name validation](#display-name-validation). |
-| `FLINT_HISTORY` | Stable unique identifier for this database history. Keep it across restarts. |
+| `FLINT_HISTORY` | Stable unique identifier for this Namespace history. Keep it across restarts. |
 | `FLINT_PREVIOUS_HISTORY` | Initializer only. Optional distinct previous ID, only during [isolated restore](operations.md#backup-and-restore). No surrounding whitespace on either ID. |
 | `FLINT_LISTEN` | TCP bind address with port 1–65535, for example `:8443` inside a container. |
 | `FLINT_WEB_DIR` | Built SPA directory, `/web` in the image. Includes the four standard translations of the [registration terms](operations.md#publish-registration-terms). |
 | `FLINT_TLS_CERT_FILE`, `FLINT_TLS_KEY_FILE` | Currently valid PEM certificate chain covering the issuer host and matching private key. |
 | `FLINT_CARABINER_URL`, `FLINT_CARABINER_CA_FILE` | One private HTTPS origin without path, trailing slash, query or fragment and its PEM trust bundle. All roles use this endpoint. For example, `https://carabiner:8080`. |
-| `FLINT_FLASHLIGHT_DATABASE` | Required. Supply one case-sensitive [database name](flashlight.md#provision-an-issuer) matching `^[0-9A-Za-z][0-9A-Za-z._/-]{0,63}$`. Empty or padded values fail startup. All replicas must use the same database. |
+| `FLINT_NAMESPACE` | Required on every role. Use one [logical name](flashlight.md#provision-an-issuer) matching `^[a-z][a-z0-9-]{0,52}$`. For example, set `flint` for both products. Empty, physical and padded names fail startup. |
 | `FLINT_FLASHLIGHT_CERT_FILE`, `FLINT_FLASHLIGHT_KEY_FILE` | PEM Document client chain with one authorized URI SAN and its matching private key for mTLS. |
 | `FLINT_CLIENTS_FILE`, `FLINT_SIGNING_KEYS_FILE` | Revisioned [client and signing JSON](integration.md). Keep client credentials and signing keys separate. |
 | `FLINT_DATA_KEY_FILE` | 32 random bytes encoded as unpadded base64url. Used for record encryption and to derive private address indexes and account icon seeds. Back up separately. |

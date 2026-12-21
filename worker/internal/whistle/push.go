@@ -54,7 +54,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := sdk.DecodePush(r.Body)
-	if err != nil || d.Subscription != subscription(name) || d.Message.Topic != topic(name) {
+	if err != nil || d.Namespace != h.config.Namespace || d.Subscription != subscription(name) || d.Message.Topic != topic(name) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}

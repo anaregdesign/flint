@@ -1,8 +1,8 @@
 /-!
 The offline initializer runs with traffic stopped. Each step represents a
-confirmed, guarded Flashlight decision in one database. The version abstracts
+confirmed, guarded Flashlight decision in one Namespace. The version abstracts
 a fresh deployment update time. A restore also requires external fencing,
-reconciliation and a match for any supplied checkpoint. Copies of a database
+reconciliation and a match for any supplied checkpoint. Copies of a Namespace
 and unconfirmed decisions are outside this projection.
 
 The roster and job validation flags represent successful completion, including

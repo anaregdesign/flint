@@ -4,8 +4,8 @@ go 1.26.11
 
 require (
 	connectrpc.com/connect v1.21.1
-	github.com/anaregdesign/flashlight/pb v0.10.0
-	github.com/anaregdesign/flashlight/sdks/go v0.14.0
+	github.com/anaregdesign/flashlight/pb v0.11.0
+	github.com/anaregdesign/flashlight/sdks/go v0.15.0
 	github.com/coreos/go-oidc/v3 v3.18.0
 	github.com/go-webauthn/webauthn v0.18.2
 	golang.org/x/oauth2 v0.38.0

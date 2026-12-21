@@ -26,7 +26,8 @@ EOF
  mkdir credentials
  cp -R "$work/whistle-coordinator" coordinator
  python3 - <<'PY'
-import json, pathlib, secrets
+import json, pathlib, secrets, os
+namespace = os.environ["FLINT_NAMESPACE"]
 
 def credential(directory, name):
     path = pathlib.Path(directory, name)
@@ -47,7 +48,7 @@ for lane, partitions, attempts, first, maximum in (
     group = source + ".worker"
     retry = source + ".redrive"
     for name in (source, retry):
-        policy.append(dict(keyspace="local.flint.whistle.main", id=name, partitions=partitions, publishers=["whistle-fixture"],
+        policy.append(dict(keyspace="whistle." + namespace, id=name, partitions=partitions, publishers=["whistle-fixture"],
                            groups={group: ["whistle-fixture"]}, retention_bytes=1048576, retain_until_ack=True))
     push = dict(endpoint="https://worker:8443/push/" + lane, timeout="20s",
                 token_file=credential("credentials", lane+".push"))
@@ -61,25 +62,33 @@ for lane, partitions, attempts, first, maximum in (
         topic["tick_interval"] = "5s"
     topics.append(topic)
 
+scopes = [dict(name=namespace, topics=topics)]
+if other := os.getenv("FLINT_TEST_OTHER_NAMESPACE"):
+    peer_topics = json.loads(json.dumps(topics))
+    for topic in peer_topics:
+        topic["subscriptions"][0]["push"]["token_file"] = credential("credentials", "peer-" + topic["name"] + ".push")
+    scopes.append(dict(name=other, topics=peer_topics))
+    policy += [dict(item, keyspace="whistle." + other) for item in policy]
 pathlib.Path("coordinator/messaging.json").write_text(json.dumps(policy))
-pathlib.Path("topics.json").write_text(json.dumps(topics))
+pathlib.Path("topics.json").write_text(json.dumps(scopes))
 PY
  chmod 755 coordinator credentials publisher operator worker
  chmod 444 coordinator/* credentials/* publisher/*.pem operator/*.pem worker/*.pem ca.pem
 )
 WHISTLE_FIXTURE_POLICY=$(cat "$WHISTLE_FIXTURE_DIR/coordinator/messaging.json")
-WHISTLE_FIXTURE_TOPICS=$(cat "$WHISTLE_FIXTURE_DIR/topics.json")
-export WHISTLE_FIXTURE_POLICY WHISTLE_FIXTURE_TOPICS
+WHISTLE_FIXTURE_NAMESPACES=$(cat "$WHISTLE_FIXTURE_DIR/topics.json")
+export WHISTLE_FIXTURE_POLICY WHISTLE_FIXTURE_NAMESPACES
 # Only the non-interactive smoke test needs quick retries and discard.
 if [[ ${!#} -ef "$repo/scripts/compose-smoke.sh" ]]; then
-    WHISTLE_FIXTURE_TOPICS=$(python3 - <<'PY'
+    WHISTLE_FIXTURE_NAMESPACES=$(python3 - <<'PY'
 import json, os
-topics = json.loads(os.environ["WHISTLE_FIXTURE_TOPICS"])
+scopes = json.loads(os.environ["WHISTLE_FIXTURE_NAMESPACES"])
+topics = scopes[0]["topics"]
 events, = (item for item in topics if item["name"] == "flint.events")
 route, = events["subscriptions"]
 route["retry"] = dict(max_attempts=2, initial_backoff="250ms", max_backoff="250ms")
 route["operators"][0]["discard"] = True
-print(json.dumps(topics))
+print(json.dumps(scopes))
 PY
     )
 fi

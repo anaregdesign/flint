@@ -47,6 +47,7 @@ class Whistle(http.client.HTTPSConnection):
 
 
 def call(method, body, tls=operator):
+    body = {**body, "namespace": os.environ["FLINT_NAMESPACE"]}
     remaining = deadline - time.monotonic()
     check(remaining > 0, f"Timed out in Whistle {method}")
     conn = Whistle("carabiner", int(binding[1]), timeout=min(4, remaining), context=tls)

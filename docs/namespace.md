@@ -1,10 +1,8 @@
 # One Namespace per issuer deployment
 
-[Issue #72](https://github.com/anaregdesign/flint/issues/72) · Target design · [Camp decision](https://github.com/anaregdesign/camp/issues/1) · [Naming examples](https://github.com/anaregdesign/camp/blob/937d008a51b0f63c72fc5014b4fa1bbfb50dc9b0/docs/specification.md#ns-02--same-naming-tests-in-each-repository) · [Carabiner hosting](https://github.com/anaregdesign/carabiner/issues/3)
+[Issue #72](https://github.com/anaregdesign/flint/issues/72) · [Camp decision](https://github.com/anaregdesign/camp/issues/1) · [Naming examples](https://github.com/anaregdesign/camp/blob/v0.1.0/docs/specification.md#ns-02--same-naming-tests-in-each-repository) · [Carabiner hosting](https://github.com/anaregdesign/carabiner/issues/3)
 
 When an operator chooses `flint`, every Flint role uses that Namespace for issuer data and delivery. The product SDKs reach one Carabiner origin. Flashlight resolves `flashlight.flint` and Whistle resolves `whistle.flint`. Each product owns the mapping. Flint never accepts a physical Keyspace from a user.
-
-The [v0.10.0 contract](carabiner.md) at [1081fca](https://github.com/anaregdesign/flint/tree/1081fca6f778cdb4b6b52500d6925cc937b80efd) describes the prototype. The next design replaces database selection and application routing in FLINT-CAR-01 and FLINT-CAR-02. It starts with empty storage. No compatibility layer or data transfer is required.
 
 ## Glossary
 
@@ -13,7 +11,7 @@ Use [C01–C04 and C06](carabiner.md#glossary) for the origin, service identitie
 | ID | Term | Meaning | Used in |
 | --- | --- | --- | --- |
 | FTN01 | Namespace | Explicit logical name selected by the operator for one issuer deployment. | FLINT-NS-01 |
-| FTN02 | Keyspace | Exact Hitch storage name derived by a product from its name and the Namespace. Replaces C05 in this design. | FLINT-NS-01 |
+| FTN02 | Keyspace | Exact Hitch storage name derived by a product from its name and the Namespace. See C05. | FLINT-NS-01 |
 | FTN03 | issuer | One Flint authority with its own accounts, keys and jobs. | FLINT-NS-01 |
 | FTN04 | initialization | One-time provisioning of empty destinations before starting a new issuer. | FLINT-NS-02 |
 | FTN05 | Outbox | Pending jobs committed atomically with issuer state in Flashlight. | FLINT-NS-03 |
@@ -29,7 +27,7 @@ Each product derives `<product>.<namespace>`. Require an ASCII name matching `^[
 
 ## FLINT-NS-02 · Provision empty storage
 
-Delete `FLINT_FLASHLIGHT_DATABASE` and compatibility-only selectors, adapters, examples, fixtures and tests. Remove `CARABINER_ENVIRONMENT`, `CARABINER_APPLICATIONS` and application routing from the deployment. Keep only the matching product SDKs. Do not introduce an Environment or Application setting in Flint. OpenID Connect clients and user consent are unaffected.
+Use `FLINT_NAMESPACE` on every role. Keep only the matching product SDKs. OpenID Connect clients and user consent are unaffected.
 
 Before initialization, provision exact Store grants and the Whistle messaging policy. Configure Gateway grants where applicable. Use the same Carabiner origin with distinct Document and publisher identities, authenticated Push lanes and the existing service permissions. Flint authorizes its users before product access. Do not add per-Namespace user roles, certificates or access lists.
 
@@ -43,4 +41,4 @@ Before initialization, provision exact Store grants and the Whistle messaging po
 
 ## Verification boundary
 
-The [current Lean model](../formal/Flint/Carabiner.lean) classifies a database input. Its [256 cases](verification.md) do not test Namespace selection. Replace that input, compare Go and Lean on the new validation cases and run the two-issuer check with the new SDKs. The configuration spelling and SDK signatures remain open. The operator must allocate names consistently across deployments.
+The [Lean model](../formal/Flint/Carabiner.lean) checks the name against both product limits. [640 comparisons](verification.md) exercise the Go loaders. The [live fixture](../scripts/flashlight-test.sh) uses the real SDKs on two replicas. The operator must allocate names consistently across deployments. The [Kubernetes test](../deploy/kubernetes/manifest.test.ts) compares the example settings across roles.

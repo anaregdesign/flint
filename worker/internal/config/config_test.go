@@ -62,10 +62,10 @@ func fixture(t *testing.T, ingress bool) settings {
 	t.Helper()
 	dir := t.TempDir()
 	s := settings{
-		"FLINT_LISTEN":              "127.0.0.1:8080",
-		"FLINT_CARABINER_URL":       "https://carabiner:8443",
-		"FLINT_FLASHLIGHT_DATABASE": "local.flint.flashlight.main",
-		"FLINT_DATA_KEY_FILE":       write(t, filepath.Join(dir, "data"), []byte(base64.RawURLEncoding.EncodeToString(make([]byte, 32)))),
+		"FLINT_LISTEN":        "127.0.0.1:8080",
+		"FLINT_CARABINER_URL": "https://carabiner:8443",
+		"FLINT_NAMESPACE":     "flint",
+		"FLINT_DATA_KEY_FILE": write(t, filepath.Join(dir, "data"), []byte(base64.RawURLEncoding.EncodeToString(make([]byte, 32)))),
 	}
 	s["FLINT_FLASHLIGHT_CERT_FILE"], s["FLINT_FLASHLIGHT_KEY_FILE"] = certificate(t, dir, "doc", "spiffe://flint/document")
 	s["FLINT_WHISTLE_CERT_FILE"], s["FLINT_WHISTLE_KEY_FILE"] = certificate(t, dir, "pub", "spiffe://flint/publisher")
@@ -94,7 +94,7 @@ func TestWorkerAuth(t *testing.T) {
 	for _, ingress := range []bool{false, true} {
 		s := fixture(t, ingress)
 		c, err := s.load()
-		if err != nil || c.Whistle.TrustedIngress != ingress || c.TLS != nil || len(c.Whistle.Routes) != 5 || c.Whistle.URL != c.Base.CarabinerURL || c.Whistle.TLS.MinVersion != tls.VersionTLS13 || c.Document.TLS().MinVersion != tls.VersionTLS13 {
+		if err != nil || c.Whistle.TrustedIngress != ingress || c.TLS != nil || len(c.Whistle.Routes) != 5 || c.Whistle.Namespace != c.Base.Namespace || c.Whistle.URL != c.Base.CarabinerURL || c.Whistle.TLS.MinVersion != tls.VersionTLS13 || c.Document.TLS().MinVersion != tls.VersionTLS13 {
 			t.Fatalf("loopback/ingress %v: %v", ingress, err)
 		}
 		for name, push := range c.Whistle.Routes {
@@ -131,16 +131,14 @@ func TestHTTPS(t *testing.T) {
 
 func TestRejectTransportSettings(t *testing.T) {
 	for key, values := range map[string][]string{
-		"LISTEN":                 {"", ":8080", "0.0.0.0:8080", "localhost:8080", "127.0.0.1:0", "127.0.0.1:65536"},
-		"PUSH_AUTH":              {"", "google", "none", "Ingress"},
-		"WHISTLE_URL":            {"https://whistle"},
-		"FLASHLIGHT_URL":         {""},
-		"FLASHLIGHT_CA_FILE":     {"ca"},
-		"WHISTLE_KEY_FILE":       {"", "missing"},
-		"WHISTLE_CERT_FILE":      {"", "missing"},
-		"CARABINER_CA_FILE":      {"", "missing"},
-		"CARABINER_URL":          {"", "http://localhost", "http://127.0.0.1", "https://carabiner/", "http://public.example", "https://user@whistle", "https://whistle/path", "https://whistle?", "https://whistle#", "https://whistle:", "https://whistle:0", "https://whistle:99999"},
-		"WHISTLE_CA_FILE":        {"missing.pem"},
+		"LISTEN":    {"", ":8080", "0.0.0.0:8080", "localhost:8080", "127.0.0.1:0", "127.0.0.1:65536"},
+		"PUSH_AUTH": {"", "google", "none", "Ingress"},
+
+		"WHISTLE_KEY_FILE":  {"", "missing"},
+		"WHISTLE_CERT_FILE": {"", "missing"},
+		"CARABINER_CA_FILE": {"", "missing"},
+		"CARABINER_URL":     {"", "http://localhost", "http://127.0.0.1", "https://carabiner/", "http://public.example", "https://user@whistle", "https://whistle/path", "https://whistle?", "https://whistle#", "https://whistle:", "https://whistle:0", "https://whistle:99999"},
+
 		"WHISTLE_CREDENTIAL_DIR": {"", "missing"},
 	} {
 		s := fixture(t, false)
@@ -205,27 +203,23 @@ func TestCarabinerOracle(t *testing.T) {
 		if !set(0) {
 			s["FLINT_CARABINER_URL"] = "http://127.0.0.1"
 		}
-		if !set(1) {
-			delete(s, "FLINT_FLASHLIGHT_DATABASE")
-		}
-		if set(2) {
-			s["FLINT_WHISTLE_URL"] = ""
-		}
-		if !set(5) {
+		names := []string{"", "flint", "Flint", "flint-dev", "whistle.flint", "f_1", "aé", "1", strings.Repeat("a", 53), strings.Repeat("a", 54)}
+		s["FLINT_NAMESPACE"] = names[mask/64]
+		if !set(3) {
 			for _, part := range []string{"CERT_FILE", "KEY_FILE"} {
 				s["FLINT_WHISTLE_"+part] = s["FLINT_FLASHLIGHT_"+part]
 			}
 		}
-		if !set(3) {
+		if !set(1) {
 			delete(s, "FLINT_FLASHLIGHT_CERT_FILE")
 		}
-		if !set(4) {
+		if !set(2) {
 			delete(s, "FLINT_WHISTLE_CERT_FILE")
 		}
-		if set(6) {
+		if set(4) {
 			s["FLINT_PUSH_AUTH"] = "ingress"
 		}
-		if !set(7) {
+		if !set(5) {
 			delete(s, "FLINT_WHISTLE_CREDENTIAL_DIR")
 		}
 		c, storageErr := shared.Storage(nil, s.lookup)
@@ -237,7 +231,7 @@ func TestCarabinerOracle(t *testing.T) {
 			t.Fatalf("case %s storage=%v worker=%v", line, storageErr, workerErr)
 		}
 	}
-	if count != 256 {
+	if count != 640 {
 		t.Fatal(count)
 	}
 }

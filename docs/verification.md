@@ -56,8 +56,8 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 
 | Obligation | Lean theorems |
 | --- | --- |
-| Any argument prevents startup. Both limits must be present, positive and representable in whole seconds. Successful loading preserves both values and requires the exact database name | `Startup.arguments_rejected`, `Startup.load_iff` |
-| A missing or invalid database name prevents startup. Examples include an absent variable, a case-sensitive name with a slash, empty and padded names, non-ASCII input and the length boundary | `Startup.invalid_database`, `Startup.missing_database`, `Startup.database_examples` |
+| Any argument prevents startup. Both limits must be present, positive and representable in whole seconds. Successful loading preserves both values and requires the exact Namespace name | `Startup.arguments_rejected`, `Startup.load_iff` |
+| A missing or invalid Namespace name prevents startup. Examples include an absent variable, a raw Keyspace, empty and padded names, non-ASCII input and the length boundary | `Startup.invalid_namespace`, `Startup.missing_namespace`, `Startup.namespace_examples` |
 | Examples at the last whole second and the first overflowing second | `Startup.duration_boundaries` |
 | Reuse respects both deadlines from the session's issuing environment | `Startup.reuse_within_environment` |
 
@@ -88,7 +88,7 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 | Obligation | Lean theorems |
 | --- | --- |
 | A successful guarded batch satisfies all preconditions and has the specified per-key effects. Stale, malformed or oversized batches reject | `Apply.committed`, `Apply.effect`, `Apply.stale_rejects`, `Apply.invalid_shape`, `Apply.over_budget` |
-| An unregistered database yields neither an observation nor a commit. Only a registered database can establish key absence. A successful batch guards and changes only the database selected at startup | `Apply.unregistered`, `Apply.observed_absence`, `Apply.scoped_commit` |
+| An unregistered Namespace yields neither an observation nor a commit. Only a registered Namespace can establish key absence. A successful batch guards and changes only the Namespace selected at startup | `Apply.unregistered`, `Apply.observed_absence`, `Apply.scoped_commit` |
 | A single document body over 256 KiB rejects the whole batch | `Apply.document_limit` |
 | Competing creation fails while a reservation is held. At most one successful delete in any finite schedule without reissuing that grant key | `Apply.single_reservation`, `Apply.at_most_once` |
 | [Subject allocation](../formal/Flint/Allocation.lean) keeps both reservation indexes consistent with the ledger. Competing writes cannot take the same account or subject, even for different clients | `Allocation.reserved`, `Allocation.preserves_ledger`, `Allocation.competing_write_rejected` |
@@ -232,7 +232,7 @@ The family model assumes verified opaque handle lookup, a unique lineage, curren
 | A delegated actor needs the exact role and protection. A delegated write requires the client role and fresh evidence. Reassignment rejects the old epoch | `Platform.delegated_scope`, `Platform.delegated_write`, `Platform.retired` |
 | A prepared delivery requires the current history, live deadline, enabled recipient and original destination. A configured restore comparison requires the previous history option and equal digests | `Platform.bound_delivery`, `Platform.checked_restore` |
 
-The model assumes an authentic session, validated role and proof inputs, accurate timestamps, trusted destination digests and a fenced database. Check lease races, TLS, HMAC inputs, backup custody, revocation propagation and application behavior in the implementation and deployment.
+The model assumes an authentic session, validated role and proof inputs, accurate timestamps, trusted destination digests and a fenced Namespace. Check lease races, TLS, HMAC inputs, backup custody, revocation propagation and application behavior in the implementation and deployment.
 
 ## Implementation checks
 
@@ -251,8 +251,8 @@ The model assumes an authentic session, validated role and proof inputs, accurat
 - **Passkey selection** · [Login tests](../core/identity/login_test.go) and [HTTP tests](../server/internal/httpserver/login_test.go) cover discoverable requests, retired fields and challenges, confirmation and rejection. Browser and integrated tests cover blocked storage, cleanup, cancellation, failed verification and switching between two accounts during OIDC authorization.
 - **Profile initialization** · [Lifecycle tests](../core/identity/initial_profile_test.go) and [HTTP tests](../server/internal/httpserver/initial_profile_test.go) check independently validated hints and the activation boundary. Browser tests cover choice grouping, clearing, SVG stability, explicit preview and image failure.
 - **Terms and relay presets** · [Publication tests](../core/identity/terms_test.go) and [administrator API tests](../server/internal/httpserver/admin_test.go) exercise content validation, access, stale revisions, reset, audit and public views. [Replica tests](../server/integration/settings_test.go) publish four full-size translations and restore the defaults across replicas. Web tests switch languages, preserve pending forms, preview plain text, verify fallback and retry, and exercise Gmail and Workspace relay credentials without external delivery.
-- **Flashlight SDK** · [Adapter tests](../core/flashlightstore/store_test.go) check the unpadded base64 encoding, exact expiry, malformed documents, batch validation and the Protobuf name of the unknown commit detail. The [RPC test](../core/flashlightstore/rpc_test.go) checks that a lost database triggers a read-only routing check after `Apply` returns `NOT_FOUND`. The [SDK alias change](https://github.com/anaregdesign/flint/issues/50) preserves the guards, storage budgets, database scope and pagination assumptions of `Apply` and `AdminStorage`.
-- **Storage** · [Integration tests](../server/integration/) run through two Carabiner replicas backed by three Hitch Stores, including concurrent code redemption and replay revocation. [Database isolation tests](../server/integration/flashlight_test.go) exercise identical keys in separate databases, scoped continuation tokens and an unregistered database. The OIDC test starts at an authenticated session. Store node failover and point-in-time recovery require separate qualification.
+- **Flashlight SDK** · [Adapter tests](../core/flashlightstore/store_test.go) check the unpadded base64 encoding, exact expiry, malformed documents, batch validation and the Protobuf name of the unknown commit detail. The [RPC test](../core/flashlightstore/rpc_test.go) checks that a lost Namespace triggers a read-only routing check after `Apply` returns `NOT_FOUND`. The [SDK alias change](https://github.com/anaregdesign/flint/issues/50) preserves the guards, storage budgets, Namespace scope and pagination assumptions of `Apply` and `AdminStorage`.
+- **Storage** · [Integration tests](../server/integration/) run through two Carabiner replicas backed by three Hitch Stores, including concurrent code redemption and replay revocation. [Namespace isolation tests](../server/integration/flashlight_test.go) exercise identical keys in separate Namespaces, scoped continuation tokens and an unregistered Namespace. The OIDC test starts at an authenticated session. Store node failover and point-in-time recovery require separate qualification.
 - **Image** · [Compose smoke](../scripts/compose-smoke.sh) checks TLS, Discovery, STARTTLS, email verification, private setup handoff, replay rejection, shutdown and continuing an enrollment on another replica. Temporary credentials, loopback routing and Mailpit. [Kubernetes checks](../deploy/kubernetes/manifest.test.ts) validate manifest wiring only.
 
 Repeat the [pre-launch checks](operations.md#before-launch) with the chosen operational infrastructure and physical devices. Pull requests and pushes to `main` run validation only. A separate [release workflow](operations.md#publish-a-container-image) publishes and verifies both multi-platform images for new version tags. Deployment is an independent step.
@@ -261,13 +261,13 @@ Repeat the [pre-launch checks](operations.md#before-launch) with the chosen oper
 
 - **Login.** [Login.lean](../formal/Flint/Login.lean) assumes the adapter supplies a live challenge, the account selected by the verified assertion and a guarded snapshot. Test WebAuthn, request parsing, challenge retirement, commit handling, cookies and storage separately.
 - **Terms.** The model assumes validated translations, distinct revisions, guarded reads and atomic writes. Test actual encodings, size limits, translation content, rendering, persistence and recovery from read failures separately. Legal suitability requires operator review.
-- **Startup.** Lean receives the arguments after the executable, the presence and exact value of the database name and the whole seconds from the environment. It assumes correct extraction of present and absent values and parsing of the durations. The [Go tests](../server/internal/config/config_test.go) and [runtime checks](../server/internal/config/runtime_test.go) cover syntax, bounds and diagnostics. The [entry point tests](../server/cmd/flint/main_test.go) exercise early rejection. Session tests change the limits with existing sessions still present.
+- **Startup.** Lean receives the arguments after the executable, the presence and exact value of the Namespace name and the whole seconds from the environment. It assumes correct extraction of present and absent values and parsing of the durations. The [Go tests](../server/internal/config/config_test.go) and [runtime checks](../server/internal/config/runtime_test.go) cover syntax, bounds and diagnostics. The [entry point tests](../server/cmd/flint/main_test.go) exercise early rejection. Session tests change the limits with existing sessions still present.
 - **Accounts.** `Account.step` describes one change. `runWithReservations` checks a single account's history against a supplied set of already reserved credential IDs. `run` starts without earlier reservations. The implementation must atomically prevent competing enrollments across accounts. Mailbox recovery models both stored grant stages. Administrator verification enters the lifecycle as independent evidence. Test its separate grant issuance and redemption in the implementation.
 - **User data.** `Account.State` tracks abstract lifecycle facts, including the former email label after deletion. `UserData.store` defines the logical account and profile fields allowed in storage. Separate non-reuse reservations survive. Empty input clears a field. Nonempty values are assumed validated. Browser APIs, tag canonicalization, time zone data, seed derivation and image loading are outside the model. The race proof isolates account and profile operations. Test real encodings, erasure, log contents, cleanup deadlines and backup restore separately.
 - **Identity.** Registration authority, HTTPS URI validation and exact redirect storage must be checked by the adapter. Cryptography supplies opaque candidates. The ledger is partial and can reject allocation. Fresh account IDs, credential reservations and retention of retired subjects are required, including across restore. Finite identifier space gives no guarantee of perpetual allocation.
 - **Authentication.** Verified WebAuthn assertions, mailbox proofs, administrator authority, TLS, secret digests, S256 computation and clock readings enter the model as evidence. The session decision checks resolved claims and selects the next interaction. Test parsing, completion of combined prompts, browser binding, origin checks, nonce handling, token signatures and secure transport. Abstract IDs and times use natural numbers. Check bounds before conversion and deadline arithmetic.
 - **UserInfo.** `UserInfo.View` represents current records validated together. The model checks the token's key and version and uses its client and account to select consent. It assumes correct decoding of the issued token, registration, profile and approvals. Test their actual guarded reads and payloads, including intervening withdrawals. The decision does not prove that a byte sequence came from a particular exchange.
-- **Storage.** The model maps database names to independent histories of key presence and update times. It assumes the adapter uses the selected handle for all operations and Flashlight routes each name to the correct Keyspace. Check the actual RPC fields, missing-key results, index probes and pagination separately. Flashlight must atomically serialize competing operations, preserve per-key time freshness through recreation and bind each observed value to its true key and time. The adapter supplies measured budgets. Test index expansion, encoded sizes, operation digests, spent-code contents and the payloads of enrollment, audit and notification records. The Go SDK, Flashlight and Hitch implementations remain outside the proofs.
+- **Storage.** The model maps Namespace names to independent histories of key presence and update times. It assumes the adapter uses the selected handle for all operations and Flashlight routes each name to the correct Keyspace. Check the actual RPC fields, missing-key results, index probes and pagination separately. Flashlight must atomically serialize competing operations, preserve per-key time freshness through recreation and bind each observed value to its true key and time. The adapter supplies measured budgets. Test index expansion, encoded sizes, operation digests, spent-code contents and the payloads of enrollment, audit and notification records. The Go SDK, Flashlight and Hitch implementations remain outside the proofs.
 - **Availability.** Replica attempts observe one shared history. The proofs bound successful state transitions. They do not guarantee a response, a scheduled retry, eventual revocation, delivery of email, or data availability. A safe restore requires fencing, independent reconciliation evidence and a fresh history. Verify the [release scenarios](external-specification.md#operations-and-release-acceptance) against the running system before launch.
 
 
@@ -384,20 +384,20 @@ restores, interrupted sweeps and Worker execution with all Servers stopped.
 
 The following evidence covers the released settings. [The Namespace design](namespace.md) in [#72](https://github.com/anaregdesign/flint/issues/72) needs new checks for the logical name, both product destinations and isolation across fresh issuers.
 
-[Issue #70](https://github.com/anaregdesign/flint/issues/70) starts from `123c765`.
-The Lean model takes classified origin, database, legacy settings, document
+[Issue #72](https://github.com/anaregdesign/flint/issues/72) covers both product destinations.
+The Lean model takes the logical name and classified origin, document
 certificate, publisher certificate, identity separation, ingress and Push
 credential inputs. It assumes the public SDKs reach the configured origin.
 
 | Obligation | Lean theorems |
 | --- | --- |
-| FLINT-CAR-01. Require a single origin, explicit database, client identity and absence of retired settings. | `Carabiner.storage_iff` |
+| FLINT-CAR-01. Require a single origin, explicit Namespace and Document identity. | `Carabiner.storage_iff`, `Carabiner.slug_exact`, `Carabiner.exactName`, `Carabiner.accepted53`, `Carabiner.rejected54`, `Carabiner.rejectPhysical` |
 | FLINT-CAR-01. Publish and Document identities must differ. Authenticated ingress affects only Push credentials. | `Carabiner.worker_iff`, `Carabiner.shared_rejected`, `Carabiner.ingress_only_for_push` |
 | FLINT-CAR-03. A Worker using the two identities and five bearer routes is accepted. | `Carabiner.supported` |
 
 After `lake build`, run `scripts/check-carabiner.sh` from the repository
 root. It checks the [glossary](carabiner.md#glossary), regenerates all
-256 inputs with [the oracle](../formal/CarabinerOracle.lean) and compares
+640 inputs (ten names and 64 combinations of flags) with [the oracle](../formal/CarabinerOracle.lean) and compares
 both decisions with the Go loaders and parsed certificates in
 `TestCarabinerOracle`. The [SDK check](../worker/check-sdk.sh) tests mTLS
 Publish and LookupPublish, contradictory receipts, transport failures and
@@ -405,4 +405,6 @@ the released Push decoder. The existing delivery checks cover durable
 claims and race recovery. FLINT-CAR-02 requires the live
 [fixture](../scripts/flashlight-test.sh) and [restart check](../scripts/compose-smoke.sh).
 Lean does not verify certificate chains, production grants, cluster
-durability or all failures during migration.
+durability or all failures during replacement.
+
+With `FLINT_TEST_OTHER_NAMESPACE=preview` the fixture exercises `TestFlashlightNamespaceIsolation` and `TestNamespacePublication`. The latter uses the same issuer inputs, job and publisher on two Namespaces, restarts the first replica, and checks both the recovered receipt and independent lookup on the other Namespace. `TestNamespacePrecedesDelivery` checks that a mismatched Push never starts work. With both Servers stopped and delivery paused, `TestPendingMail` compares the five pending Outbox keys and document versions on both replicas before and after restarting Carabiner and the Flint Worker. Namespace allocation, operator configuration across external deployments and availability during arbitrary failures remain deployment assumptions.

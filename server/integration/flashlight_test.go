@@ -16,11 +16,11 @@ import (
 	"github.com/anaregdesign/flint/server/internal/config"
 )
 
-func openFlashlight(t *testing.T, endpoint, database string) (*flashlightstore.Store, error) {
+func openFlashlight(t *testing.T, endpoint, namespace string) (*flashlightstore.Store, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	s, err := flashlightstore.Open(ctx, endpoint, database, os.Getenv("FLINT_CARABINER_CA_FILE"),
+	s, err := flashlightstore.Open(ctx, endpoint, namespace, os.Getenv("FLINT_CARABINER_CA_FILE"),
 		os.Getenv("FLINT_FLASHLIGHT_CERT_FILE"), os.Getenv("FLINT_FLASHLIGHT_KEY_FILE"))
 	if err == nil {
 		t.Cleanup(func() { s.Close() })
@@ -41,13 +41,13 @@ func openFlashlightPair(t *testing.T) (*flashlightstore.Store, *flashlightstore.
 		!strings.HasPrefix(peer, "https://127.0.0.1:") {
 		t.Fatal("expected two different loopback Carabiner endpoints")
 	}
-	database, err := config.LoadFlashlightDatabase()
+	namespace, err := config.LoadNamespace()
 	if err != nil {
 		t.Fatal(err)
 	}
 	open := func(endpoint string) *flashlightstore.Store {
 		t.Helper()
-		s, err := openFlashlight(t, endpoint, database)
+		s, err := openFlashlight(t, endpoint, namespace)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,10 +83,10 @@ func cleanIndexedRows(t *testing.T, s *flashlightstore.Store, keys []string) {
 	})
 }
 
-func TestFlashlightDatabaseIsolation(t *testing.T) {
-	otherName := os.Getenv("FLINT_TEST_FLASHLIGHT_OTHER_DATABASE")
+func TestFlashlightNamespaceIsolation(t *testing.T) {
+	otherName := os.Getenv("FLINT_TEST_OTHER_NAMESPACE")
 	if otherName == "" {
-		t.Skip("set FLINT_TEST_FLASHLIGHT_OTHER_DATABASE for the isolation test")
+		t.Skip("set FLINT_TEST_OTHER_NAMESPACE for the isolation test")
 	}
 	first, peer := openFlashlightPair(t)
 	ctx := t.Context()
@@ -95,8 +95,8 @@ func TestFlashlightDatabaseIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := openFlashlight(t, endpoint, "missing-"+identity.Random()); err == nil {
-		t.Fatal("opened an unregistered database")
+	if _, err := openFlashlight(t, endpoint, "missing-unregistered"); err == nil {
+		t.Fatal("opened an unregistered namespace")
 	}
 
 	// The same collection and document ID must be independently reservable.
@@ -111,14 +111,14 @@ func TestFlashlightDatabaseIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r, err := other.Get(ctx, key); err != nil || !r.Version.IsZero() {
-		t.Fatalf("read crossed databases: %v", err)
+		t.Fatalf("read crossed namespaces: %v", err)
 	}
 	absent := []identity.Change{{Kind: "check", Key: key}}
 	if err := peer.Apply(ctx, absent); !errors.Is(err, identity.ErrConflict) {
-		t.Fatalf("peer did not observe the selected database's write: %v", err)
+		t.Fatalf("peer did not observe the selected namespace's write: %v", err)
 	}
 	if err := other.Apply(ctx, absent); err != nil {
-		t.Fatalf("absence guard crossed databases: %v", err)
+		t.Fatalf("absence guard crossed namespaces: %v", err)
 	}
 	if err := other.Apply(ctx, []identity.Change{
 		{Kind: "put", Key: key, Data: []byte("other"), Expires: cutoff.Add(time.Second)},
@@ -140,8 +140,8 @@ func TestFlashlightDatabaseIsolation(t *testing.T) {
 			t.Fatalf("wrong %s expiry index: %v", tc.data, err)
 		}
 	}
-	// Force a continuation in the second database and check that the same
-	// collection on the peer cannot continue it in the first database.
+	// Force a continuation in the second namespace and check that the same
+	// collection on the peer cannot continue it in the first namespace.
 	keys, token, err := other.PageKeys(ctx, time.Time{}, "", 1)
 	if err != nil || token == "" {
 		t.Fatalf("expected a list continuation: %v", err)
@@ -155,10 +155,10 @@ func TestFlashlightDatabaseIsolation(t *testing.T) {
 		next = continuation
 	}
 	if !slices.Contains(keys, key) || !slices.Contains(keys, marker) {
-		t.Fatal("missing documents in the second database")
+		t.Fatal("missing documents in the second namespace")
 	}
 	if _, _, err := peer.PageKeys(ctx, time.Time{}, token, 1); !errors.Is(err, identity.ErrUnavailable) {
-		t.Fatalf("list continuation crossed databases: %v", err)
+		t.Fatalf("list continuation crossed namespaces: %v", err)
 	}
 }
 
