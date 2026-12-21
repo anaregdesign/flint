@@ -32,3 +32,4 @@ import Flint.Push
 import Flint.Developer
 import Flint.Carabiner
 import Flint.Wake
+import Flint.PartitionProgress

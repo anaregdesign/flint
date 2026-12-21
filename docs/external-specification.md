@@ -15,6 +15,8 @@ The same extension covers [account decisions and deletion](account-center.md), [
 
 [Event-driven Outbox reconciliation](wake.md) defines the Server and Worker wake contract for [Issue #75](https://github.com/anaregdesign/flint/issues/75).
 
+[Delivery over SubscribeMany](subscribe-many.md) defines the cross-partition release checks for [Issue #76](https://github.com/anaregdesign/flint/issues/76).
+
 ## Responsibility and trust boundaries
 
 - One logical Flint instance has one stable HTTPS issuer URL and many clients. The issuer operates signup, authentication, account recovery, Flint sessions, client registration and token issuance. Every replica uses the same issuer, registration state, signing key set and Namespace history.
@@ -136,7 +138,7 @@ Require a current connected grant generation even for the subject alone. A chang
 
 ## Flashlight persistence contract
 
-Use the [Carabiner access contract](carabiner.md) on every role. The reference is [Flashlight Server v0.19.0](https://github.com/anaregdesign/flashlight/releases/tag/server/v0.19.0), [Flashlight Go SDK v0.15.0](https://github.com/anaregdesign/flashlight/releases/tag/sdks/go/v0.15.0), [Flashlight Protobuf v0.11.0](https://github.com/anaregdesign/flashlight/tree/pb/v0.11.0/pb) and [Hitch Store v0.21.0](https://github.com/anaregdesign/hitch/blob/v0.21.0/docs/configuration.md). Revalidate the contract on any upgrade, including patches. Flashlight servers are stateless. Hitch Stores own durability, replication and backup. Flint uses only the Flashlight Go SDK for persistence. Keep Hitch and Tarp out of Flint's Go dependency graph.
+Use the [Carabiner access contract](carabiner.md) on every role. The reference is [Flashlight Server v0.19.0](https://github.com/anaregdesign/flashlight/releases/tag/server/v0.19.0), [Flashlight Go SDK v0.15.0](https://github.com/anaregdesign/flashlight/releases/tag/sdks/go/v0.15.0), [Flashlight Protobuf v0.11.0](https://github.com/anaregdesign/flashlight/tree/pb/v0.11.0/pb) and [Hitch Store v0.22.0](https://github.com/anaregdesign/hitch/blob/v0.22.0/docs/configuration.md). Revalidate the contract on any upgrade, including patches. Flashlight servers are stateless. Hitch Stores own durability, replication and backup. Flint uses only the Flashlight Go SDK for persistence. Keep Hitch and Tarp out of Flint's Go dependency graph.
 
 ### Provisioning and reads
 

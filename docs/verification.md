@@ -277,6 +277,7 @@ Repeat the [pre-launch checks](operations.md#before-launch) with the chosen oper
 
 | Safety property | Lean theorems |
 | --- | --- |
+| FL-MANY-02. Both partition heads start before either retry. Every observed offset settles independently. | `PartitionProgress.settled_both`, `PartitionProgress.both_before_retry`, `PartitionProgress.progress_examples` |
 | FL-WAKE-01. Confirmed Outbox writes set one pending bit without interrupting current work. | `Wake.commit_exact`, `Wake.offers_exact`, `Wake.unresolved`, `Wake.coalesce` |
 | FL-WAKE-02. A busy consumer cannot take a second wake. A pending signal survives completion, and a new event can recover after a missed hint. | `Wake.single_consumer`, `Wake.wake_during_scan`, `Wake.recovery_example` |
 | Replica admission is read-only. Initialization requires completion evidence. Deployment changes fence stale replicas. | `Replicas.startup_iff`, `Replicas.startup_read_only`, `Replicas.restore_requires_evidence`, `Replicas.interrupted_init`, `Replicas.finish_requires_all`, `Replicas.initializer_fenced`, `Replicas.initialized_replicas`, `Replicas.trace_preserves_fences`, `Replicas.stale_writer_trace` |
@@ -424,3 +425,13 @@ assignment parsing. FL-WAKE-03 uses the Compose smoke. The model assumes
 correct input classification and an admitted consumer, and proves no
 network, scheduling, storage, confidentiality, eventual delivery or
 latency guarantee.
+
+### Finite partition progress
+
+[Issue #76](subscribe-many.md) adds 100 `PartitionOracle.lean` pairs for
+`scripts/partition_progress.py`. The Compose smoke applies the same
+predicate to actual Whistle histories and cursors. Go CI checks the
+module graph for FL-MANY-01. FL-MANY-03 keeps the #75 mail sample separate
+from this workload. Lean takes the counts, clocks and identities as given.
+It does not prove that the service will produce the observations or that
+the topology or scheduler satisfies a fairness guarantee.
