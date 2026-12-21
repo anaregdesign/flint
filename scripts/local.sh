@@ -65,7 +65,6 @@ PY
  chmod 755 .
  chmod 444 tls.crt tls.key clients.json signing-keys.json operator-token data-key metrics-token
 )
-source scripts/local-whistle.sh
 export FLINT_TEST_CLIENT_SECRET_FILE="$work/blog-client-secret"
 echo "Disposable client secret file: $FLINT_TEST_CLIENT_SECRET_FILE" >&2
 echo "Disposable local TLS certificate: $FLINT_TEST_SECRETS_DIR/tls.crt" >&2

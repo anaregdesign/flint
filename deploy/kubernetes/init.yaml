@@ -32,7 +32,7 @@ spec:
               drop: [ALL]
           envFrom:
             - configMapRef:
-                name: flint-issuer-v1
+                name: flint-issuer-v2
           volumeMounts:
             - name: issuer
               mountPath: /issuer
@@ -40,5 +40,5 @@ spec:
       volumes:
         - name: issuer
           secret:
-            secretName: flint-issuer-keys-v1
+            secretName: flint-issuer-keys-v2
             defaultMode: 288 # 0440

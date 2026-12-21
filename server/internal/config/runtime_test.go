@@ -57,8 +57,9 @@ func runtimeEnv(t *testing.T) map[string]string {
 		"FLINT_ISSUER": "https://id.example.test:8443", "FLINT_HISTORY": "generation-a",
 		"FLINT_RP_NAME": "Example", "FLINT_LISTEN": ":8443", "FLINT_WEB_DIR": "/web",
 		"FLINT_TLS_CERT_FILE": cert, "FLINT_TLS_KEY_FILE": key,
-		"FLINT_FLASHLIGHT_URL":     "https://flashlight.example.test:8080",
-		"FLINT_FLASHLIGHT_CA_FILE": "/client/ca", "FLINT_FLASHLIGHT_CERT_FILE": "/client/cert",
+		"FLINT_FLASHLIGHT_DATABASE": "local.flint.flashlight.main",
+		"FLINT_CARABINER_URL":       "https://carabiner.example.test:8080",
+		"FLINT_CARABINER_CA_FILE":   "/client/ca", "FLINT_FLASHLIGHT_CERT_FILE": "/client/cert",
 		"FLINT_FLASHLIGHT_KEY_FILE": "/client/key", "FLINT_CLIENTS_FILE": "/clients.json",
 		"FLINT_SIGNING_KEYS_FILE": "/keys.json", "FLINT_DATA_KEY_FILE": secret(1),
 		"FLINT_OPERATOR_TOKEN_FILE": secret(2), "FLINT_METRICS_TOKEN_FILE": secret(3),
@@ -114,8 +115,9 @@ func TestLoadRuntime(t *testing.T) {
 func TestRuntimeFlashlightDatabase(t *testing.T) {
 	env := runtimeEnv(t)
 	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
-	if c, err := runtimeSettings(nil, lookup); err != nil || c.FlashlightDatabase != "flint" {
-		t.Fatalf("unset database did not use the default: %v", err)
+	delete(env, "FLINT_FLASHLIGHT_DATABASE")
+	if _, err := runtimeSettings(nil, lookup); err == nil {
+		t.Fatal("missing database was accepted")
 	}
 	for _, name := range []string{"0", "A", "a", strings.Repeat("z", 64)} {
 		env["FLINT_FLASHLIGHT_DATABASE"] = name

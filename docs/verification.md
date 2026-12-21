@@ -56,8 +56,8 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 
 | Obligation | Lean theorems |
 | --- | --- |
-| Any argument prevents startup. Both limits must be present, positive and representable in whole seconds. Successful loading preserves both values and uses the exact database name or its default when absent | `Startup.arguments_rejected`, `Startup.load_iff` |
-| An invalid explicit database name prevents startup. Examples include an absent variable, a case-sensitive name with a slash, empty and padded names, non-ASCII input and the length boundary | `Startup.invalid_database`, `Startup.database_examples` |
+| Any argument prevents startup. Both limits must be present, positive and representable in whole seconds. Successful loading preserves both values and requires the exact database name | `Startup.arguments_rejected`, `Startup.load_iff` |
+| A missing or invalid database name prevents startup. Examples include an absent variable, a case-sensitive name with a slash, empty and padded names, non-ASCII input and the length boundary | `Startup.invalid_database`, `Startup.missing_database`, `Startup.database_examples` |
 | Examples at the last whole second and the first overflowing second | `Startup.duration_boundaries` |
 | Reuse respects both deadlines from the session's issuing environment | `Startup.reuse_within_environment` |
 
@@ -252,7 +252,7 @@ The model assumes an authentic session, validated role and proof inputs, accurat
 - **Profile initialization** · [Lifecycle tests](../core/identity/initial_profile_test.go) and [HTTP tests](../server/internal/httpserver/initial_profile_test.go) check independently validated hints and the activation boundary. Browser tests cover choice grouping, clearing, SVG stability, explicit preview and image failure.
 - **Terms and relay presets** · [Publication tests](../core/identity/terms_test.go) and [administrator API tests](../server/internal/httpserver/admin_test.go) exercise content validation, access, stale revisions, reset, audit and public views. [Replica tests](../server/integration/settings_test.go) publish four full-size translations and restore the defaults across replicas. Web tests switch languages, preserve pending forms, preview plain text, verify fallback and retry, and exercise Gmail and Workspace relay credentials without external delivery.
 - **Flashlight SDK** · [Adapter tests](../core/flashlightstore/store_test.go) check the unpadded base64 encoding, exact expiry, malformed documents, batch validation and the Protobuf name of the unknown commit detail. The [RPC test](../core/flashlightstore/rpc_test.go) checks that a lost database triggers a read-only routing check after `Apply` returns `NOT_FOUND`. The [SDK alias change](https://github.com/anaregdesign/flint/issues/50) preserves the guards, storage budgets, database scope and pagination assumptions of `Apply` and `AdminStorage`.
-- **Storage** · [Integration tests](../server/integration/) run through two Flashlight servers backed by three Hitch Stores, including concurrent code redemption and replay revocation. [Database isolation tests](../server/integration/flashlight_test.go) exercise identical keys in separate databases, scoped continuation tokens and an unregistered database. The OIDC test starts at an authenticated session. Store node failover and point-in-time recovery require separate qualification.
+- **Storage** · [Integration tests](../server/integration/) run through two Carabiner replicas backed by three Hitch Stores, including concurrent code redemption and replay revocation. [Database isolation tests](../server/integration/flashlight_test.go) exercise identical keys in separate databases, scoped continuation tokens and an unregistered database. The OIDC test starts at an authenticated session. Store node failover and point-in-time recovery require separate qualification.
 - **Image** · [Compose smoke](../scripts/compose-smoke.sh) checks TLS, Discovery, STARTTLS, email verification, private setup handoff, replay rejection, shutdown and continuing an enrollment on another replica. Temporary credentials, loopback routing and Mailpit. [Kubernetes checks](../deploy/kubernetes/manifest.test.ts) validate manifest wiring only.
 
 Repeat the [pre-launch checks](operations.md#before-launch) with the chosen operational infrastructure and physical devices. Pull requests and pushes to `main` run validation only. A separate [release workflow](operations.md#publish-a-container-image) publishes and verifies both multi-platform images for new version tags. Deployment is an independent step.
@@ -261,7 +261,7 @@ Repeat the [pre-launch checks](operations.md#before-launch) with the chosen oper
 
 - **Login.** [Login.lean](../formal/Flint/Login.lean) assumes the adapter supplies a live challenge, the account selected by the verified assertion and a guarded snapshot. Test WebAuthn, request parsing, challenge retirement, commit handling, cookies and storage separately.
 - **Terms.** The model assumes validated translations, distinct revisions, guarded reads and atomic writes. Test actual encodings, size limits, translation content, rendering, persistence and recovery from read failures separately. Legal suitability requires operator review.
-- **Startup.** Lean receives the arguments after the executable, the optional database string and optional whole seconds from the environment. It assumes correct extraction of present and absent values and parsing of the durations. The [Go tests](../server/internal/config/config_test.go) and [runtime checks](../server/internal/config/runtime_test.go) cover syntax, bounds and diagnostics. The [entry point tests](../server/cmd/flint/main_test.go) exercise early rejection. Session tests change the limits with existing sessions still present.
+- **Startup.** Lean receives the arguments after the executable, the presence and exact value of the database name and the whole seconds from the environment. It assumes correct extraction of present and absent values and parsing of the durations. The [Go tests](../server/internal/config/config_test.go) and [runtime checks](../server/internal/config/runtime_test.go) cover syntax, bounds and diagnostics. The [entry point tests](../server/cmd/flint/main_test.go) exercise early rejection. Session tests change the limits with existing sessions still present.
 - **Accounts.** `Account.step` describes one change. `runWithReservations` checks a single account's history against a supplied set of already reserved credential IDs. `run` starts without earlier reservations. The implementation must atomically prevent competing enrollments across accounts. Mailbox recovery models both stored grant stages. Administrator verification enters the lifecycle as independent evidence. Test its separate grant issuance and redemption in the implementation.
 - **User data.** `Account.State` tracks abstract lifecycle facts, including the former email label after deletion. `UserData.store` defines the logical account and profile fields allowed in storage. Separate non-reuse reservations survive. Empty input clears a field. Nonempty values are assumed validated. Browser APIs, tag canonicalization, time zone data, seed derivation and image loading are outside the model. The race proof isolates account and profile operations. Test real encodings, erasure, log contents, cleanup deadlines and backup restore separately.
 - **Identity.** Registration authority, HTTPS URI validation and exact redirect storage must be checked by the adapter. Cryptography supplies opaque candidates. The ledger is partial and can reject allocation. Fresh account IDs, credential reservations and retention of retired subjects are required, including across restore. Finite identifier space gives no guarantee of perpetual allocation.
@@ -300,7 +300,7 @@ Zero dispatch time is rejected even for undated purges (#66).
 progress. [Admin tests](../core/identity/list_test.go) exercise D4.
 [Compose](../scripts/compose-smoke.sh) exercises independent Server and
 Worker lifetimes and [Whistle operations](../scripts/whistle-smoke.py).
-The SDK [comparison](../worker/check-sdk.sh) builds an independent decoder.
+The [SDK check](../worker/check-sdk.sh) exercises the pinned Remote client and Push decoder directly.
 
 ### D5 · Executable comparisons for #62–67
 
@@ -379,3 +379,28 @@ timers fire, an external service deduplicates or the Go implementation is
 equivalent to Lean. Exercise these boundaries with Go tests and the isolated
 Compose stack. Reproduce late claim completions, admission ambiguity,
 restores, interrupted sweeps and Worker execution with all Servers stopped.
+
+### [Carabiner access](carabiner.md) · [Carabiner.lean](../formal/Flint/Carabiner.lean)
+
+[Issue #70](https://github.com/anaregdesign/flint/issues/70) starts from `123c765`.
+The Lean model takes classified origin, database, legacy settings, document
+certificate, publisher certificate, identity separation, ingress and Push
+credential inputs. It assumes the public SDKs reach the configured origin.
+
+| Obligation | Lean theorems |
+| --- | --- |
+| FLINT-CAR-01. Require a single origin, explicit database, client identity and absence of retired settings. | `Carabiner.storage_iff` |
+| FLINT-CAR-01. Publish and Document identities must differ. Authenticated ingress affects only Push credentials. | `Carabiner.worker_iff`, `Carabiner.shared_rejected`, `Carabiner.ingress_only_for_push` |
+| FLINT-CAR-03. A Worker using the two identities and five bearer routes is accepted. | `Carabiner.supported` |
+
+After `lake build`, run `scripts/check-carabiner.sh` from the repository
+root. It checks the [glossary](carabiner.md#glossary), regenerates all
+256 inputs with [the oracle](../formal/CarabinerOracle.lean) and compares
+both decisions with the Go loaders and parsed certificates in
+`TestCarabinerOracle`. The [SDK check](../worker/check-sdk.sh) tests mTLS
+Publish and LookupPublish, contradictory receipts, transport failures and
+the released Push decoder. The existing delivery checks cover durable
+claims and race recovery. FLINT-CAR-02 requires the live
+[fixture](../scripts/flashlight-test.sh) and [restart check](../scripts/compose-smoke.sh).
+Lean does not verify certificate chains, production grants, cluster
+durability or all failures during migration.

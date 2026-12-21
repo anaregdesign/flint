@@ -2,18 +2,17 @@ package whistle
 
 import (
 	"bytes"
-	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	pb "github.com/anaregdesign/flint/worker/internal/pb/whistle/v1"
+	pb "github.com/anaregdesign/whistle/pb/whistle/v1"
+	"github.com/anaregdesign/whistle/sdks/go"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
+
+const maxBytes = 512 << 10
 
 func envelope(m *pb.Message) *pb.Delivery {
 	now := time.Now()
@@ -84,50 +83,12 @@ func decodeCases(t *testing.T, check func(*testing.T, []byte, bool)) {
 }
 
 func TestDecodePush(t *testing.T) {
-	if _, err := decodePush(nil); err == nil {
+	if _, err := sdk.DecodePush(nil); err == nil {
 		t.Fatal("accepted nil")
 	}
 	decodeCases(t, func(t *testing.T, raw []byte, valid bool) {
-		if _, err := decodePush(bytes.NewReader(raw)); (err == nil) != valid {
+		if _, err := sdk.DecodePush(bytes.NewReader(raw)); (err == nil) != valid {
 			t.Fatalf("expected valid=%v, got %v", valid, err)
-		}
-	})
-}
-
-// A separate process avoids loading duplicate Protobuf descriptors or
-// introducing the broker's storage graph into the Worker module.
-func TestSDKParity(t *testing.T) {
-	dir := os.Getenv("WHISTLE_SDK_DIR")
-	if dir == "" {
-		t.Skip("run ./check-sdk.sh against the pinned release")
-	}
-	src, err := filepath.Abs("testdata/sdkprobe.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	probe := filepath.Join(t.TempDir(), "sdkprobe")
-	build := exec.CommandContext(t.Context(), "go", "build", "-mod=readonly", "-o", probe, src)
-	build.Dir = dir
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	decodeCases(t, func(t *testing.T, raw []byte, valid bool) {
-		cmd := exec.CommandContext(t.Context(), probe)
-		cmd.Stdin = bytes.NewReader(raw)
-		want, err := cmd.Output()
-		var rejected *exec.ExitError
-		if err != nil && (!errors.As(err, &rejected) || rejected.ExitCode() != 1) {
-			t.Fatal(err)
-		}
-		got, localErr := decodePush(bytes.NewReader(raw))
-		if (err == nil) != valid || (localErr == nil) != valid {
-			t.Fatalf("valid=%v sdk=%v worker=%v", valid, err, localErr)
-		}
-		if valid {
-			body, err := proto.MarshalOptions{Deterministic: true}.Marshal(got)
-			if err != nil || !bytes.Equal(body, want) {
-				t.Fatal("delivery differs from SDK")
-			}
 		}
 	})
 }

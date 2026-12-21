@@ -6,6 +6,7 @@ repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 fixture_database() {
     (cd "$repo/server" && go run -mod=readonly ./integration/fixturedb)
 }
+export FLINT_FLASHLIGHT_DATABASE=${FLINT_FLASHLIGHT_DATABASE-local.flint.flashlight.main}
 selected=$(fixture_database)
 provision=("$selected")
 # A normal issuer uses one database. Only the standalone isolation test
@@ -23,17 +24,18 @@ fi
 # Canonical Keyspace names contain no quotes or JSON escapes.
 databases=$(printf '"%s",' "${provision[@]}")
 databases="[${databases%,}]"
-# Only the Flashlight coordinator needs access to the provisioned Keyspaces.
+# Grant the two coordinators access only to their own Keyspaces.
 grants=$(printf 'coordinator/flint-fixture=%s,' "${provision[@]}")
-grants=${grants%,}
+grants="${grants%,},coordinator/whistle-fixture=local.flint.whistle.main"
 host=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
 if [[ "$host" != unix://* ]]; then
     echo 'The test fixture requires a local Docker daemon.' >&2
     exit 1
 fi
 
-# Multi-platform indexes from the Flashlight v0.13.3 / Hitch Store v0.19.0 release.
-flashlight=ghcr.io/anaregdesign/flashlight@sha256:dfb4bb3d44e836b5375ec67aba96d12c850250f0bee23692219650c57ed74adf
+# Multi-platform indexes from the Flashlight v0.18.0 / Hitch Store v0.19.0 release.
+flashlight=${FLINT_TEST_INIT_IMAGE:-ghcr.io/anaregdesign/flashlight@sha256:7e7876ec28a619af472795aa94e6ab0dad39604591152717b910492e7b340826}
+export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:e56519f1782f6c8ffff720b4238e141baf2cb17f2a329a0abfce18383c8d4210}
 store=ghcr.io/anaregdesign/hitch-store@sha256:65f62c077d1eae477d3ce5328f49aadb23ea11a11ba3c578bfd65c86c9c212c6
 seeds=1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
 name="flint-test-$(openssl rand -hex 8)"
@@ -84,12 +86,15 @@ hitch store-1 serverAuth,clientAuth DNS:store-1,URI:hitch://store/1
 hitch store-2 serverAuth,clientAuth DNS:store-2,URI:hitch://store/2
 hitch store-3 serverAuth,clientAuth DNS:store-3,URI:hitch://store/3
 hitch coordinator clientAuth URI:hitch://coordinator/flint-fixture
-flashlight server serverAuth IP:127.0.0.1,DNS:flashlight
+hitch whistle-coordinator clientAuth URI:hitch://coordinator/whistle-fixture
+flashlight server serverAuth IP:127.0.0.1,DNS:carabiner,DNS:carabiner-peer
+flashlight probe clientAuth URI:spiffe://flint.test/probe
 flashlight document clientAuth URI:spiffe://flint.test/document
 EOF
 }
 
 certificates
+source "$repo/scripts/local-whistle.sh"
 network_args=(network create)
 if [[ -n ${HITCH_FIXTURE_SUBNET:-} ]]; then
     network_args+=(--subnet "$HITCH_FIXTURE_SUBNET")
@@ -102,7 +107,7 @@ for id in 1 2 3; do
         --mount type=volume,target=/var/lib/hitch \
         --mount "type=bind,source=$work/store-$id,target=/tls,readonly" \
         --env HITCH_STORE_ID="$id" --env HITCH_STORE_DATA_DIR=/var/lib/hitch \
-        --env HITCH_STORE_KEYSPACE_GRANTS="$grants" \
+        --env HITCH_STORE_KEYSPACE_GRANTS="$grants" --env HITCH_STORE_MESSAGING="$WHISTLE_FIXTURE_POLICY" \
         --env HITCH_STORE_SEEDS="$seeds" --env HITCH_STORE_BOOTSTRAP=true \
         --env HITCH_CLUSTER_INCARNATION="$incarnation" --env HITCH_STORE_SPLITS="$selected:03" \
         --env HITCH_TLS_CA_FILE=/tls/ca.pem --env HITCH_TLS_CERT_FILE=/tls/cert.pem \
@@ -116,7 +121,11 @@ database=("${run[@]}" --mount "type=bind,source=$work/coordinator,target=/hitch,
 
 # Wait for an authenticated read of the empty Keyspace. Never retry initialization.
 for attempt in {1..15}; do
-    "${database[@]}" --rm --env FLASHLIGHT_DATABASES="$databases" \
+    "${database[@]}" --rm --entrypoint /usr/local/bin/flashlight --env FLASHLIGHT_DATABASES="$databases" \
+        --mount "type=bind,source=$work/server,target=/tls,readonly" \
+        --env FLASHLIGHT_TLS_CERT_FILE=/tls/cert.pem --env FLASHLIGHT_TLS_KEY_FILE=/tls/key.pem \
+        --env FLASHLIGHT_TLS_CLIENT_CA_FILE=/tls/ca.pem \
+        --env 'FLASHLIGHT_TLS_DOCUMENT_CLIENT_URIS=["spiffe://flint.test/document"]' \
         --env FLASHLIGHT_HITCH_OPERATION_TIMEOUT=3s "$flashlight" >"$work/check.log" 2>&1 || true
     if grep -Fq 'Flashlight keyspace is not initialized' "$work/check.log"; then
         break
@@ -129,30 +138,45 @@ for attempt in {1..15}; do
 done
 for db in "${provision[@]}"; do
     "${database[@]}" --rm --entrypoint /usr/local/bin/flashlight-init \
-        --env FLASHLIGHT_DATABASE="$db" \
+        --env FLASHLIGHT_HITCH_KEYSPACE="$db" \
         --env 'FLASHLIGHT_INDEXES=[
           {"collection":"flint","name":"by_expiry","fields":[{"path":["expiry_ms"],"type":"int64"}]},
           {"collection":"flint","name":"by_audit_expiry","fields":[{"path":["audit_order"],"type":"int64"}]}
         ]' "$flashlight"
 done
 
-export FLINT_FLASHLIGHT_CA_FILE="$work/document/ca.pem"
+export FLINT_CARABINER_CA_FILE="$work/document/ca.pem"
 export FLINT_FLASHLIGHT_CERT_FILE="$work/document/cert.pem"
 export FLINT_FLASHLIGHT_KEY_FILE="$work/document/key.pem"
+keyspace_mode=scoped
+for db in "${provision[@]}"; do
+    if [[ ! $db =~ ^local[.]flint[.]flashlight[.][a-z][a-z0-9-]*$ ]]; then keyspace_mode=existing; fi
+done
 start_server() {
     local role=$1 alias=$2 url
     "${database[@]}" --detach --name "$name-$role" --network-alias "$alias" --publish 127.0.0.1::8080 \
         --mount "type=bind,source=$work/server,target=/tls,readonly" \
-        --env FLASHLIGHT_DATABASES="$databases" \
-        --env FLASHLIGHT_LISTEN_ADDR=0.0.0.0:8080 \
-        --env FLASHLIGHT_TLS_CERT_FILE=/tls/cert.pem --env FLASHLIGHT_TLS_KEY_FILE=/tls/key.pem \
-        --env FLASHLIGHT_TLS_CLIENT_CA_FILE=/tls/ca.pem \
-        --env 'FLASHLIGHT_TLS_DOCUMENT_CLIENT_URIS=["spiffe://flint.test/document"]' "$flashlight" >/dev/null
+        --mount "type=bind,source=$WHISTLE_FIXTURE_DIR/coordinator,target=/coordinator,readonly" \
+        --mount "type=bind,source=$WHISTLE_FIXTURE_DIR/credentials,target=/credentials,readonly" \
+        --mount "type=bind,source=$WHISTLE_FIXTURE_DIR/ca.pem,target=/whistle-ca.pem,readonly" \
+        --env CARABINER_MODE=serve --env CARABINER_PRODUCTS=whistle,flashlight \
+        --env CARABINER_ENVIRONMENT=local --env CARABINER_APPLICATIONS=flint \
+        --env CARABINER_KEYSPACE_MODE="$keyspace_mode" --env CARABINER_LISTEN_ADDR=:8080 \
+        --env CARABINER_TLS_CERT_FILE=/tls/cert.pem --env CARABINER_TLS_KEY_FILE=/tls/key.pem \
+        --env CARABINER_TLS_PROBE_CA_FILE=/tls/ca.pem \
+        --env 'CARABINER_TLS_PROBE_CLIENT_URIS=["spiffe://flint.test/probe"]' \
+        --env FLASHLIGHT_DATABASES="$databases" --env FLASHLIGHT_TLS_CLIENT_CA_FILE=/tls/ca.pem \
+        --env 'FLASHLIGHT_TLS_DOCUMENT_CLIENT_URIS=["spiffe://flint.test/document"]' \
+        --env WHISTLE_HITCH_KEYSPACE=local.flint.whistle.main --env WHISTLE_HITCH_SEEDS="$seeds" \
+        --env WHISTLE_HITCH_CA_FILE=/coordinator/ca.pem --env WHISTLE_HITCH_CERT_FILE=/coordinator/cert.pem \
+        --env WHISTLE_HITCH_KEY_FILE=/coordinator/key.pem --env WHISTLE_HITCH_POLICY_FILE=/coordinator/messaging.json \
+        --env WHISTLE_TOPICS="$WHISTLE_FIXTURE_TOPICS" --env WHISTLE_TLS_CLIENT_CA_FILE=/whistle-ca.pem \
+        "$CARABINER_IMAGE" >/dev/null
     url="https://$(docker port "$name-$role" 8080/tcp)"
     for _ in {1..60}; do
         if curl --silent --fail --noproxy '*' --max-time 1 --output /dev/null \
-            --cacert "$FLINT_FLASHLIGHT_CA_FILE" --cert "$FLINT_FLASHLIGHT_CERT_FILE" \
-            --key "$FLINT_FLASHLIGHT_KEY_FILE" "$url/readyz"; then
+            --cacert "$FLINT_CARABINER_CA_FILE" --cert "$work/probe/cert.pem" \
+            --key "$work/probe/key.pem" "$url/readyz"; then
             echo "$url"
             return
         fi
@@ -161,12 +185,12 @@ start_server() {
     docker logs "$name-$role" >&2
     return 1
 }
-FLINT_FLASHLIGHT_URL=$(start_server primary flashlight)
-FLINT_TEST_FLASHLIGHT_PEER_URL=$(start_server peer flashlight-peer)
-export FLINT_FLASHLIGHT_URL FLINT_TEST_FLASHLIGHT_PEER_URL
+FLINT_CARABINER_URL=$(start_server primary carabiner)
+FLINT_TEST_FLASHLIGHT_PEER_URL=$(start_server peer carabiner-peer)
+export FLINT_CARABINER_URL FLINT_TEST_FLASHLIGHT_PEER_URL
 if [[ $# -gt 0 ]]; then
     export FLINT_TEST_FLASHLIGHT_NETWORK="$name"
-    export FLINT_TEST_FLASHLIGHT_INTERNAL_URL=https://flashlight:8080
+    export FLINT_TEST_CARABINER_INTERNAL_URL=https://carabiner:8080
     export FLINT_TEST_FLASHLIGHT_TLS_DIR="$work/document"
     "$@"
 else

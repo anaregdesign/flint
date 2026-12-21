@@ -22,7 +22,8 @@ func TestWorkerRole(t *testing.T) {
 	}
 	env := map[string]string{
 		"FLINT_ISSUER": "https://id.example", "FLINT_HISTORY": "one", "FLINT_RP_NAME": " Example ",
-		"FLINT_FLASHLIGHT_URL": "https://flashlight.example", "FLINT_FLASHLIGHT_CA_FILE": "/ca",
+		"FLINT_FLASHLIGHT_DATABASE": "local.flint.flashlight.main",
+		"FLINT_CARABINER_URL":       "https://carabiner.example", "FLINT_CARABINER_CA_FILE": "/ca",
 		"FLINT_FLASHLIGHT_CERT_FILE": "/cert", "FLINT_FLASHLIGHT_KEY_FILE": "/key",
 		"FLINT_DATA_KEY_FILE": write("data", base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))),
 		"FLINT_CLIENTS_FILE":  "/clients", "FLINT_SIGNING_KEYS_FILE": "/keys",

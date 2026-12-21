@@ -36,11 +36,11 @@ spec:
               drop: [ALL]
           envFrom:
             - configMapRef:
-                name: flint-issuer-v1
+                name: flint-issuer-v2
             - configMapRef:
                 name: flint-replicas-v1
             - configMapRef:
-                name: flint-worker-v1
+                name: flint-worker-v2
           ports:
             - name: https
               containerPort: 8443
@@ -78,15 +78,21 @@ spec:
       volumes:
         - name: issuer
           secret:
-            secretName: flint-issuer-keys-v1
+            secretName: flint-issuer-keys-v2
             defaultMode: 288 # 0440
         - name: keys
           secret:
-            secretName: flint-worker-keys-v1
+            secretName: flint-worker-keys-v2
             defaultMode: 288 # 0440
         - name: credentials
           secret:
-            secretName: flint-whistle-keys-v1
+            secretName: flint-whistle-keys-v2
+            items:
+              - {key: reconcile.push, path: reconcile.push}
+              - {key: mail.auth.push, path: mail.auth.push}
+              - {key: mail.notification.push, path: mail.notification.push}
+              - {key: events.push, path: events.push}
+              - {key: purge.push, path: purge.push}
             defaultMode: 288 # 0440
 ---
 apiVersion: v1

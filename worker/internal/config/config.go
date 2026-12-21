@@ -3,12 +3,10 @@ package config
 
 import (
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"io"
 	"net"
 	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,21 +17,18 @@ import (
 )
 
 type Runtime struct {
-	Base    shared.Runtime
-	Listen  string
-	TLS     *tls.Config
-	Whistle Whistle
+	Base     shared.Runtime
+	Document shared.ClientIdentity
+	Listen   string
+	TLS      *tls.Config
+	Whistle  Whistle
 }
 
 type Whistle struct {
 	URL            string
-	Roots          *x509.CertPool
+	TLS            *tls.Config
 	TrustedIngress bool
-	Routes         map[string]Credentials
-}
-
-type Credentials struct {
-	Publish, Push string
+	Routes         map[string]string
 }
 
 func Load() (Runtime, error) {
@@ -69,23 +64,18 @@ func load(base shared.Runtime, lookup shared.Lookup) (Runtime, error) {
 	} else if !c.Whistle.TrustedIngress && !loopback(host) {
 		return Runtime{}, errors.New("Worker requires TLS outside loopback or private authenticated ingress")
 	}
-	c.Whistle.URL = value("WHISTLE_URL")
-	u, err := url.Parse(c.Whistle.URL)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" ||
-		strings.ContainsAny(c.Whistle.URL, "?#\\ \t\n\r") || strings.HasSuffix(u.Host, ":") ||
-		!shared.ValidPort(u.Port(), true) || u.Scheme != "https" && !(u.Scheme == "http" && loopback(u.Hostname())) {
-		return Runtime{}, errors.New("FLINT_WHISTLE_URL requires an HTTPS origin or literal loopback HTTP")
+	c.Document, err = shared.LoadClientIdentity(base.CAFile, base.CertFile, base.KeyFile)
+	if err != nil {
+		return Runtime{}, errors.New("invalid Flashlight client identity")
 	}
-	if path := value("WHISTLE_CA_FILE"); path != "" {
-		body, err := read(path, 1<<20)
-		c.Whistle.Roots = x509.NewCertPool()
-		if err != nil || u.Scheme != "https" || !c.Whistle.Roots.AppendCertsFromPEM(body) {
-			return Runtime{}, errors.New("invalid FLINT_WHISTLE_CA_FILE")
-		}
+	publisher, err := shared.LoadClientIdentity(base.CAFile, value("WHISTLE_CERT_FILE"), value("WHISTLE_KEY_FILE"))
+	if err != nil || c.Document.URI() == publisher.URI() {
+		return Runtime{}, errors.New("FLINT_WHISTLE_CERT_FILE and FLINT_WHISTLE_KEY_FILE require a distinct publisher identity")
 	}
+	c.Whistle.URL, c.Whistle.TLS = base.CarabinerURL, publisher.TLS()
 	dir := value("WHISTLE_CREDENTIAL_DIR")
-	if dir == "" {
-		return Runtime{}, errors.New("FLINT_WHISTLE_CREDENTIAL_DIR is required")
+	if !c.Whistle.TrustedIngress && dir == "" {
+		return Runtime{}, errors.New("FLINT_WHISTLE_CREDENTIAL_DIR is required for Push bearer authentication")
 	}
 	used := make(map[string]bool)
 	token := func(file string) (string, error) {
@@ -97,20 +87,16 @@ func load(base shared.Runtime, lookup shared.Lookup) (Runtime, error) {
 		used[v] = true
 		return v, nil
 	}
-	c.Whistle.Routes = make(map[string]Credentials)
+	c.Whistle.Routes = make(map[string]string)
 	for _, name := range []string{"reconcile", "mail.auth", "mail.notification", "events", "purge"} {
-		var cred Credentials
-		cred.Publish, err = token(name + ".publish")
-		if err != nil {
-			return Runtime{}, err
-		}
+		var credential string
 		if !c.Whistle.TrustedIngress {
-			cred.Push, err = token(name + ".push")
+			credential, err = token(name + ".push")
 			if err != nil {
 				return Runtime{}, err
 			}
 		}
-		c.Whistle.Routes[name] = cred
+		c.Whistle.Routes[name] = credential
 	}
 	return c, nil
 }

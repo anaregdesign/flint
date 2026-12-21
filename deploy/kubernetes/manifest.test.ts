@@ -52,7 +52,9 @@ test("initialization is a separate operator Job with no HTTP listener or automat
 });
 
 for (const [workload, secrets] of [
-  [init, ["issuer"]], [server, ["issuer", "server"]], [worker, ["issuer", "worker", "whistle"]],
+  [init, ["flint-issuer-keys-v2"]],
+  [server, ["flint-issuer-keys-v2", "flint-server-keys-v1"]],
+  [worker, ["flint-issuer-keys-v2", "flint-worker-keys-v2", "flint-whistle-keys-v2"]],
 ]) {
   test(workload.metadata.name + " mounts only its own secrets with read-only permissions", () => {
     const pod = workload.spec.template.spec;
@@ -67,7 +69,7 @@ for (const [workload, secrets] of [
     expect(container.securityContext.allowPrivilegeEscalation).toBe(false);
     expect(container.securityContext.capabilities.drop).toEqual(["ALL"]);
     expect(pod.volumes.map(volume => volume.secret.secretName)).toEqual(
-      secrets.map(role => "flint-" + role + "-keys-v1"),
+      secrets,
     );
     for (const volume of pod.volumes) expect(volume.secret.defaultMode).toBe(0o440);
     expect(container.volumeMounts).toEqual(pod.volumes.map(volume => ({
@@ -96,12 +98,21 @@ test("the issuer, private Push routes and credentials are separated", () => {
   }
   expect(issuerService.spec.selector).not.toEqual(pushService.spec.selector);
   expect(worker.spec.template.spec.containers[0].image).not.toBe(server.spec.template.spec.containers[0].image);
-  expect(push.FLINT_WHISTLE_URL).toStartWith("https://");
+  expect(push.FLINT_WHISTLE_CERT_FILE).toBe("/keys/whistle-cert.pem");
+  expect(push.FLINT_WHISTLE_KEY_FILE).toBe("/keys/whistle-key.pem");
+  const pushKeys = worker.spec.template.spec.volumes.find(v => v.name === "credentials").secret;
+  expect(pushKeys.items).toEqual(
+    ["reconcile", "mail.auth", "mail.notification", "events", "purge"]
+      .map(lane => ({key: lane + ".push", path: lane + ".push"})),
+  );
   expect(push.FLINT_WHISTLE_CREDENTIAL_DIR).toBe("/credentials");
   expect(push.FLINT_PUSH_AUTH).toBe("bearer");
   expect(push.FLINT_SMTP_PASSWORD_FILE).toBe("/keys/smtp-password");
   for (const env of [environment(init), web]) {
     expect(env.FLINT_WHISTLE_CREDENTIAL_DIR).toBeUndefined();
+    expect(env.FLINT_WHISTLE_CERT_FILE).toBeUndefined();
+    expect(env.FLINT_WHISTLE_KEY_FILE).toBeUndefined();
+    expect(env.FLINT_PUSH_AUTH).toBeUndefined();
     expect(env.FLINT_SMTP_PASSWORD_FILE).toBeUndefined();
   }
   for (const env of [environment(init), push]) {
@@ -118,6 +129,22 @@ test("the issuer, private Push routes and credentials are separated", () => {
   expect(reserved).toBeLessThan(Number(web.FLINT_SEND_LIMIT));
 });
 
+test("all roles share the Carabiner origin, trust bundle and explicit issuer database", () => {
+  for (const workload of [init, server, worker]) {
+    const env = environment(workload);
+    expect(env.FLINT_CARABINER_URL).toBe("https://carabiner.storage.svc:8080");
+    expect(env.FLINT_CARABINER_CA_FILE).toBe("/issuer/carabiner-ca.pem");
+    expect(env.FLINT_FLASHLIGHT_DATABASE).toBe("prod.flint.flashlight.main");
+    expect(env.FLINT_FLASHLIGHT_CERT_FILE).toBe("/issuer/flashlight-cert.pem");
+    expect(env.FLINT_FLASHLIGHT_KEY_FILE).toBe("/issuer/flashlight-key.pem");
+    for (const product of ["FLASHLIGHT", "WHISTLE"]) {
+      for (const suffix of ["URL", "CA_FILE"]) {
+        expect(env[`FLINT_${product}_${suffix}`]).toBeUndefined();
+      }
+    }
+  }
+});
+
 test("Compose supplies the required settings and gates both replicas on the initializer", async () => {
   const fixture = await Bun.file(import.meta.dir + "/../../scripts/local.sh").text();
   const common = new Set([
@@ -126,14 +153,12 @@ test("Compose supplies the required settings and gates both replicas on the init
   ]);
   common.delete("FLINT_TEST_FLASHLIGHT_NETWORK");
   expect(compose["x-flint"].environment.FLINT_FLASHLIGHT_DATABASE).toBeNull();
-  common.delete("FLINT_FLASHLIGHT_DATABASE");
   expect(compose.services["flint-init"].entrypoint).toEqual(["/flint-init"]);
   for (const [role, deployment] of [["flint", server], ["worker", worker]]) {
     const local = compose.services[role];
     expect(local.depends_on["flint-init"].condition).toBe("service_completed_successfully");
     for (const field of ["args", "command", "entrypoint"]) expect(local[field]).toBeUndefined();
     const keys = new Set([...common, ...Object.keys(local.environment)]);
-    keys.delete("FLINT_FLASHLIGHT_DATABASE");
     keys.delete("FLINT_SMTP_CA_FILE");
     const required = new Set(Object.keys(environment(deployment)));
     // The test relay uses a private CA and accepts unauthenticated mail.

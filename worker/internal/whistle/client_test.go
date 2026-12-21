@@ -2,6 +2,8 @@ package whistle
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -12,8 +14,8 @@ import (
 	"connectrpc.com/connect"
 	"github.com/anaregdesign/flint/core/identity"
 	"github.com/anaregdesign/flint/core/teststore"
-	pb "github.com/anaregdesign/flint/worker/internal/pb/whistle/v1"
-	rpc "github.com/anaregdesign/flint/worker/internal/pb/whistle/v1/whistlev1connect"
+	pb "github.com/anaregdesign/whistle/pb/whistle/v1"
+	rpc "github.com/anaregdesign/whistle/pb/whistle/v1/whistlev1connect"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -21,14 +23,13 @@ type fakeBroker struct {
 	rpc.UnimplementedWhistleServiceHandler
 	t        *testing.T
 	expected *pb.Message
-	token    string
 	fail     connect.Code
 	replyID  string
 }
 
 func (b *fakeBroker) check(h http.Header) error {
-	if h.Get("Authorization") != "Bearer "+b.token {
-		b.t.Error("wrong topic credential")
+	if len(h.Values("Authorization")) != 0 {
+		b.t.Error("Publish and LookupPublish must use only the mTLS identity")
 	}
 	if b.fail != 0 {
 		return connect.NewError(b.fail, errors.New("upstream diagnostic"))
@@ -61,18 +62,37 @@ func (b *fakeBroker) LookupPublish(_ context.Context, r *connect.Request[pb.Look
 
 func (b *fakeBroker) start() *Client {
 	_, handler := rpc.NewWhistleServiceHandler(b)
-	server := httptest.NewServer(handler)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || r.TLS.Version != tls.VersionTLS13 || len(r.TLS.PeerCertificates) == 0 {
+			b.t.Error("missing publisher mTLS")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAnyClientCert}
+	server.StartTLS()
 	b.t.Cleanup(server.Close)
-	return client(server.URL)
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	cfg := testConfig()
+	cfg.URL = server.URL
+	cfg.TLS = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS13, Certificates: server.TLS.Certificates}
+	c, err := New(cfg, make([]byte, 32), "https://issuer.example", "history-one")
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	b.t.Cleanup(c.Close)
+	return c
 }
 
 func TestPublishLookup(t *testing.T) {
 	ref := job("event")
-	m, err := client("").message(ref)
+	m, err := client().message(ref)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := (&fakeBroker{t: t, expected: m, token: "events-publish"}).start()
+	c := (&fakeBroker{t: t, expected: m}).start()
 	ctx := t.Context()
 	for range 2 {
 		if id, err := c.Publish(ctx, ref); id != "pub1" || err != nil {
@@ -86,9 +106,9 @@ func TestPublishLookup(t *testing.T) {
 
 func TestRejectUnknownPublication(t *testing.T) {
 	ref := job("event")
-	m, _ := client("").message(ref)
+	m, _ := client().message(ref)
 	broker := func(code connect.Code) *Client {
-		return (&fakeBroker{t: t, expected: m, token: "events-publish", fail: code}).start()
+		return (&fakeBroker{t: t, expected: m, fail: code}).start()
 	}
 	ctx := t.Context()
 	if _, err := broker(connect.CodeAlreadyExists).Publish(ctx, ref); err != identity.ErrInvalid {
@@ -106,10 +126,10 @@ func TestRejectUnknownPublication(t *testing.T) {
 
 func TestReconciliationCheckpointHints(t *testing.T) {
 	tick := &pb.Message{Topic: "flint.reconcile", Id: "whistle.tick.v1/2/1700000000", Type: "whistle.tick.v1", Source: "whistle", ContentType: "application/json", Data: []byte(`{"interval_seconds":2,"slot_start_ms":1700000000000}`)}
-	local := client("")
+	local := client()
 	next := local.continuation(hint{Scope: local.scope, Parent: identity.Digest([]byte("pub1"))})
 	for _, code := range []connect.Code{0, connect.CodeUnavailable} {
-		c := (&fakeBroker{t: t, expected: next, token: "reconcile-publish", fail: code}).start()
+		c := (&fakeBroker{t: t, expected: next, fail: code}).start()
 		f := &fakeRunner{more: true}
 		h := c.Handler(f, nil)
 		for range 2 {
@@ -181,15 +201,15 @@ func TestPushAfterAdmissionConflict(t *testing.T) {
 			}
 			_, ref, _, err := s.InspectJob(s.Begin(ctx), key)
 			must(err)
-			msg, err := client("").message(ref)
+			msg, err := client().message(ref)
 			must(err)
-			const token = "mail.auth-publish"
-			missing := (&fakeBroker{t: t, expected: msg, token: token, fail: connect.CodeUnavailable}).start()
+
+			missing := (&fakeBroker{t: t, expected: msg, fail: connect.CodeUnavailable}).start()
 			if _, err := s.Reconcile(ctx, missing); !errors.Is(err, identity.ErrUnavailable) {
 				t.Fatal(err)
 			}
 			now = now.Add(time.Second)
-			b := &fakeBroker{t: t, expected: msg, token: token}
+			b := &fakeBroker{t: t, expected: msg}
 			if mode == "conflicting" {
 				b.replyID = "otherProducer"
 			}

@@ -1,9 +1,20 @@
 #!/usr/bin/env bash
-# Build the reference decoder under Whistle's own go.mod, outside the Worker.
+# Exercise the actual Remote SDK and its decoder, with no vendored wire copy.
 set -euo pipefail
 cd "$(dirname "$0")"
 export GOWORK=off
-release=github.com/anaregdesign/whistle@v0.3.1
-(cd "$(go env GOROOT)" && go mod download "$release")
-WHISTLE_SDK_DIR="$(go env GOMODCACHE)/$release" \
-  go test -mod=readonly -count=1 -run '^TestSDKParity$' ./internal/whistle
+for spec in whistle/sdks/go@v0.8.0 whistle/pb@v0.5.0 flashlight/sdks/go@v0.14.0; do
+    module="github.com/anaregdesign/${spec%@*}"
+    test "$(go list -mod=readonly -m -f '{{if .Replace}}replaced{{else}}{{.Version}}{{end}}' "$module")" = "${spec#*@}"
+done
+deps=$(go list -mod=readonly -m all)
+if grep -Eq '^github.com/anaregdesign/((flashlight|whistle)/(server|sdks/go/direct)|hitch|tarp)([ /]|$)' <<< "$deps"; then
+    echo "Worker must use Remote SDKs only" >&2
+    exit 1
+fi
+out=$(mktemp)
+trap 'rm "$out"' EXIT
+go test -mod=readonly -count=1 -v -run '^Test(DecodePush|PublishLookup|RejectUnknownPublication|PushAfterAdmissionConflict)$' ./internal/whistle | tee "$out"
+for name in TestDecodePush TestPublishLookup TestRejectUnknownPublication TestPushAfterAdmissionConflict; do
+    grep -q "^--- PASS: $name " "$out"
+done

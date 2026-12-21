@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/anaregdesign/flint/core/identity"
-	pb "github.com/anaregdesign/flint/worker/internal/pb/whistle/v1"
+	"github.com/anaregdesign/whistle/sdks/go"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -78,7 +78,7 @@ func (r reference) route(authMail bool) string {
 	return ""
 }
 
-func (c codec) job(r reference, authMail bool, due, end int64) (*pb.Message, error) {
+func (c codec) job(r reference, authMail bool, due, end int64) (*sdk.Message, error) {
 	name := r.route(authMail)
 	if name == "" || due <= 0 || name == "purge" && end != 0 || name != "purge" && end <= due {
 		return nil, identity.ErrInvalid
@@ -88,13 +88,13 @@ func (c codec) job(r reference, authMail bool, due, end int64) (*pb.Message, err
 		return nil, err
 	}
 	id := digest(c.key, "job", topic(name), string(data), fmt.Sprint(due), fmt.Sprint(end))
-	return &pb.Message{
+	return &sdk.Message{
 		Topic: topic(name), Id: "job-" + id, Source: "flint", Type: "flint.job.v2",
 		Data: data, ContentType: "application/json", NotBefore: due, ExpiresAt: end,
 	}, nil
 }
 
-func (c codec) message(ref identity.JobRef) (*pb.Message, error) {
+func (c codec) message(ref identity.JobRef) (*sdk.Message, error) {
 	if ref.History != c.history || ref.DueAt.IsZero() {
 		return nil, identity.ErrInvalid
 	}
@@ -114,7 +114,7 @@ func (c codec) message(ref identity.JobRef) (*pb.Message, error) {
 
 // The full canonical message binds every field, including the window.
 // Old signed scopes are safe no-ops. An arbitrary key never reaches storage.
-func (c codec) parseJob(m *pb.Message) (identity.JobRef, bool, error) {
+func (c codec) parseJob(m *sdk.Message) (identity.JobRef, bool, error) {
 	var r reference
 	if json.Unmarshal(m.Data, &r) != nil {
 		return identity.JobRef{}, false, identity.ErrInvalid
@@ -139,9 +139,9 @@ type hint struct {
 	Parent string `json:"parent"`
 }
 
-func (c codec) continuation(h hint) *pb.Message {
+func (c codec) continuation(h hint) *sdk.Message {
 	data, _ := json.Marshal(h)
-	return &pb.Message{
+	return &sdk.Message{
 		Topic: topic(reconcile), Id: "next-" + digest(c.key, "next", topic(reconcile), string(data)),
 		Type: "flint.continue.v2", Source: "flint", ContentType: "application/json", Data: data,
 	}
@@ -153,7 +153,7 @@ type tick struct {
 }
 
 // A tick is a wake-up only. The cutoff and cursor come from Core.
-func (c codec) wake(m *pb.Message) (bool, error) {
+func (c codec) wake(m *sdk.Message) (bool, error) {
 	if m.Type == "flint.continue.v2" {
 		var h hint
 		if json.Unmarshal(m.Data, &h) != nil || !opaque(h.Scope) || !opaque(h.Parent) || !proto.Equal(m, c.continuation(h)) {
@@ -166,7 +166,7 @@ func (c codec) wake(m *pb.Message) (bool, error) {
 		return false, identity.ErrInvalid
 	}
 	data, _ := json.Marshal(t)
-	expected := &pb.Message{
+	expected := &sdk.Message{
 		Topic: topic(reconcile), Id: fmt.Sprintf("whistle.tick.v1/%d/%d", t.Interval, t.Start/1000),
 		Type: "whistle.tick.v1", Source: "whistle", ContentType: "application/json", Data: data,
 	}
