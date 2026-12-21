@@ -17,6 +17,7 @@ import (
 	"github.com/anaregdesign/flint/core/flashlightstore"
 	"github.com/anaregdesign/flint/core/identity"
 	"github.com/anaregdesign/flint/core/oidc"
+	"github.com/anaregdesign/flint/core/wake"
 	"github.com/anaregdesign/flint/core/webauthn"
 	"github.com/anaregdesign/flint/server/internal/config"
 	"github.com/anaregdesign/flint/server/internal/externaloidc"
@@ -90,6 +91,9 @@ func run() error {
 	if err != nil {
 		return errors.New("OIDC registration or signing key validation failed")
 	}
+	s.OutboxWake = wake.New()
+	stopWake := startWake(ctx, s.OutboxWake, c)
+	defer stopWake()
 	h, err := httpserver.New(s, protocol, c.WebDir, c.OperatorToken, c.MetricsToken)
 	if err != nil {
 		return err

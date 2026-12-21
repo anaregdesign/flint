@@ -30,12 +30,12 @@ start the Job while another process is writing.
 | Secret | Files |
 | --- | --- |
 | `flint-issuer-keys-v2` | `carabiner-ca.pem`, `flashlight-cert.pem`, `flashlight-key.pem` for Flashlight mTLS, `clients.json`, `signing-keys.json` and `data-key` |
-| `flint-server-keys-v1` | Issuer `tls.crt` and `tls.key`, `operator-token` and `metrics-token` |
-| `flint-worker-keys-v2` | Separate Worker `tls.crt` and `tls.key` for its internal DNS name, `smtp-password`, `whistle-cert.pem` and `whistle-key.pem` for publishing over mTLS |
+| `flint-server-keys-v2` | Issuer `tls.crt` and `tls.key`, `operator-token`, `metrics-token`, `wake-token` and `wake-ca.pem` |
+| `flint-worker-keys-v3` | Separate Worker `tls.crt` and `tls.key` for its internal DNS names, `wake-token`, `smtp-password`, `whistle-cert.pem` and `whistle-key.pem` for publishing over mTLS |
 | `flint-whistle-keys-v2` | Five distinct bearer files, one `.push` for each of `reconcile`, `mail.auth`, `mail.notification`, `events` and `purge` |
 
 Generate independent 32-byte secrets encoded as unpadded base64url for
-`data-key`, `operator-token` and `metrics-token`. Store a protected copy of the
+`data-key`, `operator-token`, `metrics-token` and `wake-token`. Store a protected copy of the
 data key separately from backups. The example assumes a STARTTLS relay
 trusted by the Worker image's system roots. The Worker requires a password
 for the configured username.
@@ -51,7 +51,12 @@ Configure the Carabiner Whistle worker with the same per-route Push bearer
 files and trust the Worker serving certificate chain. For each route `NAME`, bind Topic `flint.NAME` to
 Subscription `flint.NAME.worker` with a dedicated redrive topic. Push to
 `https://flint-worker.<namespace>.svc/push/NAME` with a 20-second timeout.
-Set `tick_interval` on `flint.reconcile` only. Keep operator credentials
+Set `tick_interval: 30s` and `tick_on_assignment: true` on the
+single-partition `flint.reconcile` Topic only. For [wake delivery](../../docs/wake.md)
+mount the same dedicated `wake-token` on both Deployments. Configure the
+Worker certificate for both `flint-worker` and the Push hostname. The Server
+uses `wake-ca.pem` to verify it. Restrict `POST /wake` to Server traffic.
+Keep operator credentials
 outside both Flint Deployments.
 
 The [local example](../../scripts/local-whistle.sh) uses the following

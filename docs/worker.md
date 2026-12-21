@@ -20,8 +20,8 @@ out of every module.
 
 Once a request returns, every replica may disappear. Sessions, challenges,
 limits, reservations, jobs, attempts, audit and recovery progress must
-survive. Only immutable settings, connections, request-local values and
-disposable telemetry can be process-local. No response requires a subsequent
+survive. Only immutable settings, connections, request-local values,
+disposable telemetry and wake signals can be process-local. No response requires a subsequent
 goroutine. Stopping all Servers must leave delivery and cleanup operational.
 Stopping all Workers must leave expiry, deletion and revocation effective.
 
@@ -60,7 +60,8 @@ Server finishes at Flashlight, including operation receipt reconciliation.
 A failed Publish cannot undo account creation or reveal whether signup
 or recovery issued a link. Keep [atomic limits](external-specification.md#atomic-changes).
 
-A Whistle Tick on flint.reconcile prompts the Worker to query the expiry
+[Server hints, Worker startup and Whistle assignment or periodic ticks](wake.md)
+prompt the Worker to query the expiry
 index with a fixed exclusive cutoff. Read at most 100 candidates per page,
 revalidate rows, and checkpoint the cursor and unvisited suffix under a
 version guard. Continue even on an empty page with a token. Reject stale

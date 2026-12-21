@@ -2,6 +2,7 @@ package config
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -16,6 +17,8 @@ import (
 )
 
 type Runtime struct {
+	WorkerURL, WakeToken string
+	WakeRoots            *x509.CertPool
 	shared.Runtime
 	Config
 	LoginAlerts                               bool
@@ -146,6 +149,20 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 			return Runtime{}, errors.New("FLINT_MANAGEMENT_TOKEN_FILE must contain an independent secret")
 		}
 		c.ManagementToken = base64.RawURLEncoding.EncodeToString(b)
+	}
+	c.WakeToken, err = shared.WakeToken(lookup, c.DataKey)
+	if err != nil || c.WakeToken == c.OperatorToken || c.WakeToken == c.MetricsToken || c.WakeToken == c.ManagementToken {
+		return Runtime{}, errors.New("FLINT_WAKE_TOKEN_FILE must contain an independent secret")
+	}
+	c.WorkerURL, _ = lookup("FLINT_WORKER_URL")
+	if !shared.ValidOrigin(c.WorkerURL) {
+		return Runtime{}, errors.New("FLINT_WORKER_URL requires an HTTPS origin")
+	}
+	ca, _ := lookup("FLINT_WAKE_CA_FILE")
+	pem, err := os.ReadFile(ca)
+	c.WakeRoots = x509.NewCertPool()
+	if err != nil || !c.WakeRoots.AppendCertsFromPEM(pem) {
+		return Runtime{}, errors.New("invalid FLINT_WAKE_CA_FILE")
 	}
 	return c, nil
 }

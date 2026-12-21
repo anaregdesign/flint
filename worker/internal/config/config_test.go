@@ -62,10 +62,11 @@ func fixture(t *testing.T, ingress bool) settings {
 	t.Helper()
 	dir := t.TempDir()
 	s := settings{
-		"FLINT_LISTEN":        "127.0.0.1:8080",
-		"FLINT_CARABINER_URL": "https://carabiner:8443",
-		"FLINT_NAMESPACE":     "flint",
-		"FLINT_DATA_KEY_FILE": write(t, filepath.Join(dir, "data"), []byte(base64.RawURLEncoding.EncodeToString(make([]byte, 32)))),
+		"FLINT_LISTEN":          "127.0.0.1:8080",
+		"FLINT_WAKE_TOKEN_FILE": write(t, filepath.Join(dir, "wake"), []byte(base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("w", 32))))),
+		"FLINT_CARABINER_URL":   "https://carabiner:8443",
+		"FLINT_NAMESPACE":       "flint",
+		"FLINT_DATA_KEY_FILE":   write(t, filepath.Join(dir, "data"), []byte(base64.RawURLEncoding.EncodeToString(make([]byte, 32)))),
 	}
 	s["FLINT_FLASHLIGHT_CERT_FILE"], s["FLINT_FLASHLIGHT_KEY_FILE"] = certificate(t, dir, "doc", "spiffe://flint/document")
 	s["FLINT_WHISTLE_CERT_FILE"], s["FLINT_WHISTLE_KEY_FILE"] = certificate(t, dir, "pub", "spiffe://flint/publisher")
@@ -233,5 +234,29 @@ func TestCarabinerOracle(t *testing.T) {
 	}
 	if count != 640 {
 		t.Fatal(count)
+	}
+}
+
+func TestWakeCredentials(t *testing.T) {
+	for _, ingress := range []bool{true, false} {
+		s := fixture(t, ingress)
+		if !ingress {
+			b, err := os.ReadFile(s["FLINT_WAKE_TOKEN_FILE"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(s["FLINT_WHISTLE_CREDENTIAL_DIR"], "mail.auth.push"), b)
+			if _, err = s.load(); err == nil {
+				t.Fatal("reused Push token")
+			}
+		}
+		s["FLINT_WAKE_TOKEN_FILE"] = s["FLINT_DATA_KEY_FILE"]
+		if _, err := s.load(); err == nil {
+			t.Fatal("reused data key")
+		}
+		delete(s, "FLINT_WAKE_TOKEN_FILE")
+		if _, err := s.load(); err == nil {
+			t.Fatal("missing wake token")
+		}
 	}
 }

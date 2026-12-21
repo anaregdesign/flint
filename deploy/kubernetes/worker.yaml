@@ -38,7 +38,7 @@ spec:
             - configMapRef:
                 name: flint-issuer-v2
             - configMapRef:
-                name: flint-replicas-v1
+                name: flint-replicas-v2
             - configMapRef:
                 name: flint-worker-v2
           ports:
@@ -82,7 +82,7 @@ spec:
             defaultMode: 288 # 0440
         - name: keys
           secret:
-            secretName: flint-worker-keys-v2
+            secretName: flint-worker-keys-v3
             defaultMode: 288 # 0440
         - name: credentials
           secret:

@@ -65,7 +65,7 @@ Server and Worker each import Core. The Server commits each business change and 
 
 ### Delivery
 
-1. A Tick on `flint.reconcile` prompts the Worker to discover due jobs. Each [job doubles as an outbox record](worker.md#job-and-outbox). The Worker publishes an opaque reference bound to the issuer history, job, step, route and original time bounds. After an ambiguous Publish it looks up the same producer ID before any further submission. An accepted step has one publication.
+1. A [coalesced wake](wake.md) after a confirmed Outbox write, Worker startup or a Whistle assignment tick on `flint.reconcile` prompts discovery. A periodic tick repairs missed opportunities. Each [job doubles as an outbox record](worker.md#job-and-outbox). The Worker publishes an opaque reference bound to the issuer history, job, step, route and original time bounds. After an ambiguous Publish it looks up the same producer ID before any further submission. An accepted step has one publication.
 2. Whistle schedules attempts on [separate subscriptions](operations.md#configure-whistle) for mail with authentication links, other mail, RP events and purge work. Each Push requires a fresh check of the durable job and its current authority. For SMTP or RP I/O the Worker first commits an execution claim bound to the exact attempt. Only a later authenticated Push can replace an expired claim. A temporary failure preserves the original publication and deadline. A redrive cannot restore expired authority.
 3. Whistle retains attempt history and dead letters. Operations such as pause and Redrive require a separate Whistle operator credential outside Flint. The Server exposes [read-only pending mail](admin-storage.md#mail-inspection) and the latest SMTP observation to administrators. No issuer request depends on a live broker connection.
 
@@ -151,7 +151,7 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 | `Exchange` | Test grant binding, single use, replay and uncertain outcomes across `identity`, `oidc` and `flashlightstore`. |
 | `Flow` | Run cross-replica scenarios against a real Flashlight backend under `server/integration`. Drive browser flows with Playwright in `web/e2e`. |
 | `Administration`, `AdminStorage` | Exercise first activation, concurrent administrator changes, session invalidation, encrypted pagination, audit and read-only mail visibility in `identity` and `httpserver`. |
-| `Outbox`, `Jobs`, `Push`, `Replicas` | Check admission after an uncertain response, attempt claims, deadline checks, route binding and recovery in `identity` and `whistle`. Exercise delivery with the [Compose smoke test](../scripts/compose-smoke.sh). |
+| `Wake`, `Outbox`, `Jobs`, `Push`, `Replicas` | Check admission after an uncertain response, attempt claims, deadline checks, route binding and recovery in `identity` and `whistle`. Exercise delivery with the [Compose smoke test](../scripts/compose-smoke.sh). |
 | `ClientAdmin`, `Developer` | Check live registration, immutable application ownership, one-time secrets and revocation in `oidc` and across replicas. |
 | `Localization` | Check negotiation in `httpserver`, queue retention in `identity`, MIME messages in `mail` and browser switching in Playwright. |
 | `Terms` | Check concurrent publication and reset in `identity`, public and administrator responses in `httpserver`, and translation fallback in Playwright. |

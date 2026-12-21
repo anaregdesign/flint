@@ -15,7 +15,7 @@ If your network requires a private npm mirror, add `--secret id=npmrc,src=/path/
 The fixture sets `FLINT_NAMESPACE=flint`. To choose another name, prefix the entire command with `FLINT_NAMESPACE=flint-dev`. An explicitly empty value is invalid. Only the fixture supplies a default. Outside the fixture each Flint role needs an explicit Namespace name.
 
 1. The [fixture](../../scripts/flashlight-test.sh) creates three Hitch Stores. The Flashlight and Whistle coordinators have separate grants for `flashlight.flint` and `whistle.flint` with the default name. The [Whistle script](../../scripts/local-whistle.sh) prepares the messaging policy before bootstrap. After one-time initialization the fixture starts two Carabiner RPC replicas. Each hosts both products.
-2. The local script generates disposable issuer settings, keys and certificates. Compose runs `/flint-init`, then starts the issuer, Flint Worker and a separate Carabiner Worker for Whistle delivery. The Document and Publish clients use different mTLS identities on one origin. Whistle sends authenticated HTTPS Push to Flint. The Worker and Store ports stay private. Allow time for election, the five-second reconciliation tick, Push and mail delivery.
+2. The local script generates disposable issuer settings, keys and certificates. Compose runs `/flint-init`, then starts the issuer, Flint Worker and a separate Carabiner Worker for Whistle delivery. The Document and Publish clients use different mTLS identities on one origin. Whistle sends authenticated HTTPS Push to Flint. The Worker and Store ports stay private. The Server sends empty authenticated hints to the private Worker after committing Outbox writes. Startup and Whistle assignment also prompt reconciliation. The 30-second periodic tick repairs missed hints.
 3. Open [Flint](https://localhost:8443) using the generated certificate in a private test profile. The script prints its path and the file path for the `blog` client's secret. Keep the hostname `localhost` and port `8443` for the OIDC issuer and WebAuthn origin. The RP ID is `localhost`.
 4. Use [Mailpit](http://localhost:8025) to read the signup or recovery link. [Mailpit requires STARTTLS](https://mailpit.axllent.org/docs/configuration/runtime-options/#smtp-server) in this setup. Only the mailbox UI and API are published. The SMTP listener stays inside the fixture network.
 5. Stop the foreground command with Ctrl+C. The fixture removes its labeled containers and test storage. Do not use `up -d` alone because teardown begins when the wrapped command exits. Every run starts a fresh Namespace. Test passkeys saved on your device can outlive that Namespace.
@@ -46,14 +46,27 @@ scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
 
 The script verifies TLS, readiness, the web UI and Discovery. It checks that only the monitoring credential reads `/metrics` and that it cannot call `/operator`. It submits a signup, reads its message through Mailpit, redeems the verification link once and checks that replay fails. It also checks the private administrator setup link and file permissions, then removes that file. The test never prints a link or grant.
 
-The script stops Mailpit before a fresh signup, checks for HTTP 503 on `mail.auth`, restarts Mailpit and waits for the message without submitting another signup. It also stops only the Carabiner delivery Worker while queuing signups and verifies delivery after recovery with both Server replicas stopped. Across all four `mail.auth` partitions, the script checks for one settled publication per signup and an empty DLQ.
+The script stops Mailpit before a fresh signup, checks for HTTP 503 on `mail.auth`, restarts Mailpit and waits for the message without submitting another signup. It also stops both the Flint Worker and Carabiner delivery Worker while queuing signups and verifies delivery after recovery with both Server replicas stopped. Across all four `mail.auth` partitions, the script checks for one settled publication per signup and an empty DLQ.
 
 Only the disposable smoke run enables Discard on `flint.events.worker` and shortens its policy to two attempts with a fixed 250 ms delay. The test pauses that subscription, publishes a malformed job, resumes it, checks both attempts in each of two cycles and discards the synthetic dead letter.
 
-The smoke test enables the `failover` profile. With five queued jobs, it stops the issuer replicas and Worker, restarts the primary Carabiner replica and resumes delivery with both Servers still stopped. The two Flint Servers use different Carabiner replicas and share the test issuer, keys and Namespace. A temporary Compose override lets Docker assign separate loopback ports for both replicas and Mailpit. The script discovers those ports while preserving the original TLS name, `Host` and browser `Origin`. Only the smoke test passes `FLINT_TEST_SMOKE_PORT` to the setup helper.
+The smoke test enables the `failover` profile. With five queued jobs, it stops the issuer replicas, restarts the primary Carabiner replica and verifies unchanged Outbox IDs and versions before either Worker restarts. Both Servers remain stopped during delivery. The two Flint Servers use different Carabiner replicas and share the test issuer, keys and Namespace. A temporary Compose override lets Docker assign separate loopback ports for both replicas and Mailpit. The script discovers those ports while preserving the original TLS name, `Host` and browser `Origin`. Only the smoke test passes `FLINT_TEST_SMOKE_PORT` to the setup helper.
 
 1. Submit another signup to the first replica. Stop it after the confirmation message arrives.
 2. Check the second replica's readiness and exchange the link for an enrollment grant.
 3. Restart the first replica, wait for readiness and stop the second. Confirm that the recovered process rejects the spent link and accepts the grant for WebAuthn registration.
 
 The test checks the resulting challenge, RP ID and user, then stops Flint. Each process must shut down with exit code zero. Registration with a real authenticator and gateway routing require separate checks.
+
+### Timing the stopped-Server batch
+
+The smoke prints elapsed seconds for the first and all five distinct,
+verified messages. The legacy total starts immediately before the second
+Outbox fingerprint check and includes both container lookups. The two
+launch intervals start immediately before each respective `docker start`.
+They include process startup. Mailpit is checked for all queued addresses
+in one pass every 20 ms plus request time. Observations are taken after
+sender and link validation. Repeated deliveries do not advance the count
+and reused confirmation tokens fail the test. After timing, all five links
+are redeemed on one Server and rejected on replay by its peer. Record the machine and
+image versions when comparing runs. No timing threshold gates releases.

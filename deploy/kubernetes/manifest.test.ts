@@ -53,8 +53,8 @@ test("initialization is a separate operator Job with no HTTP listener or automat
 
 for (const [workload, secrets] of [
   [init, ["flint-issuer-keys-v2"]],
-  [server, ["flint-issuer-keys-v2", "flint-server-keys-v1"]],
-  [worker, ["flint-issuer-keys-v2", "flint-worker-keys-v2", "flint-whistle-keys-v2"]],
+  [server, ["flint-issuer-keys-v2", "flint-server-keys-v2"]],
+  [worker, ["flint-issuer-keys-v2", "flint-worker-keys-v3", "flint-whistle-keys-v2"]],
 ]) {
   test(workload.metadata.name + " mounts only its own secrets with read-only permissions", () => {
     const pod = workload.spec.template.spec;
@@ -119,6 +119,15 @@ test("the issuer, private Push routes and credentials are separated", () => {
     expect(env.FLINT_OPERATOR_TOKEN_FILE).toBeUndefined();
     expect(env.FLINT_METRICS_TOKEN_FILE).toBeUndefined();
     expect(env.FLINT_WEB_DIR).toBeUndefined();
+  }
+  expect(web.FLINT_WORKER_URL).toBe("https://flint-worker");
+  expect(web.FLINT_WAKE_CA_FILE).toBe("/keys/wake-ca.pem");
+  expect(web.FLINT_WAKE_TOKEN_FILE).toBe("/keys/wake-token");
+  expect(push.FLINT_WAKE_TOKEN_FILE).toBe(web.FLINT_WAKE_TOKEN_FILE);
+  expect(environment(init).FLINT_WAKE_TOKEN_FILE).toBeUndefined();
+  for (const env of [push, environment(init)]) {
+    expect(env.FLINT_WORKER_URL).toBeUndefined();
+    expect(env.FLINT_WAKE_CA_FILE).toBeUndefined();
   }
   expect(web.FLINT_METRICS_TOKEN_FILE).toBe("/keys/metrics-token");
   expect(web.FLINT_OPERATOR_TOKEN_FILE).toBe("/keys/operator-token");

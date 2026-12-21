@@ -15,7 +15,7 @@ import (
 )
 
 type runner interface {
-	Reconcile(context.Context, identity.Publisher) (bool, error)
+	ReconcileSince(context.Context, identity.Publisher, time.Time) (bool, error)
 	RunJob(context.Context, identity.JobRef, identity.Sender) error
 }
 
@@ -100,7 +100,11 @@ func (h *handler) process(ctx context.Context, name string, d *sdk.Delivery) err
 	if err != nil || !current {
 		return err
 	}
-	more, err := h.service.Reconcile(ctx, h.Client)
+	var since time.Time
+	if strings.HasPrefix(d.Message.Id, assignmentPrefix) {
+		since = time.Now()
+	}
+	more, err := h.service.ReconcileSince(ctx, h.Client, since)
 	if err != nil || !more {
 		return err
 	}

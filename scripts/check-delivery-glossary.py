@@ -11,6 +11,7 @@ WORD = re.compile(r"\w+(?:[./-]\w+)*")
 # Reviewed prose and existing domain vocabulary outside the glossary's scope.
 # New words in these passages need review even when updating the Git blob ID.
 REVIEWED = set("""
+assignment hints periodic prompt ticks startup wake.md
 100 30 503 5xx A After An Bind Bound CommitOutcomeUnknown Compare Concurrent Continue Create D1
 D2 DLQ Equality ErrConflict ErrUnavailable ErrUnknown Execute Failures Flashlight For GetEvent
 I/O In Include Index It Keep Late Neither Never On Once One Only Persist Preserve RCPT RP RPC
@@ -104,7 +105,64 @@ def check(worker, spec):
     return len(used)
 
 
+# Additional tools, protocol tokens and ordinary prose reviewed for the
+# entire wake appendix. Domain spellings come from its glossary.
+WAKE_WORDS = REVIEWED | set("""
+20 Limit eight older resumes unfinished 204 75 Accept Apply Business CA Cancel Carries Checks Close Compose Definition Do Elapsed Empty
+End Event-driven Eventual Evidence FL-WAKE-01 FL-WAKE-02 FL-WAKE-03 Final Glossary HTTPS ID
+Issue Measurement N No Observe Outbox POST Periodic Process Push Queue Repeated Requirement
+Send Serialize Servers Stop Successful Term These They Topic W01 W02 W03 W04 W05 W06 W07
+Wake.offer Wake.take acknowledgement addition advancing are assignment_epoch assumes attempt
+authority available be bearer behind between bias bit both bounded business busy canonical
+channel check claims closing coalesce codec.wake commits compare compose-smoke.sh concurrent
+configured confirmations consumer continuation count credentials d1 data decisions dedicated
+deferred deletes discovery dispatcher disposable distinct do drops durable each either elapsed
+enable epochs events existing expiry extends failure fences fifth fingerprint first
+github.com/anaregdesign/flint/issues/75 guarantee harmless healthy held host https identity
+immediately impose in-flight include independently intervening join keep late-result latency
+launch legacy log low-frequency network newly not notification off offer offers
+one-publication-per-unit-of-work one-second operation order outcome overhead pages platform
+poll private process publication push-boundary put read read-only receipt recipients redirects
+restarts resuming returning route rule rules samples scan scans selects separately service
+single single-partition so source space still stopped store subscription successful tick
+tick_on_assignment time total trusted uint64 unconfirmed unknown unrelated used verification
+verify visible wait waiting wake walk while whistle.tick.v1/assignment/N workers
+""".split())
+
+
+def check_wake(text):
+    terms = {}
+    for number, line in enumerate(text.splitlines(), 1):
+        for raw in WORD.findall(line):
+            if raw not in WAKE_WORDS:
+                raise ValueError(f"wake.md:{number}: classify {raw!r}")
+        if line.startswith("| W"):
+            key, term, meaning, requirement, evidence = (v.strip() for v in line.strip("|").split("|"))
+            if key in terms or term in terms.values() or not all([meaning, evidence, requirement]):
+                raise ValueError(f"wake.md:{number}: incomplete or duplicate entry")
+            terms[key] = term
+            if text.count(f"## {requirement} ·") != 1:
+                raise ValueError(f"wake.md:{number}: missing requirement for {term}")
+    if set(terms) != {f"W{i:02}" for i in range(1, 8)}:
+        raise ValueError("wake.md: missing or unreviewed glossary IDs")
+    body = " ".join(text[text.index("## FL-WAKE-01"):].split())
+    for term in terms.values():
+        uses = re.findall(r"(?<![\w-])" + re.escape(term) + r"(?![\w-])", body, re.I)
+        if not uses or any(use != term for use in uses):
+            raise ValueError(f"wake.md: missing or inconsistent {term}")
+    return len(terms)
+
+
 if __name__ == "__main__":
+    wake = (ROOT / "wake.md").read_text()
+    print(f"Checked {check_wake(wake)} wake terms.")
+    for change, replacement in [("dispatcher", "unknownTerm"), ("Outbox write", "wake"),
+                                ("FL-WAKE-01", "Worker"), ("W03", "W01")]:
+        try:
+            check_wake(wake.replace(change, replacement, 1))
+        except ValueError:
+            continue
+        raise ValueError(f"Undetected wake glossary mutation: {change}")
     worker, spec = (ROOT / WORKER).read_text(), (ROOT / SPEC).read_text()
     count = check(worker, spec)
     # Exercise the scanner independently of the document hash check.

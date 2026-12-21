@@ -231,3 +231,13 @@ func KeyFile(path string) ([]byte, error) {
 	}
 	return key, nil
 }
+
+// WakeToken is shared only by a Server and its own Worker service.
+func WakeToken(lookup Lookup, dataKey []byte) (string, error) {
+	path, _ := lookup("FLINT_WAKE_TOKEN_FILE")
+	key, err := KeyFile(path)
+	if err != nil || string(key) == string(dataKey) {
+		return "", errors.New("FLINT_WAKE_TOKEN_FILE must contain an independent secret")
+	}
+	return base64.RawURLEncoding.EncodeToString(key), nil
+}

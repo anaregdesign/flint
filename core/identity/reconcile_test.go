@@ -454,3 +454,43 @@ func TestConflictQuarantinesPublication(t *testing.T) {
 		t.Fatal("quarantine was bypassed")
 	}
 }
+
+func TestWakeAfterOldCheckpoint(t *testing.T) {
+	f := newLifecycle(t)
+	b := &broker{}
+	original := f.now
+	n := 0
+	f.s.Store = pages{f.s.Store, func(cutoff time.Time, token string) ([]string, string, error) {
+		n++
+		switch n {
+		case 1, 3:
+			if token != "" || !cutoff.Equal(f.now) {
+				t.Fatal("expected current walk")
+			}
+			return nil, "more", nil
+		case 2, 4:
+			if token != "more" || (n == 2) != cutoff.Equal(original) {
+				t.Fatal("wrong resumed cutoff")
+			}
+			return nil, "", nil
+		}
+		t.Fatal("unbounded scan")
+		return nil, "", nil
+	}}
+	more, err := f.s.Reconcile(f.ctx, b)
+	if err != nil || !more {
+		t.Fatal("expected checkpoint")
+	}
+	f.now = f.now.Add(time.Second)
+	since := f.now
+	for i := 0; i < 3; i++ {
+		more, err = f.s.ReconcileSince(f.ctx, b, since)
+		if err != nil || more != (i < 2) {
+			t.Fatalf("page %d: %t %v", i, more, err)
+		}
+		f.now = f.now.Add(time.Second)
+	}
+	if n != 4 {
+		t.Fatal("missing fresh walk")
+	}
+}

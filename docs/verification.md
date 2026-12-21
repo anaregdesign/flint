@@ -277,7 +277,9 @@ Repeat the [pre-launch checks](operations.md#before-launch) with the chosen oper
 
 | Safety property | Lean theorems |
 | --- | --- |
-| Ordinary startup is read-only. Initialization requires completion evidence. Deployment changes fence stale replicas. | `Replicas.startup_iff`, `Replicas.startup_read_only`, `Replicas.restore_requires_evidence`, `Replicas.interrupted_init`, `Replicas.finish_requires_all`, `Replicas.initializer_fenced`, `Replicas.initialized_replicas`, `Replicas.trace_preserves_fences`, `Replicas.stale_writer_trace` |
+| FL-WAKE-01. Confirmed Outbox writes set one pending bit without interrupting current work. | `Wake.commit_exact`, `Wake.offers_exact`, `Wake.unresolved`, `Wake.coalesce` |
+| FL-WAKE-02. A busy consumer cannot take a second wake. A pending signal survives completion, and a new event can recover after a missed hint. | `Wake.single_consumer`, `Wake.wake_during_scan`, `Wake.recovery_example` |
+| Replica admission is read-only. Initialization requires completion evidence. Deployment changes fence stale replicas. | `Replicas.startup_iff`, `Replicas.startup_read_only`, `Replicas.restore_requires_evidence`, `Replicas.interrupted_init`, `Replicas.finish_requires_all`, `Replicas.initializer_fenced`, `Replicas.initialized_replicas`, `Replicas.trace_preserves_fences`, `Replicas.stale_writer_trace` |
 | D2. Only a newer Whistle attempt can claim for I/O. Starting requires more than five seconds. Only live confirmed terminal completion can ACK an external call. Competing attempts, crash, stale completion and immutable publication on failure. Closed rows stay closed over traces. | `Jobs.rank_order`, `Jobs.no_replay`, `Jobs.send_margin`, `Jobs.initial_safe`, `Jobs.claim_guard`, `Jobs.unknown_claim`, `Jobs.lease_bound`, `Jobs.stale_completion`, `Jobs.expiry_replaces`, `Jobs.retry_bound`, `Jobs.ack_iff`, `Jobs.expired_never_sends`, `Jobs.trace_safe`, `Jobs.recovery_examples` |
 | D1 to D2. A claim binds an eligible Push to its publication. Quarantine blocks claims. An accepted binding survives replies, competing recoveries and stale attempts. | `Delivery.changed_iff`, `Delivery.quarantine_blocks`, `Delivery.replacement_guard`, `Delivery.accepted_trace`, `Delivery.competing_recovery`, `Delivery.early_push_example` |
 | D1, D3. Late replies cannot alter a claimed job. Four-second admission margin, durable rollback latch, quarantine and guarded continuations including empty pages. | `Outbox.no_resurrection`, `Outbox.stale_reply`, `Outbox.receipt_stable`, `Outbox.conflict_quarantine`, `Outbox.claim_wins`, `Outbox.publish_fence`, `Outbox.exact_boundary`, `Outbox.rollback_latch`, `Outbox.lookup_only_stable`, `Outbox.accepted_stable`, `Outbox.competing_progress`, `Outbox.no_skipped_suffix`, `Outbox.empty_page`, `Outbox.finish_walk` |
@@ -408,3 +410,17 @@ Lean does not verify certificate chains, production grants, cluster
 durability or all failures during replacement.
 
 With `FLINT_TEST_OTHER_NAMESPACE=preview` the fixture exercises `TestFlashlightNamespaceIsolation` and `TestNamespacePublication`. The latter uses the same issuer inputs, job and publisher on two Namespaces, restarts the first replica, and checks both the recovered receipt and independent lookup on the other Namespace. `TestNamespacePrecedesDelivery` checks that a mismatched Push never starts work. With both Servers stopped and delivery paused, `TestPendingMail` compares the five pending Outbox keys and document versions on both replicas before and after restarting Carabiner and the Flint Worker. Namespace allocation, operator configuration across external deployments and availability during arbitrary failures remain deployment assumptions.
+
+### Wake evidence
+
+[Issue #75](wake.md) models one atomic slot and one consumer at a time.
+`WakeOracle.lean` enumerates 16 combinations of busy, pending, commit
+confirmation and Outbox write. `scripts/check-delivery.sh` regenerates
+the decisions and compares them to Core. The same gate checks all words
+in the wake appendix against its seven terms and reviewed vocabulary,
+including rejected mutations. Go tests cover job classification,
+receipt outcomes, wake authentication, scan exclusion, cancellation and
+assignment parsing. FL-WAKE-03 uses the Compose smoke. The model assumes
+correct input classification and an admitted consumer, and proves no
+network, scheduling, storage, confidentiality, eventual delivery or
+latency guarantee.

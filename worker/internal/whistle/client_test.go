@@ -139,7 +139,7 @@ func TestReconciliationCheckpointHints(t *testing.T) {
 		serve(t, h, request(t, reconcile, envelope(next)), 204)
 		f.err = identity.ErrUnavailable
 		serve(t, h, request(t, reconcile, envelope(tick)), 503)
-		if f.scans != 4 || f.jobs != 0 {
+		if f.scans != 4 || f.jobs != 0 || f.fresh != 0 {
 			t.Fatal("reconcile never runs jobs directly")
 		}
 	}
@@ -257,5 +257,32 @@ func TestPushAfterAdmissionConflict(t *testing.T) {
 				t.Fatal("quarantined row mutated")
 			}
 		})
+	}
+}
+
+func TestAssignmentTick(t *testing.T) {
+	c := client()
+	f := &fakeRunner{}
+	h := c.Handler(f, nil)
+	m := &pb.Message{Topic: "flint.reconcile", Id: "whistle.tick.v1/assignment/7", Type: "whistle.tick.v1", Source: "whistle", ContentType: "application/json", Data: []byte(`{"assignment_epoch":7}`)}
+	for range 2 {
+		serve(t, h, request(t, reconcile, envelope(m)), 204)
+	}
+	for _, edit := range []func(*pb.Message){
+		func(m *pb.Message) { m.Source = "flint" },
+		func(m *pb.Message) { m.Id = "whistle.tick.v1/assignment/07" },
+		func(m *pb.Message) { m.Data = []byte(`{"assignment_epoch":8}`) },
+		func(m *pb.Message) { m.Id = "whistle.tick.v1/assignment/0"; m.Data = []byte(`{"assignment_epoch":0}`) },
+		func(m *pb.Message) { m.Data = []byte(`{"assignment_epoch":7,"key":"x"}`) },
+		func(m *pb.Message) { m.Data = []byte(`{"assignment_epoch":18446744073709551616}`) },
+	} {
+		invalid := proto.CloneOf(m)
+		edit(invalid)
+		serve(t, h, request(t, reconcile, envelope(invalid)), 400)
+	}
+	f.err = identity.ErrUnavailable
+	serve(t, h, request(t, reconcile, envelope(m)), 503)
+	if f.scans != 3 || f.jobs != 0 || f.fresh != 3 {
+		t.Fatal("invalid tick changed scan state")
 	}
 }

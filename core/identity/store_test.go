@@ -12,6 +12,7 @@ import (
 
 	"github.com/anaregdesign/flint/core/identity"
 	"github.com/anaregdesign/flint/core/teststore"
+	"github.com/anaregdesign/flint/core/wake"
 )
 
 type uncertain struct {
@@ -23,6 +24,9 @@ type uncertain struct {
 
 func (u *uncertain) Apply(ctx context.Context, ops []identity.Change) error {
 	u.calls++
+	if u.mode == "panic" {
+		panic("interrupted Apply")
+	}
 	if u.mode == "committed" {
 		return u.Store.Apply(ctx, ops)
 	}
@@ -255,5 +259,64 @@ func TestReceiptsOracle(t *testing.T) {
 	}
 	if lines.Err() != nil || len(seen) != 5 {
 		t.Fatalf("read %d receipts: %v", len(seen), lines.Err())
+	}
+}
+
+func TestOutboxWake(t *testing.T) {
+	for _, tc := range []struct {
+		mode, kind string
+		want       error
+		wake       bool
+	}{
+		{"committed", "mail", nil, true},
+		{"confirmed", "event", nil, true},
+		{"late", "purge", identity.ErrLate, true},
+		{"committed", "termspurge", nil, true},
+		{"committed", "decision", nil, false},
+		{"lost", "mail", identity.ErrUnknown, false},
+		{"different", "mail", identity.ErrUnavailable, false},
+		{"conflict", "mail", identity.ErrConflict, false},
+	} {
+		t.Run(tc.mode+"-"+tc.kind, func(t *testing.T) {
+			f := newLifecycle(t)
+			db := &uncertain{Store: f.s.Store, mode: tc.mode}
+			f.s.Store, f.s.OutboxWake = db, wake.New()
+			tx := f.s.Begin(f.ctx)
+			f.ok(tx.Create(identity.Key(tc.kind, "test"), "secret", f.now))
+			deadline := f.now.Add(time.Second)
+			tx.Before(deadline)
+			if tc.mode == "late" {
+				db.after = func() { f.now = deadline }
+			}
+			if err := tx.Commit(); !errors.Is(err, tc.want) || f.s.OutboxWake.Pending() != tc.wake || db.calls != 1 {
+				t.Fatalf("result %v, wake %v, calls %d", err, f.s.OutboxWake.Pending(), db.calls)
+			}
+		})
+	}
+}
+
+func TestNoWakeOnInterruptedApply(t *testing.T) {
+	f := newLifecycle(t)
+	f.s.Store = &uncertain{Store: f.s.Store, mode: "panic"}
+	f.s.OutboxWake = wake.New()
+	tx := f.s.Begin(f.ctx)
+	f.ok(tx.Create(identity.Key("mail", "test"), "secret", f.now))
+	defer func() {
+		if recover() == nil || f.s.OutboxWake.Pending() {
+			t.Fatal("interrupted Apply offered a hint")
+		}
+	}()
+	_ = tx.Commit()
+}
+
+func TestSignupWakeIndependentOfDispatcher(t *testing.T) {
+	f := newLifecycle(t)
+	f.s.OutboxWake = wake.New()
+	// No consumer. A full queue cannot delay or reject another signup.
+	for _, address := range []string{"one@example.test", "two@example.test"} {
+		f.ok(f.s.RequestLink(f.ctx, "signup", address, "", ""))
+		if !f.s.OutboxWake.Pending() {
+			t.Fatal("missing wake")
+		}
 	}
 }

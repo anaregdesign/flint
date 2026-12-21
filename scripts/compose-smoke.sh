@@ -82,7 +82,7 @@ def request(path, payload=None, *, mailbox=False, port=None, bearer=None):
         conn.close()
 
 
-def wait_for(check, name):
+def wait_for(check, name, interval=0.5):
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         try:
@@ -91,7 +91,7 @@ def wait_for(check, name):
                 return result
         except (OSError, http.client.HTTPException):
             pass
-        time.sleep(0.5)
+        time.sleep(interval)
     sys.exit(f"Timed out waiting for {name}")
 
 
@@ -129,9 +129,12 @@ def confirmation_link(address):
                 if any(to["Address"] == address for to in msg["To"]):
                     return msg["ID"]
 
-    mid = wait_for(confirmation, "Mailpit signup message")
+    return read_confirmation(wait_for(confirmation, "Mailpit signup message", 0.02))
+
+
+def read_confirmation(mid):
     status, data = request("/api/v1/message/" + mid, mailbox=True)
-    if json.loads(data)["From"]["Name"] != appearance["display_name"]:
+    if status != 200 or json.loads(data)["From"]["Name"] != appearance["display_name"]:
         sys.exit("Unexpected sender display name")
     prefix = issuer + "/verify-email?purpose=signup#token="
     match = re.search(re.escape(prefix) + r"([A-Za-z0-9_-]+)", json.loads(data)["Text"])
@@ -157,10 +160,16 @@ def stop(service):
         sys.exit(f"{service} shutdown failed")
 
 
-def start(service):
+def stopped_container(service):
+    return subprocess.check_output([*compose, "ps", "-aq", service], text=True).strip()
+
+
+def start(service, container=None):
     # Restart this exact container. The offline initializer must never rerun.
-    container = subprocess.check_output([*compose, "ps", "-aq", service], text=True).strip()
+    container = container or stopped_container(service)
+    launch = time.monotonic()
     subprocess.run(["docker", "start", container], check=True, stdout=subprocess.DEVNULL)
+    return launch
 
 
 def signup(address):
@@ -205,12 +214,12 @@ print("Whistle retried mail.auth after SMTP recovery")
 # Stop Whistle delivery during API processing. No issuer replica or
 # in-process task may be needed to drain the sealed jobs after recovery.
 stop("carabiner-worker")
+stop("worker")
 batch = [f"queued-{i}@example.test" for i in range(5)]
 for address in batch:
     request_signup(address)
 stop("flint")
 stop("flint-peer")
-stop("worker")
 # The five jobs must survive losing both issuer processes, the Worker and
 # the first Carabiner replica. Never run an initializer on restart.
 pending = pending_mail()
@@ -230,14 +239,40 @@ wait_for(lambda: subprocess.run(["curl", "--silent", "--fail", "--noproxy", "*",
     "--cert", probe / "cert.pem", "--key", probe / "key.pem", "--cacert", os.environ["FLINT_CARABINER_CA_FILE"],
     os.environ["FLINT_CARABINER_URL"] + "/readyz"], stdout=subprocess.DEVNULL).returncode == 0,
     "Carabiner readiness after restart")
+# Preserve the original total including the second fingerprint and both
+# container lookups. Compare before starting either discovery source.
 begin = time.monotonic()
-start("worker")
 if pending_mail() != pending:
     sys.exit("Pending Outbox jobs changed across restart")
-print("Five Outbox IDs and versions preserved across Carabiner and Worker restart")
-start("carabiner-worker")
-queued = [confirmation_link(address) for address in batch]
-print(f"Carabiner worker restart to {len(batch)} deliveries with both Servers stopped {time.monotonic()-begin:.2f}s")
+print("Five Outbox IDs and versions preserved before Worker restart")
+worker_id = stopped_container("worker")
+graph_id = stopped_container("carabiner-worker")
+worker_start = start("worker", worker_id)
+graph_start = start("carabiner-worker", graph_id)
+
+# Observe the entire inbox in one pass. A slow first address must not
+# obscure earlier delivery of another message. Validate each distinct link.
+observed = {}
+arrival = []
+def collect_confirmations():
+    status, data = request("/api/v1/messages", mailbox=True)
+    if status == 200:
+        for msg in json.loads(data)["messages"]:
+            for to in msg["To"]:
+                address = to["Address"]
+                if address in batch and address not in observed:
+                    observed[address] = read_confirmation(msg["ID"])
+                    arrival.append(time.monotonic())
+    return len(observed) == len(batch)
+
+
+wait_for(collect_confirmations, "all distinct queued confirmations", 0.02)
+queued = [observed[address] for address in batch]
+if len({link["token"] for link in queued}) != len(batch):
+    sys.exit("Repeated confirmation link")
+print(f"Carabiner worker restart to {len(batch)} deliveries with both Servers stopped {arrival[-1]-begin:.2f}s (legacy total including pending check)")
+for name, origin in [("legacy", begin), ("flint-worker", worker_start), ("carabiner-worker", graph_start)]:
+    print(f"Stopped Servers origin={name} first_s={arrival[0]-origin:.3f} all_5_s={arrival[-1]-origin:.3f}", flush=True)
 
 subprocess.run(["go", "test", "-mod=readonly", "-count=1", "-v", "-run", "^TestIndependentCleanup$", "./integration"],
                cwd="server", check=True)
@@ -248,10 +283,11 @@ primary = published("flint", 8443)
 peer = published("flint-peer", 8443)
 wait_for(lambda: request("/readyz")[0] == 204, "primary restart")
 wait_for(lambda: request("/readyz", port=peer)[0] == 204, "peer restart")
-verify(queued[0], primary)
-if request("/api/verify", queued[0], port=peer)[0] != 401:
-    sys.exit("Link reuse succeeded with Worker stopped")
-print("Link consumption and cross-replica replay rejection with Worker stopped passed")
+for confirmation in queued:
+    verify(confirmation, primary)
+    if request("/api/verify", confirmation, port=peer)[0] != 401:
+        sys.exit("Link reuse succeeded with Worker stopped")
+print("Five links consumed once and replays rejected on the peer with Worker stopped")
 start("worker")
 
 link = Path(subprocess.check_output(

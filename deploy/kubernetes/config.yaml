@@ -21,9 +21,10 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: flint-replicas-v1
+  name: flint-replicas-v2
 immutable: true
 data:
+  FLINT_WAKE_TOKEN_FILE: "/keys/wake-token"
   FLINT_RP_NAME: "Example"
   FLINT_LISTEN: ":8443"
   FLINT_TLS_CERT_FILE: "/keys/tls.crt"
@@ -36,9 +37,11 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: flint-server-v1
+  name: flint-server-v2
 immutable: true
 data:
+  FLINT_WORKER_URL: "https://flint-worker"
+  FLINT_WAKE_CA_FILE: "/keys/wake-ca.pem"
   FLINT_WEB_DIR: "/web"
   FLINT_METRICS_TOKEN_FILE: "/keys/metrics-token"
   FLINT_OPERATOR_TOKEN_FILE: "/keys/operator-token"
