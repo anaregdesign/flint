@@ -3,7 +3,7 @@ import Flint
 
 open Lean Elab Command System
 
-private def reviewedSpec := "2846bbe7aff6af3b374430bb40fc281885fe7e62"
+private def reviewedSpec := "b5c741396b6e63f50e6a2d6eabccd6a553fcc1c5"
 
 private partial def sourceModules (dir : FilePath) (parent : Name) : IO (Array Name) := do
   let mut result := #[]
@@ -33,7 +33,8 @@ run_cmd do
       ("account-center", "d2f5eda73b7e33242994ac4b368864ab873cb13d"),
       ("access-options", "75766e923289bb11365727af30fb82b96ed09720"),
       ("oauth", "cd468be74cc102abd382119ccad1b4a6b152f254"),
-      ("worker", "6f240ee77a46274cc17b0f9204e15adb4fd4bd7d"),
+      ("worker", "0f90e301acd36f8fb217d9a4fab72b66f4e05190"),
+      ("wake", "d44416f6a92d05bde33ee5b06784e27f7bce4c06"),
       ("namespace", "eeaebe443fc557e6184d791b7b9cf666cf41607b"),
       ("carabiner", "725c939844e5d715acc942aacf846df75c258010"),
       ("platform", "0cedf0ab778a8b3634427736f9cdec1098d2015f")] do
