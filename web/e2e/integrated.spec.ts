@@ -324,7 +324,11 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
     if (!await more.count()) break;
     const old = await more.getAttribute("value");
     await more.click();
-    await expect.poll(() => more.evaluateAll(nodes => nodes[0]?.getAttribute("value"))).not.toEqual(old);
+    // "Next page" becomes "Loading…" while the request is in flight.
+    // The submitted cursor stays on the button until the next page renders.
+    await expect.poll(() => page.locator('button[name="cursor"]').evaluateAll(
+      (buttons, cursor) => buttons.some(button => button.getAttribute("value") === cursor), old,
+    )).toBe(false);
   }
   await expect(end).toBeVisible();
   await end.click();

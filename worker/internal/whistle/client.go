@@ -89,32 +89,3 @@ func (c *Client) Lookup(ctx context.Context, ref identity.JobRef) (string, error
 	}
 	return receipt(m, res)
 }
-
-func (c *Client) Status(ctx context.Context, ref identity.JobRef, id string) (identity.DeliveryStatus, error) {
-	m, err := c.message(ref)
-	if err != nil || !opaqueID.MatchString(id) {
-		return 0, identity.ErrInvalid
-	}
-	res, err := call(ctx, c, m, c.service.GetEvent, &pb.GetEventRequest{Lookup: &pb.GetEventRequest_PublicationId{PublicationId: id}})
-	if err != nil {
-		if connect.CodeOf(err) == connect.CodeNotFound {
-			return identity.DeliveryGone, nil
-		}
-		return 0, identity.ErrUnavailable
-	}
-	if res.PublicationId != id || res.Topic != m.Topic || res.Id != m.Id || res.NotBefore != m.NotBefore || res.ExpiresAt != m.ExpiresAt ||
-		len(res.Subscriptions) != 1 || res.Subscriptions[0].GetSubscription() != m.Topic+".worker" {
-		return 0, identity.ErrInvalid
-	}
-	switch res.Subscriptions[0].State {
-	case pb.State_STATE_SCHEDULED, pb.State_STATE_AWAITING_RELAY, pb.State_STATE_READY, pb.State_STATE_ACTIVE, pb.State_STATE_RETRY_WAITING, pb.State_STATE_REDRIVE_QUEUED:
-		return identity.DeliveryPending, nil
-	case pb.State_STATE_DEAD_LETTERED:
-		return identity.DeliveryDead, nil
-	case pb.State_STATE_ACKNOWLEDGED:
-		return identity.DeliveryDone, nil
-	case pb.State_STATE_CANCELED, pb.State_STATE_EXPIRED, pb.State_STATE_DISCARDED, pb.State_STATE_TTL_EXPIRED:
-		return identity.DeliveryGone, nil
-	}
-	return 0, identity.ErrInvalid
-}

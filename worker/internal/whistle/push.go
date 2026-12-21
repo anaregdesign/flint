@@ -137,6 +137,8 @@ func (h *handler) process(ctx context.Context, name string, d *pb.Delivery) erro
 		if time.Now().Before(ref.DueAt) {
 			return identity.ErrUnavailable
 		}
+		ref.PublicationID, ref.DeliveryID = d.PublicationId, d.DeliveryId
+		ref.Cycle, ref.Attempt = d.Cycle, d.Attempt
 		return h.service.RunJob(ctx, ref, h.sender)
 	}
 	current, err := h.wake(d.Message)

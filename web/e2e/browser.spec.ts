@@ -649,6 +649,48 @@ test("localized notices are safe and switch without consuming a second link", as
   expect(calls).toBe(1);
 });
 
+test("administrators inspect pending mail and confirmed Whistle IDs without delivery controls", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.route("**/api/account", route => route.fulfill({ json: { ...account, admin: true } }));
+  const publication = "W".repeat(256);
+  const mail = { deadline: "2027-01-07T00:00:00Z", topic: "mail.auth", purpose: "signup" };
+  const items = [
+    { ...mail, publication_state: "accepted", publication_id: publication },
+    { ...mail, topic: "mail.notification", purpose: "key-added", publication_state: "pending" },
+    { ...mail, publication_state: "lookup-only" },
+    { ...mail, publication_state: "quarantined" },
+  ];
+  await page.route("**/api/admin/read", route => {
+    const { view } = route.request().postDataJSON();
+    if (view === "overview") return route.fulfill({ json: { mail_pending: items.length } });
+    expect(view).toBe("mail");
+    return route.fulfill({ json: { items } });
+  });
+  await page.goto("/admin");
+  const link = page.locator('main a[href="/admin/mail"]');
+  await expect(link).toHaveCount(1);
+  await expect(link).toContainText("4");
+  await link.click();
+  const rows = page.locator("main article");
+  await expect(rows).toHaveCount(4);
+  await expect(rows.first()).toContainText("flint.mail.auth");
+  await expect(rows.nth(1)).toContainText("flint.mail.notification");
+  await expect(rows.locator(".admin-heading span")).toHaveText([
+    "Accepted by Whistle", "Awaiting confirmation", "Checking admission", "Quarantined",
+  ]);
+  await expect(page.locator("main")).toContainText("dead-letter queue");
+  for (const [lang, title] of Object.entries({
+    ja: "送信待ちメール", fr: "E-mails en attente", es: "Correos pendientes", en: "Pending mail",
+  })) {
+    await page.locator("select[data-language]").selectOption(lang);
+    await expect(page.locator("h1")).toHaveText(title);
+    await expect(rows.getByText("Publication ID", { exact: true })).toHaveCount(1);
+    await expect(rows.first().getByText(publication)).toBeVisible();
+    await expect(page.locator("main button, main form")).toHaveCount(0);
+    await fits(page);
+  }
+});
+
 test("admin filters post an email and carry it across an empty page without changing the URL", async ({ page }) => {
   await page.route("**/api/account", route => route.fulfill({ json: { ...account, admin: true } }));
   await page.route("**/api/admin/read", route => {

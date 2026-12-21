@@ -11,11 +11,10 @@ import (
 )
 
 type broker struct {
-	calls            []identity.JobRef
-	lookup, statuses int
-	recovered        string
-	state            identity.DeliveryStatus
-	send             func(identity.JobRef) (string, error)
+	calls  []identity.JobRef
+	lookup int
+	send   func(identity.JobRef) (string, error)
+	find   func(identity.JobRef) (string, error)
 }
 
 func (b *broker) Publish(_ context.Context, r identity.JobRef) (string, error) {
@@ -25,20 +24,18 @@ func (b *broker) Publish(_ context.Context, r identity.JobRef) (string, error) {
 	}
 	return "admitted", nil
 }
+
 func (b *broker) Lookup(_ context.Context, r identity.JobRef) (string, error) {
 	b.lookup++
 	if len(b.calls) > 0 && r != b.calls[0] {
 		return "", identity.ErrInvalid
 	}
-	return b.recovered, nil
-}
-func (b *broker) Status(_ context.Context, _ identity.JobRef, id string) (identity.DeliveryStatus, error) {
-	b.statuses++
-	if id != "admitted" {
-		return 0, identity.ErrInvalid
+	if b.find != nil {
+		return b.find(r)
 	}
-	return b.state, nil
+	return "", nil
 }
+
 func pendingMail(t *testing.T) *lifecycle {
 	t.Helper()
 	f := newLifecycle(t)
@@ -46,30 +43,99 @@ func pendingMail(t *testing.T) *lifecycle {
 	f.now = f.now.Add(time.Second)
 	return f
 }
-func TestReconcileUncertainPublishAndDLQ(t *testing.T) {
-	f := pendingMail(t)
-	b := &broker{send: func(identity.JobRef) (string, error) { return "", identity.ErrUnknown }}
-	if _, err := f.s.Reconcile(f.ctx, b); !errors.Is(err, identity.ErrUnknown) {
-		t.Fatal(err)
+
+func pushRef(r identity.JobRef) identity.JobRef {
+	r.PublicationID, r.DeliveryID, r.Attempt = "admitted", "attempt", 1
+	return r
+}
+
+func uncertainBroker(f *lifecycle) *broker {
+	f.t.Helper()
+	b := &broker{send: func(r identity.JobRef) (string, error) {
+		job, ref := f.inspectJob(r.Key)
+		if job.FirstPublish.IsZero() || job.PublishState != identity.PublishPending || ref != r {
+			f.t.Fatal("missing first-send fence")
+		}
+		return "", identity.ErrUnknown
+	}}
+	if _, err := f.s.Reconcile(f.ctx, b); !errors.Is(err, identity.ErrUnknown) || len(b.calls) != 1 {
+		f.t.Fatal("expected an ambiguous publication", err)
 	}
-	b.recovered = "admitted"
+	b.send = nil
+	return b
+}
+
+func TestReconcileUncertainPublish(t *testing.T) {
+	f := pendingMail(t)
+	b := uncertainBroker(f)
+	b.find = func(identity.JobRef) (string, error) { return "", identity.ErrUnavailable }
 	f.now = f.now.Add(time.Second)
+	if _, err := f.s.Reconcile(f.ctx, b); !errors.Is(err, identity.ErrUnavailable) || len(b.calls) != 1 {
+		t.Fatal("unavailable lookup authorized a retry", err)
+	}
+	b.find = func(identity.JobRef) (string, error) { return "admitted", nil }
 	_, err := f.s.Reconcile(f.ctx, b)
 	f.ok(err)
-	for _, state := range []identity.DeliveryStatus{identity.DeliveryPending, identity.DeliveryDead, identity.DeliveryGone, identity.DeliveryDone} {
-		b.state = state
-		f.now = f.now.Add(31 * time.Second)
-		_, err = f.s.Reconcile(f.ctx, b)
-		f.ok(err)
+	ref := b.calls[0]
+	row, err := f.s.Store.Get(f.ctx, ref.Key)
+	f.ok(err)
+	j, _ := f.inspectJob(ref.Key)
+	if !row.Expires.Equal(ref.Deadline) || j.PublishState != identity.PublishAccepted || j.Publication != "admitted" {
+		t.Fatal("receipt not persisted through expiry")
 	}
-	if len(b.calls) != 1 || b.lookup != 1 || b.statuses != 4 {
-		t.Fatalf("unexpected publication history %+v", b)
+	f.now = f.now.Add(time.Minute)
+	_, err = f.s.Reconcile(f.ctx, b)
+	f.ok(err)
+	unchanged, err := f.s.Store.Get(f.ctx, ref.Key)
+	f.ok(err)
+	if !unchanged.Version.Equal(row.Version) || len(b.calls) != 1 || b.lookup != 2 {
+		t.Fatal("reconciler polled accepted publication")
+	}
+	// DuePage uses an exclusive Unix-millisecond cutoff.
+	f.now = ref.Deadline.Add(time.Millisecond)
+	_, err = f.s.Reconcile(f.ctx, b)
+	f.ok(err)
+	if f.exists(ref.Key) || len(b.calls) != 1 || b.lookup != 2 {
+		t.Fatal("expired notification was not cleaned up locally")
 	}
 }
+
+func TestReconcilePurgeLeavesDueIndex(t *testing.T) {
+	for _, state := range []identity.PublishState{identity.PublishAccepted, identity.PublishQuarantined} {
+		t.Run(string(state), func(t *testing.T) {
+			f := newLifecycle(t)
+			key := identity.Key("purge", "deleted")
+			tx := f.s.Begin(f.ctx)
+			f.ok(tx.Create(identity.AccountRef("deleted"), identity.Account{ID: "deleted"}, time.Time{}))
+			row := struct {
+				identity.Job
+				Account string
+			}{identity.Job{DueAt: f.now, JobHistory: f.s.History}, "deleted"}
+			f.ok(tx.Create(key, row, f.now))
+			f.ok(tx.Commit())
+			b := &broker{}
+			if state == identity.PublishQuarantined {
+				b.send = func(identity.JobRef) (string, error) { return "", identity.ErrInvalid }
+			}
+			for range 2 {
+				f.now = f.now.Add(time.Hour)
+				_, err := f.s.Reconcile(f.ctx, b)
+				f.ok(err)
+			}
+			job, _ := f.inspectJob(key)
+			saved, err := f.s.Store.Get(f.ctx, key)
+			f.ok(err)
+			if !saved.Expires.IsZero() || job.PublishState != state || len(b.calls) != 1 || b.lookup != 0 {
+				t.Fatal("purge obligation lost or polled")
+			}
+		})
+	}
+}
+
 func TestPushWinsPublishReply(t *testing.T) {
 	f := pendingMail(t)
 	b := &broker{send: func(r identity.JobRef) (string, error) {
-		f.ok(f.s.RunJob(f.ctx, r, f))
+		f.ok(f.s.RunJob(f.ctx, pushRef(r), f))
 		return "admitted", nil
 	}}
 	_, err := f.s.Reconcile(f.ctx, b)
@@ -77,82 +143,193 @@ func TestPushWinsPublishReply(t *testing.T) {
 	if len(b.calls) != 1 || len(f.mail) != 1 {
 		t.Fatal("Push not processed")
 	}
-	f.ok(f.s.RunJob(f.ctx, b.calls[0], f))
-	row, err := f.s.Store.Get(f.ctx, b.calls[0].Key)
-	f.ok(err)
-	if !row.Version.IsZero() || len(f.mail) != 1 {
+	f.ok(f.s.RunJob(f.ctx, pushRef(b.calls[0]), f))
+	if f.exists(b.calls[0].Key) || len(f.mail) != 1 {
 		t.Fatal("late reply restored completed job")
 	}
 }
-func TestReconcileLostLease(t *testing.T) {
+
+func TestEarlyPushOutranksLateConflict(t *testing.T) {
 	f := pendingMail(t)
-	b := &broker{}
+	f.outage = true
+	var held identity.Record
+	b := &broker{send: func(r identity.JobRef) (string, error) {
+		if err := f.s.RunJob(f.ctx, pushRef(r), f); err == nil {
+			t.Fatal("temporary failure acknowledged")
+		}
+		var err error
+		held, err = f.s.Store.Get(f.ctx, r.Key)
+		f.ok(err)
+		return "", identity.ErrInvalid
+	}}
 	_, err := f.s.Reconcile(f.ctx, b)
 	f.ok(err)
-	if len(b.calls) != 1 {
-		t.Fatal("missing job")
-	}
-	old := b.calls[0]
-	tx := f.s.Begin(f.ctx)
-	j, _, save, err := f.s.InspectJob(tx, old.Key)
+	ref := b.calls[0]
+	j, _ := f.inspectJob(ref.Key)
+	row, err := f.s.Store.Get(f.ctx, ref.Key)
 	f.ok(err)
-	j.ClaimedAt, j.LeaseUntil, j.Lease = f.now, f.now.Add(30*time.Second), identity.Random()
-	f.ok(save(j.LeaseUntil))
-	f.ok(tx.Commit())
-	f.now = f.now.Add(31 * time.Second)
-	b.state = identity.DeliveryDead
-	_, err = f.s.Reconcile(f.ctx, b)
-	f.ok(err)
-	held, _ := f.inspectJob(old.Key)
-	if held.Lease != j.Lease {
-		t.Fatal("recovery bypassed DLQ")
-	}
-	b.state = identity.DeliveryDone
-	_, err = f.s.Reconcile(f.ctx, b)
-	f.ok(err)
-	f.now = f.now.Add(time.Second)
-	_, err = f.s.Reconcile(f.ctx, b)
-	f.ok(err)
-	if len(b.calls) != 2 || b.calls[1].Generation != old.Generation+1 || !b.calls[1].DueAt.Equal(j.ClaimedAt.Add(f.s.RetryInterval)) {
-		t.Fatal("missing recovery fence")
-	}
-	f.ok(f.s.RunJob(f.ctx, old, f))
-	if len(f.mail) != 0 {
-		t.Fatal("old lease authorized delivery")
+	if j.PublishState != identity.PublishAccepted || j.Publication != "admitted" ||
+		!row.Version.Equal(held.Version) || !row.Expires.Equal(ref.Deadline) {
+		t.Fatal("late conflict modified early Push")
 	}
 }
+
+func TestLookupMissLosesToPush(t *testing.T) {
+	f := pendingMail(t)
+	b := uncertainBroker(f)
+	f.outage = true
+	f.now = f.now.Add(time.Second)
+	b.find = func(r identity.JobRef) (string, error) {
+		if err := f.s.RunJob(f.ctx, pushRef(r), f); err == nil {
+			t.Fatal("temporary failure acknowledged")
+		}
+		return "", nil
+	}
+	_, err := f.s.Reconcile(f.ctx, b)
+	f.ok(err)
+	j, _ := f.inspectJob(b.calls[0].Key)
+	if len(b.calls) != 1 || b.lookup != 1 || j.Publication != "admitted" {
+		t.Fatal("stale Lookup result authorized another publication")
+	}
+}
+
+func TestLateReceiptCannotCleanAnAcceptedJob(t *testing.T) {
+	f := pendingMail(t)
+	f.outage = true
+	b := &broker{send: func(r identity.JobRef) (string, error) {
+		if err := f.s.RunJob(f.ctx, pushRef(r), f); err == nil {
+			t.Fatal("temporary failure acknowledged")
+		}
+		f.now = r.Deadline.Add(time.Second)
+		return "admitted", nil
+	}}
+	_, err := f.s.Reconcile(f.ctx, b)
+	f.ok(err)
+	if !f.exists(b.calls[0].Key) {
+		t.Fatal("late receipt removed a job owned by Push")
+	}
+	_, err = f.s.Reconcile(f.ctx, b)
+	f.ok(err)
+	if f.exists(b.calls[0].Key) {
+		t.Fatal("expiry cleanup failed")
+	}
+}
+
+func TestReconcileLateConflictAfterSplit(t *testing.T) {
+	f := newLifecycle(t)
+	r := &receiver{routes: map[string]identity.EventRoute{}}
+	f.s.Events = r
+	tx := f.s.Begin(f.ctx)
+	for _, client := range []string{"one", "two"} {
+		uri := "https://rp.example/" + client
+		r.routes[client] = identity.EventRoute{EventsURI: uri}
+		f.ok(tx.Subscribe("deleted", client, "subject", uri, ""))
+	}
+	f.ok(tx.AccountEvent("deleted", "account.deleted"))
+	f.ok(tx.Commit())
+	key := f.jobKeys("event")[0]
+	tx = f.s.Begin(f.ctx)
+	job, _, save, err := f.s.InspectJob(tx, key)
+	f.ok(err)
+	job.FirstPublish, job.PublishState = f.now, identity.PublishLookupOnly
+	f.ok(save(f.now))
+	f.ok(tx.Commit())
+	f.now = f.now.Add(time.Second)
+	b := &broker{find: func(ref identity.JobRef) (string, error) {
+		f.ok(f.s.RunJob(f.ctx, pushRef(ref), nil))
+		return "", identity.ErrInvalid
+	}}
+	_, err = f.s.Reconcile(f.ctx, b)
+	f.ok(err)
+	next, _ := f.inspectJob(key)
+	if b.lookup != 1 || len(b.calls) != 0 || next.Step != 1 || next.PublishState != identity.PublishPending ||
+		!next.FirstPublish.IsZero() || next.Publication != "" {
+		t.Fatal("previous admission leaked into the new split step")
+	}
+}
+
 func TestReconcileAdmissionWindow(t *testing.T) {
-	for _, offset := range []time.Duration{7 * 24 * time.Hour, -time.Second, time.Hour} {
-		f := pendingMail(t)
-		b := &broker{send: func(identity.JobRef) (string, error) { return "", identity.ErrUnknown }}
-		_, _ = f.s.Reconcile(f.ctx, b)
-		if len(b.calls) != 1 {
-			t.Fatal("no publish")
-		}
-		tx := f.s.Begin(f.ctx)
-		j, _, save, err := f.s.InspectJob(tx, b.calls[0].Key)
-		f.ok(err)
-		j.FirstPublish = f.now.Add(-offset)
-		f.ok(save(f.now.Add(-time.Second)))
-		f.ok(tx.Commit())
-		b.send = nil
-		_, err = f.s.Reconcile(f.ctx, b)
-		if b.lookup != 1 {
-			t.Fatal("skipped lookup")
-		}
-		if offset == time.Hour {
+	const limit = 7*24*time.Hour - 4*time.Second
+	for _, offset := range []time.Duration{limit - time.Nanosecond, limit, limit + time.Nanosecond, 7 * 24 * time.Hour, -time.Second} {
+		t.Run(offset.String(), func(t *testing.T) {
+			f := pendingMail(t)
+			b := uncertainBroker(f)
+			tx := f.s.Begin(f.ctx)
+			j, _, save, err := f.s.InspectJob(tx, b.calls[0].Key)
 			f.ok(err)
-			if len(b.calls) != 2 || b.calls[0] != b.calls[1] {
-				t.Fatal("retry changed inputs")
+			j.FirstPublish = f.now.Add(-offset)
+			f.ok(save(f.now.Add(-time.Second)))
+			f.ok(tx.Commit())
+			_, err = f.s.Reconcile(f.ctx, b)
+			if b.lookup != 1 {
+				t.Fatal("skipped lookup")
 			}
-		} else if len(b.calls) != 1 || !errors.Is(err, identity.ErrUnavailable) {
-			t.Fatal("unsafe publish")
-		} else {
+			if offset == limit-time.Nanosecond {
+				f.ok(err)
+				if len(b.calls) != 2 || b.calls[0] != b.calls[1] {
+					t.Fatal("retry changed inputs")
+				}
+				return
+			}
+			if len(b.calls) != 1 || !errors.Is(err, identity.ErrUnavailable) {
+				t.Fatal("unsafe publish", err)
+			}
+			latched, _ := f.inspectJob(b.calls[0].Key)
+			if latched.PublishState != identity.PublishLookupOnly {
+				t.Fatal("missing durable lookup-only latch")
+			}
 			f.now = f.now.Add(time.Minute)
 			if _, err := f.s.Reconcile(f.ctx, b); !errors.Is(err, identity.ErrUnavailable) || len(b.calls) != 1 || b.lookup != 2 {
 				t.Fatal("admission fence reopened")
 			}
-		}
+			b.find = func(identity.JobRef) (string, error) { return "admitted", nil }
+			f.now = f.now.Add(time.Minute)
+			_, err = f.s.Reconcile(f.ctx, b)
+			f.ok(err)
+			resolved, _ := f.inspectJob(b.calls[0].Key)
+			if resolved.PublishState != identity.PublishAccepted || len(b.calls) != 1 {
+				t.Fatal("receipt did not resolve lookup-only")
+			}
+		})
+	}
+}
+
+func TestRollbackAfterLookup(t *testing.T) {
+	f := pendingMail(t)
+	b := uncertainBroker(f)
+	f.now = f.now.Add(time.Second)
+	b.find = func(identity.JobRef) (string, error) {
+		f.now = f.now.Add(-2 * time.Second)
+		return "", nil
+	}
+	if _, err := f.s.Reconcile(f.ctx, b); !errors.Is(err, identity.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	b.find = nil
+	f.now = f.now.Add(time.Minute)
+	if _, err := f.s.Reconcile(f.ctx, b); !errors.Is(err, identity.ErrUnavailable) || len(b.calls) != 1 || b.lookup != 2 {
+		t.Fatal("clock restoration reopened admission")
+	}
+}
+
+func TestRollbackAfterFirstWrite(t *testing.T) {
+	f := pendingMail(t)
+	key := f.jobKeys("mail")[0]
+	db := &uncertain{Store: f.s.Store, mode: "confirmed"}
+	db.after = func() {
+		db.after = nil
+		f.now = f.now.Add(-time.Second)
+	}
+	f.s.Store = pages{db, func(time.Time, string) ([]string, string, error) {
+		return []string{key}, "", nil
+	}}
+	b := &broker{}
+	if _, err := f.s.Reconcile(f.ctx, b); !errors.Is(err, identity.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Minute)
+	if _, err := f.s.Reconcile(f.ctx, b); !errors.Is(err, identity.ErrUnavailable) || len(b.calls) != 0 || b.lookup != 1 {
+		t.Fatal("rollback during first write reopened admission")
 	}
 }
 
@@ -258,45 +435,22 @@ func TestReconcileLargeBacklog(t *testing.T) {
 
 func TestConflictQuarantinesPublication(t *testing.T) {
 	f := pendingMail(t)
-	b := &broker{send: func(identity.JobRef) (string, error) { return "", identity.ErrInvalid }}
+	b := uncertainBroker(f)
+	b.find = func(identity.JobRef) (string, error) { return "", identity.ErrInvalid }
+	f.now = f.now.Add(time.Second)
 	_, err := f.s.Reconcile(f.ctx, b)
 	f.ok(err)
-	if len(b.calls) != 1 {
-		t.Fatal("missing publication")
+	ref := b.calls[0]
+	j, _ := f.inspectJob(ref.Key)
+	row, err := f.s.Store.Get(f.ctx, ref.Key)
+	f.ok(err)
+	if j.PublishState != identity.PublishQuarantined || !row.Expires.Equal(ref.Deadline) {
+		t.Fatal("missing quarantine")
 	}
 	f.now = f.now.Add(time.Minute)
 	_, err = f.s.Reconcile(f.ctx, b)
 	f.ok(err)
-	if err = f.s.RunJob(f.ctx, b.calls[0], f); err == nil || len(f.mail) > 0 || b.lookup != 0 || len(b.calls) != 1 {
+	if err = f.s.RunJob(f.ctx, pushRef(ref), f); err == nil || len(f.mail) > 0 || b.lookup != 1 || len(b.calls) != 1 {
 		t.Fatal("quarantine was bypassed")
 	}
-}
-
-func TestManualRetryCannotBypassReleasedTransport(t *testing.T) {
-	f := pendingMail(t)
-	b := &broker{}
-	_, err := f.s.Reconcile(f.ctx, b)
-	f.ok(err)
-	f.outage = true
-	f.ok(f.s.RunJob(f.ctx, b.calls[0], f))
-	f.now = f.now.Add(time.Second)
-	_, err = f.s.Reconcile(f.ctx, b)
-	f.ok(err)
-	if len(b.calls) != 2 {
-		t.Fatal("missing scheduled publication")
-	}
-	next := b.calls[1]
-	early := f.s.Begin(f.ctx)
-	f.ok(f.s.RetryMail(early, next.Key))
-	f.now = next.DueAt
-	if early.Commit() == nil {
-		t.Fatal("late manual transaction")
-	}
-	b.state = identity.DeliveryDead
-	_, err = f.s.Reconcile(f.ctx, b)
-	f.ok(err)
-	if b.statuses != 1 {
-		t.Fatal("missed dead letter")
-	}
-	f.rejected(f.s.RetryMail(f.s.Begin(f.ctx), next.Key))
 }

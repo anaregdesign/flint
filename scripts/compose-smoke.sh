@@ -7,6 +7,18 @@ if [[ ! ${FLINT_TEST_FLASHLIGHT_NETWORK:-} =~ ^flint-test-[0-9a-f]{16}$ || -z ${
 fi
 # Leave an interactive fixture's loopback ports alone. local.sh owns and
 # removes the private directory containing the override, outside the mounts.
+# Only the disposable smoke test makes failed event delivery quick to
+# dead-letter and grants discard on that subscription. Pin before startup.
+WHISTLE_FIXTURE_TOPICS=$(python3 - <<'PY'
+import json, os
+topics = json.loads(os.environ["WHISTLE_FIXTURE_TOPICS"])
+events, = (item for item in topics if item["name"] == "flint.events")
+route, = events["subscriptions"]
+route["retry"] = dict(max_attempts=2, initial_backoff="250ms", max_backoff="250ms")
+route["operators"][0]["discard"] = True
+print(json.dumps(topics))
+PY
+)
 override=$(mktemp "$FLINT_TEST_SECRETS_DIR/../smoke.XXXXXXXX")
 cat > "$override" <<'EOF'
 services:
@@ -177,6 +189,22 @@ verify(verification, primary)
 if request("/api/verify", verification)[0] != 401:
     sys.exit("Verification link replay was not rejected")
 print("HTTPS, Discovery, signup, STARTTLS delivery and single-use verification passed")
+
+# Let a real SMTP attempt fail before restoring the relay. The Worker
+# returns 503 so Whistle can retry without another signup or publication.
+def transient_failures():
+    logs = subprocess.check_output([*compose, "logs", "--no-color", "worker"], text=True)
+    return logs.count("worker push route=mail.auth status=503 ")
+
+
+before = transient_failures()
+subprocess.run([*compose, "stop", "-t", "10", "mailpit"], check=True)
+request_signup("retry@example.test")
+wait_for(lambda: transient_failures() > before, "temporary SMTP failure on mail.auth")
+start("mailpit")
+mailpit = published("mailpit", 8025)
+confirmation_link("retry@example.test")
+print("Whistle retried mail.auth after SMTP recovery")
 
 # Make Whistle unavailable during API processing. No issuer replica or
 # in-process task may be needed to drain the sealed jobs after recovery.

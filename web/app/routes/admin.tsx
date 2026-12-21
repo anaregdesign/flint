@@ -19,7 +19,7 @@ const navigation = [
   ["administrators", "Administrators", ShieldCheck],
   ["clients", "Clients", Blocks],
   ["audit", "Audit log", History],
-  ["mail", "Mail queue", Mail],
+  ["mail", "Pending mail", Mail],
   ["smtp", null, Send],
   ["keys", "Signing keys", KeyRound],
   ["appearance", "Appearance", Palette],

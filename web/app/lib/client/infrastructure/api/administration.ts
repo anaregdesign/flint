@@ -52,11 +52,17 @@ export function audit(signal: AbortSignal, filters: Row) {
   }));
 }
 
+const publicationStates = ["pending", "lookup-only", "accepted", "quarantined"] as const;
+
 export function mail(signal: AbortSignal, cursor?: string) {
-  return page(signal, "mail", { cursor }, row => ({
-    id: text(row.id), purpose: text(row.purpose), attempts: count(row.attempts),
-    failed: row.failed === true, retryable: row.retryable === true, deadline: text(row.deadline), next: optional(row.next_attempt),
-  }));
+  return page(signal, "mail", { cursor }, row => {
+    const state = publicationStates.find(value => value === row.publication_state);
+    if (!state || (row.topic !== "mail.auth" && row.topic !== "mail.notification")) throw new RequestError(502);
+    return {
+      state, topic: "flint." + row.topic, purpose: text(row.purpose), deadline: text(row.deadline),
+      publication: state === "accepted" ? text(row.publication_id) : undefined,
+    };
+  });
 }
 
 export async function overview(signal: AbortSignal, cursor?: string) {
@@ -64,7 +70,7 @@ export async function overview(signal: AbortSignal, cursor?: string) {
   return {
     active: count(data.active_users), suspended: count(data.suspended_users),
     sessions: count(data.active_sessions), clients: count(data.clients), enabled: count(data.enabled_clients),
-    pending: count(data.mail_pending), failed: count(data.mail_failed), delay: count(data.oldest_due_seconds),
+    pending: count(data.mail_pending),
     success: count(data.login_success), failure: count(data.login_failure),
     limited: count(data.rate_limited),
     ready: data.flashlight_ready === true, partial: data.partial === true, cursor: optional(data.cursor),
@@ -82,10 +88,10 @@ export async function system(signal: AbortSignal) {
 }
 
 export const changes = ["promote", "demote", "suspend", "reinstate", "delete", "revoke-all", "revoke-session",
-  "remove-key", "withdraw", "cancel-recovery", "retry-mail"] as const;
+  "remove-key", "withdraw", "cancel-recovery"] as const;
 export type Change = typeof changes[number];
 
-export function change(signal: AbortSignal, action: Change, proof: string, account?: string, id?: string) {
+export function change(signal: AbortSignal, action: Change, proof: string, account: string, id?: string) {
   return api("admin/change", signal, { action, proof, account, ...(action === "withdraw" ? { client_id: id } : { id }) });
 }
 

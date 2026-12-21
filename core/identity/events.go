@@ -132,7 +132,7 @@ func (s *Service) dispatch(ctx context.Context, tx *Tx, r *jobRecord, n *Notice)
 				return err
 			}
 		}
-		if err := n.Reschedule(s.Now()); err != nil {
+		if err := n.advanceStep(s.Now()); err != nil {
 			return err
 		}
 		if err := tx.Put(key, n, n.DueAt); err != nil {

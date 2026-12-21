@@ -37,3 +37,9 @@ jobs:
           lake env lean -DwarningAsError=true Verify.lean
       - name: Replay Flint declarations in the Lean kernel
         run: lake env leanchecker -v Flint
+      - name: Check delivery oracles consumed by the Core Go tests
+        run: |
+          lake env lean -DwarningAsError=true --run OutboxOracle.lean > "$RUNNER_TEMP/outbox.tsv"
+          lake env lean -DwarningAsError=true --run JobsOracle.lean > "$RUNNER_TEMP/jobs.tsv"
+          diff -u ../core/identity/testdata/outbox.tsv "$RUNNER_TEMP/outbox.tsv"
+          diff -u ../core/identity/testdata/jobs.tsv "$RUNNER_TEMP/jobs.tsv"

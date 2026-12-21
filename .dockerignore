@@ -12,6 +12,7 @@ server/**/*_test.go
 !core/**
 core/**/*_test.go
 core/teststore/
+core/**/testdata/
 core/examples/
 !worker/
 !worker/go.mod

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/anaregdesign/flint/core/identity"
-	"github.com/anaregdesign/flint/core/teststore"
 )
 
 func (f *lifecycle) addBackup(id, sid string) {
@@ -232,15 +231,14 @@ func TestSecurityNotificationRejectsPreviousAddress(t *testing.T) {
 	sid := f.login(id, "primary")
 	f.addBackup(id, sid)
 	f.ok(f.s.RemoveKey(f.ctx, sid, f.proof(sid, id, "primary"), "backup"))
-	f.outage = true
-	f.now = f.now.Add(time.Second)
-	f.ok(teststore.Sweep(f.ctx, f.s, f))
-	f.outage = false
+	retry := f.failMail()
 	f.ok(f.s.RequestLink(f.ctx, "email", "new@example.org", sid, f.proof(sid, id, "primary")))
 	f.verify(f.delivered("email"))
 	f.delivered("changed")
 	count := len(f.mail)
-	f.now = f.now.Add(f.s.RetryInterval)
+	for _, ref := range retry {
+		f.ok(f.s.RunJob(f.ctx, ref, f))
+	}
 	f.sweep()
 	if len(f.mail) != count {
 		t.Fatal("retried security notice to the previous address")

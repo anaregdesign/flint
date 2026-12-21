@@ -7,8 +7,30 @@ import (
 	"github.com/anaregdesign/flint/core/identity"
 )
 
-// Sweep advances small test fixtures synchronously, replacing the transport
-// only. The actual job and cleanup decisions are the production paths.
+// Admit simulates a confirmed publication in a synchronous fixture. Save
+// the receipt once. Additional attempts require explicit redelivery.
+func Admit(ctx context.Context, s *identity.Service, key string) (identity.JobRef, error) {
+	tx := s.Begin(ctx)
+	j, ref, save, err := s.InspectJob(tx, key)
+	if err != nil || j == nil {
+		return identity.JobRef{}, err
+	}
+	if j.PublishState == identity.PublishPending {
+		j.FirstPublish = s.Now().UTC()
+		j.PublishState = identity.PublishAccepted
+		j.Publication = identity.Random()
+		if err := save(ref.Deadline); err != nil {
+			return identity.JobRef{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return identity.JobRef{}, err
+		}
+	}
+	ref.DeliveryID, ref.PublicationID, ref.Attempt = identity.Random(), j.Publication, 1
+	return ref, nil
+}
+
+// Sweep synchronously delivers newly discovered work in small fixtures.
 func Sweep(ctx context.Context, s *identity.Service, sender identity.Sender) error {
 	now := s.Now()
 	keys, err := s.Store.Expired(ctx, now, 128)
@@ -19,41 +41,17 @@ func Sweep(ctx context.Context, s *identity.Service, sender identity.Sender) err
 		kind, _, _ := strings.Cut(key, "-")
 		switch kind {
 		case "event", "mail", "purge", "termspurge":
+			ref, err := Admit(ctx, s, key)
+			if err != nil {
+				return err
+			}
+			if ref.Key != "" && !now.Before(ref.DueAt) {
+				if err := s.RunJob(ctx, ref, sender); err != nil {
+					return err
+				}
+			}
 		default:
 			if err := s.Cleanup(ctx, key, now); err != nil {
-				return err
-			}
-			continue
-		}
-		tx := s.Begin(ctx)
-		j, ref, save, err := s.InspectJob(tx, key)
-		if err != nil {
-			return err
-		}
-		if j == nil {
-			continue
-		}
-		if j.Lease != "" {
-			if now.Before(j.LeaseUntil) {
-				continue
-			}
-			due := j.ClaimedAt.Add(s.RetryInterval)
-			if due.Before(now) {
-				due = now
-			}
-			if err := j.Reschedule(due); err != nil {
-				return err
-			}
-			if err := save(now); err != nil {
-				return err
-			}
-			if err := tx.Commit(); err != nil {
-				return err
-			}
-			ref.DueAt, ref.Generation = j.DueAt, j.Generation
-		}
-		if !now.Before(ref.DueAt) {
-			if err := s.RunJob(ctx, ref, sender); err != nil {
 				return err
 			}
 		}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/core/teststore"
 	"github.com/anaregdesign/flint/server/internal/httpserver"
 )
 
@@ -159,8 +160,39 @@ func TestConsoleBoundary(t *testing.T) {
 	}
 	expect(request("/api/account", admin, "", 200), identity.AccountRef(adminID))
 	expect(request(clients, admin, "", 200), "journal", "browser")
-	expect(request(read, admin, overview, 200), `"enabled_clients":1`, `"flashlight_ready":true`)
-	expect(request(read, admin, `{"view":"system"}`, 200), `"smtp_status":"unknown"`, `"rp_id":"localhost"`)
+	check(s.RequestLink(t.Context(), "signup", "private-recipient@example.org", "", ""))
+	const mail = `{"view":"mail"}`
+	request(read, user, mail, 403)
+	pending := request(read, admin, mail, 200)
+	expect(pending, `"topic":"mail.auth"`, `"publication_state":"pending"`, `"purpose":"signup"`, `"deadline":`)
+	keys, err := s.Store.Expired(t.Context(), s.Now().Add(time.Second), 128)
+	check(err)
+	var mailRef identity.JobRef
+	for _, key := range keys {
+		if strings.HasPrefix(key, "mail-") {
+			mailRef, err = teststore.Admit(t.Context(), s, key)
+			check(err)
+			break
+		}
+	}
+	if mailRef.PublicationID == "" || strings.Contains(pending, "publication_id") {
+		t.Fatal("invalid admission fixture or premature publication ID")
+	}
+	rows := request(read, admin, mail, 200)
+	expect(rows, `"publication_state":"accepted"`, `"publication_id":"`+mailRef.PublicationID+`"`)
+	request(change, admin, fmt.Sprintf(`{"action":"retry-mail","id":%q,"proof":%q}`, mailRef.Key, proof), 400)
+	if request(read, admin, mail, 200) != rows {
+		t.Fatal("rejected manual retry changed mail")
+	}
+	stats := request(read, admin, overview, 200)
+	expect(stats, `"enabled_clients":1`, `"flashlight_ready":true`, `"mail_pending":1`)
+	system := request(read, admin, `{"view":"system"}`, 200)
+	expect(system, `"smtp_status":"unknown"`, `"rp_id":"localhost"`)
+	for _, forbidden := range []string{"private-recipient", "retry_interval", "mail_failed", "oldest_due_seconds", "retryable", "next_attempt", "attempts", mailRef.Key, mailRef.DeliveryID} {
+		if strings.Contains(pending+rows+stats+system, forbidden) {
+			t.Fatalf("mail inspection disclosed %s", forbidden)
+		}
+	}
 	worker := s.Begin(t.Context())
 	last := identity.SMTPObservation{History: s.History, At: s.Now().UTC(), OK: false}
 	check(worker.Create("smtp-observation", last, time.Time{}))

@@ -56,7 +56,7 @@ func run() error {
 		Store: sealed, Issuer: c.Issuer, History: c.History, Now: time.Now,
 		DefaultDisplayName: c.RPName, DefaultSMTP: sender.Defaults(),
 		IDTokenTTL: c.IDTokenTTL, InvitationOnly: c.InvitationOnly,
-		ReceiptTTL: c.ReceiptTTL, NotificationTTL: c.NotificationTTL, RetryInterval: c.RetryInterval,
+		ReceiptTTL: c.ReceiptTTL, NotificationTTL: c.NotificationTTL,
 	}
 	if err := s.OpenReplica(setup); err != nil {
 		return errors.New("issuer or history check failed")

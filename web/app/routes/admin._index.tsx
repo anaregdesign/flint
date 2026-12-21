@@ -22,7 +22,6 @@ export default function Overview({ loaderData, actionData }: Route.ComponentProp
     ["Active users", data.active, "users"], ["Suspended users", data.suspended, "users"],
     ["Active sessions", data.sessions, "users"], ["Registered clients", data.clients, "clients"],
     ["Enabled clients", data.enabled, "clients"], ["Pending mail", data.pending, "mail"],
-    ["Failed deliveries", data.failed, "mail"], ["Longest delay (seconds)", data.delay, "mail"],
   ] as const;
   const counters = [
     ["Successful sign-ins", data.success], ["Failed sign-ins", data.failure],

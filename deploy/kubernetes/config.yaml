@@ -32,7 +32,6 @@ data:
   FLINT_SMTP_FROM: "no-reply@example.org"
   FLINT_SMTP_USER: "flint"
   FLINT_NOTIFICATION_TTL: "24h"
-  FLINT_RETRY_INTERVAL: "30s"
 ---
 apiVersion: v1
 kind: ConfigMap

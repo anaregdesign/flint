@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -252,15 +251,6 @@ func (a *Admin) Change(c AdminCommand) error {
 	tx, s := a.tx, a.tx.s
 	if a.staff != "" {
 		return ErrForbidden
-	}
-	if c.Action == "retry-mail" {
-		if !strings.HasPrefix(c.ID, "mail-") || c.Account != "" || c.ClientID != "" {
-			return ErrInvalid
-		}
-		if err := s.RetryMail(tx, c.ID); err != nil {
-			return err
-		}
-		return tx.Audit(a.actor, c.ID, c.Action)
 	}
 	if c.Account == a.actor {
 		a.resolved = a.actor

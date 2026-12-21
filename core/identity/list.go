@@ -58,23 +58,21 @@ type AdminSession struct {
 	Current      bool      `json:"current"`
 }
 
+// AdminMessage projects only application metadata and Whistle admission
+// evidence. The publication ID is an opaque correlation value, never a URL.
 type AdminMessage struct {
-	ID          string    `json:"id"`
-	Purpose     string    `json:"purpose"`
-	Attempts    int       `json:"attempts"`
-	Failed      bool      `json:"failed"`
-	Retryable   bool      `json:"retryable"`
-	NextAttempt time.Time `json:"next_attempt"`
-	Deadline    time.Time `json:"deadline"`
+	Purpose          string    `json:"purpose"`
+	Topic            string    `json:"topic"`
+	Deadline         time.Time `json:"deadline"`
+	PublicationState string    `json:"publication_state"`
+	PublicationID    string    `json:"publication_id,omitempty"`
 }
 
 type Dashboard struct {
-	ActiveUsers      int   `json:"active_users"`
-	SuspendedUsers   int   `json:"suspended_users"`
-	ActiveSessions   int   `json:"active_sessions"`
-	MailPending      int   `json:"mail_pending"`
-	MailFailed       int   `json:"mail_failed"`
-	OldestDueSeconds int64 `json:"oldest_due_seconds"`
+	ActiveUsers    int `json:"active_users"`
+	SuspendedUsers int `json:"suspended_users"`
+	ActiveSessions int `json:"active_sessions"`
+	MailPending    int `json:"mail_pending"`
 }
 
 type inventoryCursor struct {
@@ -98,8 +96,8 @@ func (s *Service) cursorCipher() (cipher.AEAD, error) {
 
 const maxCursorBytes = 8192
 
-// inventory visits at most 20 candidates, or 10 when every candidate may
-// need a separate account guard. Unrelated IDs never trigger a payload read.
+// Each mail candidate may need a separate account and link guard. At most
+// seven candidates leave room for nine other guards in a 32-key transaction.
 func (s *Service) inventory(tx *Tx, view string, f AdminFilter, visit func(string, *Dashboard) error) (Dashboard, string, error) {
 	var empty Dashboard
 	if f.ActorID == "" || f.Limit < 0 || f.Limit > 20 || len(f.Cursor) > maxCursorBytes {
@@ -113,8 +111,8 @@ func (s *Service) inventory(tx *Tx, view string, f AdminFilter, visit func(strin
 		f.Limit = 20
 	}
 	remaining := f.Limit
-	if view == "dashboard" {
-		remaining = min(10, remaining)
+	if view == "dashboard" || view == "mail" {
+		remaining = min(7, remaining)
 	}
 	raw := f.Cursor
 	f.Cursor = ""
@@ -284,20 +282,31 @@ func (s *Service) AdminAudit(tx *Tx, f AdminFilter) ([]AuditEvent, string, error
 }
 
 func (s *Service) mailRow(tx *Tx, key string) (AdminMessage, bool, error) {
-	var m queuedMessage
-	found, err := tx.Get(key, &m)
-	if err != nil || !found || m.History != s.History || !s.Now().Before(m.Deadline) {
+	// A read may never drive reconciliation or dispose of obsolete mail.
+	r, err := tx.jobRecord(key)
+	if err != nil || r == nil {
 		return AdminMessage{}, false, err
 	}
-	tx.Before(m.Deadline)
-	if m.JobHistory != s.History || m.Generation == 0 || m.DueAt.IsZero() {
+	m, ok := r.body.(*queuedMessage)
+	if !ok || !r.valid(m.History) {
 		return AdminMessage{}, false, ErrUnavailable
 	}
-	next := m.DueAt
-	if m.Lease != "" {
-		next = m.ClaimedAt.Add(s.RetryInterval)
+	// An internally consistent row from another history is ineligible.
+	if eligible, err := s.deliverable(tx, m.Message); err != nil || !eligible {
+		return AdminMessage{}, false, err
 	}
-	return AdminMessage{key, m.Purpose, m.Attempts, m.Failed && m.Lease == "", m.canRetry(s.Now()), next, m.Deadline}, true, nil
+	row := AdminMessage{Purpose: m.Purpose, Topic: "mail.notification", Deadline: m.Deadline,
+		PublicationState: string(m.PublishState)}
+	if m.Token != "" {
+		row.Topic = "mail.auth"
+	}
+	switch m.PublishState {
+	case PublishPending:
+		row.PublicationState = "pending"
+	case PublishAccepted:
+		row.PublicationID = m.Publication
+	}
+	return row, true, nil
 }
 
 func (s *Service) AdminMail(tx *Tx, f AdminFilter) ([]AdminMessage, string, error) {
@@ -335,13 +344,9 @@ func (s *Service) AdminDashboard(tx *Tx, f AdminFilter) (Dashboard, string, erro
 			}
 			return err
 		default:
-			row, found, err := s.mailRow(tx, key)
+			_, found, err := s.mailRow(tx, key)
 			if found {
 				d.MailPending++
-				if row.Failed {
-					d.MailFailed++
-				}
-				d.OldestDueSeconds = max(d.OldestDueSeconds, int64(s.Now().Sub(row.NextAttempt)/time.Second))
 			}
 			return err
 		}

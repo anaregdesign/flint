@@ -26,7 +26,7 @@ type Runtime struct {
 	FlashlightURL, FlashlightDatabase, CAFile, CertFile, KeyFile string
 	ClientsFile, KeysFile                                        string
 	DataKey                                                      []byte
-	IDTokenTTL, ReceiptTTL, NotificationTTL, RetryInterval       time.Duration
+	IDTokenTTL, ReceiptTTL, NotificationTTL                      time.Duration
 	InvitationOnly                                               bool
 	SMTPAddr, From, User, Password, SMTPCA                       string
 }
@@ -162,10 +162,6 @@ func Replica(args []string, lookup Lookup) (Runtime, error) {
 		return Runtime{}, err
 	}
 	c.NotificationTTL, err = Duration("FLINT_NOTIFICATION_TTL", lookup)
-	if err != nil {
-		return Runtime{}, err
-	}
-	c.RetryInterval, err = Duration("FLINT_RETRY_INTERVAL", lookup)
 	if err != nil {
 		return Runtime{}, err
 	}

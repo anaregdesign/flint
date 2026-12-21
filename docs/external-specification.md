@@ -143,7 +143,7 @@ The reference is [Flashlight Server v0.12.0](https://github.com/anaregdesign/fla
 - Every authorized Document client can access every database registered on that endpoint. Share only among mutually trusted clients. Use private [mTLS](https://github.com/anaregdesign/flashlight/blob/bbc61faee850b33a4a06c9d82eab8014030e469b/docs/mutual-tls.md), validate the server CA and hostname, and authorize exact client URI SANs for the Document role. Keep service certificates, Hitch coordinator credentials and OIDC signing keys separate.
 - Encode document keys unambiguously within Flashlight's size and character limits. Use opaque keys for private data and digests for bearer secrets. Check stored bindings on lookup. Treat collisions as conflicts. Never put raw bearer secrets in logs, key names or operation receipts.
 - Use a single-key `BatchGet` for point reads. Only an explicit missing result for the requested key establishes absence. A top-level `NOT_FOUND` can mean the database is unregistered. Fail closed on an RPC error or malformed result. Separate reads may observe different commits. For a decision involving multiple mutable records, validate **all** dependencies in one guarded `Apply`, including read-only checks. No authorization decision depends on scans, projections or `Count`.
-- Check expiry in Flint immediately before each submission and at each use. Require `now < expiry` on a trusted clock. This is a decision-time check. Flashlight provides no commit-time expiry predicate. Reject a stale result at use even if a write completed after its deadline. A background `Query` with a fixed exclusive upper cutoff only discovers cleanup candidates. Follow every nonempty continuation token, repeat sweeps, and delete only expired, disposable versions with `sdk.UpdatedAt`. Never delete permanent reservations as cleanup.
+- Check expiry in Flint immediately before each submission and at each use. Require `now < expiry` on a trusted clock. This is a decision-time check. Flashlight provides no commit-time expiry predicate. Reject a stale result at use even if a write completed after its deadline. A background `Query` with a fixed exclusive upper cutoff only discovers candidates for cleanup and [outbox admission](worker.md#job-and-outbox). Follow every nonempty continuation token, repeat sweeps, and delete only expired, disposable versions with `sdk.UpdatedAt`. Never delete permanent reservations as cleanup.
 
 ### Atomic changes
 
@@ -227,6 +227,8 @@ The following release tests apply together with the administrative qualification
 ## Implementation constraints
 
 Follow the [repository architecture](architecture.md). Use three Go modules, Core, Server and Worker, and one Web application. The [stateless replicas and Push contract](worker.md) governs initialization, delivery and recovery. Use the designated Web application skill, Bun and [react-router-clean-architecture](https://github.com/anaregdesign/react-router-clean-architecture) for the Web UI. Package the Server and static UI together. Ship Worker as an independent image.
+
+[Issue #67](https://github.com/anaregdesign/flint/issues/67) delegates delivery to Whistle under [D1–D4](worker.md#job-and-outbox). A confirmed transient failure still rejects the Push. Only durable completion, progress, retirement or verified obsolescence permits acknowledgement. A lost claim reply grants no permission to send.
 
 ### Runtime configuration
 

@@ -28,7 +28,7 @@ start the Job while another process is writing.
 | `flint-issuer-keys-v1` | `flashlight-ca.pem`, `flashlight-cert.pem`, `flashlight-key.pem` for Flashlight mTLS, `clients.json`, `signing-keys.json` and `data-key` |
 | `flint-server-keys-v1` | Issuer `tls.crt` and `tls.key`, `operator-token` and `metrics-token` |
 | `flint-worker-keys-v1` | Separate Worker `tls.crt` and `tls.key` for its internal DNS name, `smtp-password` and `whistle-ca.pem` |
-| `flint-whistle-keys-v1` | Eight distinct bearer files, one `.publish` and one `.push` for each of `reconcile`, `mail`, `events` and `purge` |
+| `flint-whistle-keys-v1` | Ten distinct bearer files, one `.publish` and one `.push` for each of `reconcile`, `mail.auth`, `mail.notification`, `events` and `purge` |
 
 Generate independent 32-byte secrets encoded as unpadded base64url for
 `data-key`, `operator-token` and `metrics-token`. Store a protected copy of the
@@ -40,9 +40,29 @@ Configure Whistle with the same per-route credentials and trust the Worker
 certificate chain. For each route `NAME`, bind Topic `flint.NAME` to
 Subscription `flint.NAME.worker` with a dedicated redrive topic. Push to
 `https://flint-worker.<namespace>.svc/push/NAME` with a 20-second timeout.
-Set `tick_interval` on `flint.reconcile` only. See the
-[local example](../../scripts/local-whistle.sh) for the route layout. Keep
-operator credentials outside the Worker.
+Set `tick_interval` on `flint.reconcile` only. Keep operator credentials
+outside both Flint Deployments.
+
+The [local example](../../scripts/local-whistle.sh) uses the following
+Whistle settings. Provision equal partition counts on each source and
+its private redrive topic. Each subscription doubles the base delay up to
+the cap and enables jitter. Attempts include the initial delivery in each
+cycle. A retry holds its partition head, so separating authentication
+links from other notifications keeps one queue from blocking the other.
+
+| Route | Partitions per topic | `max_in_flight` | Attempts | Initial delay | Cap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `reconcile` | 1 | 1 | 5 | 1s | 8s |
+| `mail.auth` | 4 | 4 | 6 | 1s | 15s |
+| `mail.notification` | 2 | 2 | 8 | 2s | 60s |
+| `events` | 2 | 2 | 10 | 5s | 5m |
+| `purge` | 2 | 2 | 12 | 5s | 10m |
+
+Size these limits for the relay and downstream services. Monitor Whistle
+backlog, retry delays and dead letters per subscription. Redrive eligible
+mail and events before their original expiry. Purges have no expiry.
+Investigate and redrive failed purges until complete. Never grant Discard
+on the purge subscription.
 
 ## Initialize and start
 
@@ -59,6 +79,9 @@ kubectl --namespace "$NAMESPACE" apply --dry-run=server \
 
 For an existing issuer, pause Push reservations, drain in-flight attempts
 and stop **all** writers including any old Server and Worker replicas.
+The [v2 job format](../../docs/worker.md#job-and-outbox) requires fresh
+storage and topics. A rolling upgrade from v1 with an existing queue is
+unsupported. Resolve outstanding deletion obligations before cutover.
 Follow the [initialization or restore procedure](../../docs/operations.md) before
 running the Job. Reconcile restore evidence in isolation and set the previous
 history and optional checkpoint only on the Job.

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/anaregdesign/flint/core/identity"
-	"github.com/anaregdesign/flint/core/teststore"
 )
 
 type receiver struct {
@@ -43,13 +42,27 @@ func TestLifecycleOutbox(t *testing.T) {
 	f.operator("suspend", id)
 	f.sweep() // fan-out
 	f.now = f.now.Add(time.Second)
-	if teststore.Sweep(f.ctx, f.s, f) != nil || len(r.received) != 1 || !r.received[0].Logout {
+	var retry identity.JobRef
+	for _, key := range f.jobKeys("event") {
+		tx := f.s.Begin(f.ctx)
+		j, _, _, err := f.s.InspectJob(tx, key)
+		f.ok(err)
+		if j == nil {
+			continue
+		}
+		retry = f.admit(key)
+		if err := f.s.RunJob(f.ctx, retry, nil); !errors.Is(err, identity.ErrUnavailable) {
+			t.Fatal("failed event acknowledged", err)
+		}
+	}
+	if len(r.received) != 1 || !r.received[0].Logout {
 		t.Fatal("expected first delivery to fail")
 	}
 	r.failed = false
 	f.sweep()
-	f.now = f.now.Add(f.s.RetryInterval)
-	f.sweep()
+	retry.DeliveryID = identity.Random()
+	retry.Attempt++
+	f.ok(f.s.RunJob(f.ctx, retry, nil))
 	if len(r.received) != 3 || r.received[0].ID != r.received[2].ID || r.received[1].Logout || r.received[1].Kind != "account.suspended" {
 		t.Fatal("missing event, retry or stable identifier")
 	}

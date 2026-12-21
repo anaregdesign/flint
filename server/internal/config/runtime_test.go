@@ -69,7 +69,7 @@ func runtimeEnv(t *testing.T) map[string]string {
 		"FLINT_ACCESS_TOKEN_TTL": "12m", "FLINT_LINK_TTL": "15m", "FLINT_GRANT_TTL": "6m",
 		"FLINT_CHALLENGE_TTL": "3m", "FLINT_PROOF_TTL": "2m", "FLINT_AUDIT_TTL": "168h",
 		"FLINT_RECEIPT_TTL": "1m", "FLINT_NOTIFICATION_TTL": "24h",
-		"FLINT_RETRY_INTERVAL": "30s", "FLINT_RATE_WINDOW": "1m", "FLINT_RATE_LIMIT": "30", "FLINT_MAX_KEYS": "8",
+		"FLINT_RATE_WINDOW": "1m", "FLINT_RATE_LIMIT": "30", "FLINT_MAX_KEYS": "8",
 	}
 }
 
@@ -101,7 +101,7 @@ func TestLoadRuntime(t *testing.T) {
 	if got.CodeTTL != time.Minute || got.FlowTTL != 10*time.Minute || got.IDTokenTTL != 5*time.Minute ||
 		got.AccessTokenTTL != 12*time.Minute || got.LinkTTL != 15*time.Minute || got.GrantTTL != 6*time.Minute ||
 		got.ChallengeTTL != 3*time.Minute || got.ProofTTL != 2*time.Minute || got.AuditTTL != 168*time.Hour ||
-		got.ReceiptTTL != time.Minute || got.NotificationTTL != 24*time.Hour || got.RetryInterval != 30*time.Second ||
+		got.ReceiptTTL != time.Minute || got.NotificationTTL != 24*time.Hour ||
 		got.RateWindow != time.Minute || got.RateLimit != 30 || got.MaxKeys != 8 {
 		t.Fatal("unexpected runtime limits")
 	}

@@ -16,7 +16,7 @@ func Work(ctx context.Context, end time.Time) (context.Context, context.CancelFu
 		end = d
 	}
 	stop := end.Add(-4 * time.Second)
-	if time.Until(stop) < time.Second {
+	if time.Until(stop) <= time.Second {
 		return nil, nil, context.DeadlineExceeded
 	}
 	work, cancel := context.WithDeadline(ctx, stop)

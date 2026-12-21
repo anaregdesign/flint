@@ -41,7 +41,7 @@ func wire(t *testing.T, d *pb.Delivery) []byte {
 }
 
 func decodeCases(t *testing.T, check func(*testing.T, []byte, bool)) {
-	msg := &pb.Message{Topic: "flint.mail", Id: "test", Data: []byte("ok")}
+	msg := &pb.Message{Topic: "flint.mail.auth", Id: "test", Data: []byte("ok")}
 	d := envelope(msg)
 	raw := wire(t, d)
 	t.Run("normal", func(t *testing.T) { check(t, raw, true) })

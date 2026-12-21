@@ -20,7 +20,6 @@ type fakeBroker struct {
 	expected *pb.Message
 	token    string
 	fail     connect.Code
-	state    pb.State
 }
 
 func (b *fakeBroker) check(h http.Header) error {
@@ -51,17 +50,6 @@ func (b *fakeBroker) LookupPublish(_ context.Context, r *connect.Request[pb.Look
 	}
 	return connect.NewResponse(&pb.PublishResponse{Topic: b.expected.Topic, Id: b.expected.Id, PublicationId: "pub1", Duplicate: true}), nil
 }
-func (b *fakeBroker) GetEvent(_ context.Context, r *connect.Request[pb.GetEventRequest]) (*connect.Response[pb.GetEventResponse], error) {
-	if r.Msg.GetPublicationId() != "pub1" {
-		b.t.Error("wrong publication lookup")
-	}
-	if err := b.check(r.Header()); err != nil {
-		return nil, err
-	}
-	m := b.expected
-	return connect.NewResponse(&pb.GetEventResponse{Topic: m.Topic, Id: m.Id, PublicationId: "pub1", NotBefore: m.NotBefore, ExpiresAt: m.ExpiresAt,
-		Subscriptions: []*pb.SubscriptionStatus{{Subscription: m.Topic + ".worker", State: b.state}}}), nil
-}
 
 func (b *fakeBroker) start() *Client {
 	_, handler := rpc.NewWhistleServiceHandler(b)
@@ -70,7 +58,7 @@ func (b *fakeBroker) start() *Client {
 	return client(server.URL)
 }
 
-func TestPublishLookupStatus(t *testing.T) {
+func TestPublishLookup(t *testing.T) {
 	ref := job("event")
 	m, err := client("").message(ref)
 	if err != nil {
@@ -86,34 +74,13 @@ func TestPublishLookupStatus(t *testing.T) {
 	if id, err := c.Lookup(ctx, ref); id != "pub1" || err != nil {
 		t.Fatalf("lookup %s %v", id, err)
 	}
-	for state, want := range map[pb.State]identity.DeliveryStatus{
-		pb.State_STATE_AWAITING_RELAY: identity.DeliveryPending,
-		pb.State_STATE_SCHEDULED:      identity.DeliveryPending,
-		pb.State_STATE_READY:          identity.DeliveryPending,
-		pb.State_STATE_ACTIVE:         identity.DeliveryPending,
-		pb.State_STATE_RETRY_WAITING:  identity.DeliveryPending,
-		pb.State_STATE_REDRIVE_QUEUED: identity.DeliveryPending,
-		pb.State_STATE_ACKNOWLEDGED:   identity.DeliveryDone,
-		pb.State_STATE_DEAD_LETTERED:  identity.DeliveryDead,
-		pb.State_STATE_TTL_EXPIRED:    identity.DeliveryGone,
-		pb.State_STATE_EXPIRED:        identity.DeliveryGone,
-		pb.State_STATE_CANCELED:       identity.DeliveryGone,
-		pb.State_STATE_DISCARDED:      identity.DeliveryGone,
-	} {
-		t.Run(state.String(), func(t *testing.T) {
-			c := (&fakeBroker{t: t, expected: m, token: "events-publish", state: state}).start()
-			if got, err := c.Status(ctx, ref, "pub1"); got != want || err != nil {
-				t.Fatalf("status %v, %v", got, err)
-			}
-		})
-	}
 }
 
 func TestRejectUnknownPublication(t *testing.T) {
 	ref := job("event")
 	m, _ := client("").message(ref)
 	broker := func(code connect.Code) *Client {
-		return (&fakeBroker{t: t, expected: m, token: "events-publish", fail: code, state: pb.State_STATE_ACKNOWLEDGED}).start()
+		return (&fakeBroker{t: t, expected: m, token: "events-publish", fail: code}).start()
 	}
 	ctx := t.Context()
 	if _, err := broker(connect.CodeAlreadyExists).Publish(ctx, ref); err != identity.ErrInvalid {
@@ -123,19 +90,9 @@ func TestRejectUnknownPublication(t *testing.T) {
 	if id, err := missing.Lookup(ctx, ref); id != "" || err != nil {
 		t.Fatalf("missing %s %v", id, err)
 	}
-	if got, err := missing.Status(ctx, ref, "pub1"); got != identity.DeliveryGone || err != nil {
-		t.Fatal("missing event")
-	}
 	unavailable := broker(connect.CodeUnavailable)
 	if _, err := unavailable.Lookup(ctx, ref); err != identity.ErrUnavailable {
 		t.Fatal("uncertain admission treated as absent")
-	}
-	if _, err := unavailable.Status(ctx, ref, "pub1"); err != identity.ErrUnavailable {
-		t.Fatal("uncertain state treated as absent")
-	}
-	ref.Generation++
-	if _, err := broker(0).Status(ctx, ref, "pub1"); err != identity.ErrInvalid {
-		t.Fatal("mismatched event")
 	}
 }
 
@@ -169,6 +126,9 @@ func TestReconciliationCheckpointHints(t *testing.T) {
 		edit(m)
 		serve(t, h, request(t, reconcile, envelope(m)), 400)
 	}
+	old := proto.CloneOf(next)
+	old.Type = "flint.continue.v1"
+	serve(t, h, request(t, reconcile, envelope(old)), 400)
 	next.Id = "forged"
 	serve(t, h, request(t, reconcile, envelope(next)), 400)
 }

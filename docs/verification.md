@@ -109,7 +109,7 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 | Administrative reads require a current active administrator. Changes consume correctly bound evidence once. Role changes preserve ID and keys and invalidate old authority | `Administration.current_administrator`, `Administration.fresh_proof`, `Administration.no_reuse`, `Administration.role_boundary` |
 | Committed role changes also guard the roster version and preserve positive active membership. Removing a suspended account leaves the count unchanged | `Administration.role_and_roster`, `Administration.suspended_removal` |
 | [Inventory](admin-storage.md) binds a cursor to the authorized viewer, session and scope. Guard counts fit the operation budget. A stale guarded page rejects. Filtering distributes over a stable partition | `AdminStorage.resume_bound`, `AdminStorage.guard_budget`, `AdminStorage.stale_page`, `AdminStorage.filtered_partition` |
-| Census composition, existing administrator setup exclusion, live session conditions, stale delivery failure exclusion and guarded one-use retry | `AdminStorage.census_append`, `AdminStorage.enrolled_blocks_bootstrap`, `AdminStorage.session_authority`, `AdminStorage.superseded_failure`, `AdminStorage.retry_once`, `AdminStorage.retry_transport_fence` |
+| D4. Census, current session authority, guarded mail page bound, eligible inventory and accepted-only publication reference. | `AdminStorage.census_append`, `AdminStorage.enrolled_blocks_bootstrap`, `AdminStorage.session_authority`, `AdminStorage.mail_budget_boundary`, `AdminStorage.mail_visibility`, `AdminStorage.publication_evidence`, `AdminStorage.mail_redaction`, `AdminStorage.mail_examples` |
 | [Client creation and edits](client-administration.md) require current authority, exact version on changes, approval and immutable ownership | `ClientAdmin.create_admission`, `ClientAdmin.guarded_change`, `ClientAdmin.edit_approval` |
 | A self-service creation uses a validated callback, the session account and a fresh Basic secret within registration and byte limits. Even after arbitrary changes, it has only `openid` and no extensions | `ClientAdmin.self_admission`, `ClientAdmin.self_history` |
 | Other owners cannot view or act on an app. Only the enabled app's owner may rotate its secret. Operators may revoke or disable and require active ownership to re-enable. Owner deactivation disables owned registrations | `ClientAdmin.owner_isolation`, `ClientAdmin.self_actions`, `ClientAdmin.self_moderation`, `ClientAdmin.owner_deactivation` |
@@ -151,7 +151,7 @@ The roster proof assumes correct classification of each guarded account transiti
 
 [SMTP tests](../worker/internal/mail/transport_test.go) check STARTTLS and implicit TLS, PLAIN and LOGIN, client certificates, server trust, version floors, sender snapshots and private endpoint restrictions. [PEM tests](../core/smtptls/pem_test.go) use ephemeral certificates to check key matching, usage, expiry and rejection of malformed uploads.
 
-[Issue #43](https://github.com/anaregdesign/flint/issues/43) models normalized fields, validated PEM inputs and typed credential actions in Lean. A fresh revision models an independently generated nonce. The guarded save represents one committed transaction. The transport model takes certificate verification, client certificate presentation, negotiated mode and TLS level, and advertised mechanisms as inputs. Test the actual AUTH exchange separately. Test input validation, version encoding, encryption at rest, secret redaction in HTTP responses and logs, network destination checks, actual TLS handshakes, and the attachment of transport settings at lease time separately. Snapshot proofs apply to newly enqueued messages. Legacy message decoding is an implementation check.
+[Issue #43](https://github.com/anaregdesign/flint/issues/43) models normalized fields, validated PEM inputs and typed credential actions in Lean. A fresh revision models an independently generated nonce. The guarded save represents one committed transaction. The transport model takes certificate verification, client certificate presentation, negotiated mode and TLS level, and advertised mechanisms as inputs. Test the actual AUTH exchange separately. Test input validation, version encoding, encryption at rest, secret redaction in HTTP responses and logs, network destination checks, actual TLS handshakes, and the attachment of transport settings at claim time separately. The Worker rejects missing snapshots. Test that boundary in the SMTP adapter.
 
 ### [Shared issuer](shared-issuer.md) · [SharedIssuer.lean](../formal/Flint/SharedIssuer.lean) and [Admission.lean](../formal/Flint/Admission.lean)
 
@@ -243,7 +243,7 @@ The model assumes an authentic session, validated role and proof inputs, accurat
 - **Connections and personal security** · [OIDC tests](../core/oidc/connections_test.go) cover first-party consent, withdrawal, reconnection, stale authority, unversioned tokens and browser binding. [Session and key tests](../core/identity/security_test.go) and [HTTP tests](../server/internal/httpserver/self_test.go) exercise session pages, proof binding, locked recovery, notifications and revocation. [Browser journeys](../web/e2e/integrated.spec.ts) cover passkeys, protection, sessions and app disconnect with the running issuer.
 - **Operational boundaries** · [Admission tests](../core/identity/admission_test.go) exercise pause, contention, cooldown, independent budgets and ambiguous commits. [Format rejection](../core/identity/upgrade_test.go) and [restore](../core/identity/restore_test.go) use an in-memory store. Restore assumes complete independent evidence and tests reconciliation of selected changes. Real backup custody, evidence completeness, cluster isolation and storage recovery are operator checks.
 - **Go** · [Configuration](../server/internal/config/runtime_test.go), [lifecycle](../core/identity/lifecycle_test.go), [transactions](../core/identity/store_test.go), [HTTP boundary](../server/internal/httpserver/server_test.go) and [OIDC](../core/oidc/server_test.go) Fake clocks, isolated state and injected uncertain outcomes cover exact expiry, contention, history fencing, revocation and key policy.
-- **Administration** · [Issue #23](https://github.com/anaregdesign/flint/issues/23) covers [activation and role races](../core/identity/administration_test.go), [inventory and retry](../core/identity/list_test.go), [HTTP disclosure and language negotiation](../server/internal/httpserver/admin_test.go), [client policy and revocation](../core/oidc/admin_test.go) and [localized MIME content](../worker/internal/mail/mail_test.go).
+- **Administration** · [Issue #23](https://github.com/anaregdesign/flint/issues/23) covers [activation and role races](../core/identity/administration_test.go), [inventory and mail visibility](../core/identity/list_test.go), [HTTP disclosure and language negotiation](../server/internal/httpserver/admin_test.go), [client policy and revocation](../core/oidc/admin_test.go) and [localized MIME content](../worker/internal/mail/mail_test.go).
 - **Profile and delivery settings** · [Profile tests](../core/identity/lifecycle_test.go) and [client and token tests](../core/oidc/admin_test.go) check permitted claim names. [Mail settings tests](../core/identity/smtp_test.go) check rejected writes, password rotation, redaction and sender snapshots across transport changes.
 - **Browser** · [Playwright](../web/README.md#browser-checks) exercises the deployed bundle, including narrow layouts, and a real Go issuer with Chromium WebAuthn, PKCE, token verification and UserInfo. The [integrated tests](../web/e2e/integrated.spec.ts) exercise Japanese setup, language switching, denial of ordinary users and fresh administrator proofs for account and client changes. Virtual authenticator, test mailbox and in-memory Store. A narrow viewport does not qualify a mobile browser.
 - **Appearance** · [Settings tests](../core/identity/appearance_test.go) cover defaults, validation and guarded updates. [Concurrent saves](../server/integration/settings_test.go) exercise two replicas. Browser tests cover the preview, theme selection, reload and signing in with a pre-existing passkey. The image check compares the service name with the mail sender and the WebAuthn registration options.
@@ -277,33 +277,67 @@ Repeat the [pre-launch checks](operations.md#before-launch) with the chosen oper
 | Safety property | Lean theorems |
 | --- | --- |
 | Ordinary startup is read-only. Initialization requires completion evidence. Deployment changes fence stale replicas. | `Replicas.startup_iff`, `Replicas.startup_read_only`, `Replicas.restore_requires_evidence`, `Replicas.interrupted_init`, `Replicas.finish_requires_all`, `Replicas.initializer_fenced`, `Replicas.initialized_replicas`, `Replicas.trace_preserves_fences`, `Replicas.stale_writer_trace` |
-| Only a confirmed, live attempt can start I/O. Generation, lease, role, expiry and terminal checks across traces. | `Jobs.claim_guard`, `Jobs.unknown_claim`, `Jobs.lease_bound`, `Jobs.leased_generation_immutable`, `Jobs.stale_completion`, `Jobs.recovery`, `Jobs.retry_bound`, `Jobs.cancel_fences`, `Jobs.trace_safe`, `Jobs.old_generation`, `Jobs.expired_never_sends` |
-| Late admission replies cannot recreate or alter a claimed job. Fixed dedup boundary and guarded continuation, including empty pages. | `Outbox.no_resurrection`, `Outbox.stale_reply`, `Outbox.receipt_stable`, `Outbox.publish_fence`, `Outbox.exact_boundary`, `Outbox.no_early_recovery`, `Outbox.competing_progress`, `Outbox.no_skipped_suffix`, `Outbox.empty_page`, `Outbox.finish_walk`, `Outbox.claim_wins`, `Outbox.recovery_fence` |
-| Route scope, inward time rounding, send and reply budgets, and durable evidence before HTTP success. | `Push.exact_scope`, `Push.inward`, `Push.empty_window`, `Push.untimed`, `Push.request_budget`, `Push.send_budget`, `Push.no_send_on_reconcile`, `Push.ack_iff`, `Push.no_early_ack` |
+| D2. Only a newer Whistle attempt can claim for I/O. Starting requires more than five seconds. Only live confirmed terminal completion can ACK an external call. Competing attempts, crash, stale completion and immutable publication on failure. Closed rows stay closed over traces. | `Jobs.rank_order`, `Jobs.no_replay`, `Jobs.send_margin`, `Jobs.initial_safe`, `Jobs.claim_guard`, `Jobs.unknown_claim`, `Jobs.lease_bound`, `Jobs.stale_completion`, `Jobs.expiry_replaces`, `Jobs.retry_bound`, `Jobs.ack_iff`, `Jobs.expired_never_sends`, `Jobs.trace_safe`, `Jobs.recovery_examples` |
+| D1, D3. Late replies cannot alter a claimed job. Four-second admission margin, durable rollback latch, quarantine and guarded continuations including empty pages. | `Outbox.no_resurrection`, `Outbox.stale_reply`, `Outbox.receipt_stable`, `Outbox.conflict_quarantine`, `Outbox.claim_wins`, `Outbox.publish_fence`, `Outbox.exact_boundary`, `Outbox.rollback_latch`, `Outbox.lookup_only_stable`, `Outbox.accepted_stable`, `Outbox.competing_progress`, `Outbox.no_skipped_suffix`, `Outbox.empty_page`, `Outbox.finish_walk` |
+| D3. Each nonterminal chunk consumes 1–20 items with a strict suffix, advances the same parent without overflow and fences late replies. | `Outbox.bounded_progress`, `Outbox.overflow_fenced`, `Outbox.old_step_fenced` |
+| D1, D2, D4. Authenticated v2 route, positive dispatch time, inward rounding, deadlines and durable outcomes for acknowledgement. | `Push.exact_scope`, `Push.mail_scope`, `Push.positive_dispatch`, `Push.boundary_examples`, `Push.inward`, `Push.empty_window`, `Push.untimed`, `Push.request_budget`, `Push.send_budget`, `Push.no_send_on_reconcile`, `Push.ack_iff`, `Push.no_early_ack`, `Push.terminal_ack`, `Push.delivery_examples` |
 
-[Reconciliation tests](../core/identity/reconcile_test.go) exercise a lost
-Publish response, the seven-day fence, unchanged suffixes, a backlog of 230
-records, DLQ holds and conflicting identities. [Execution tests](../core/identity/jobs_test.go)
-cover generation races, lease loss, uncertain claims and bounded fan-out.
-[Compose](../scripts/compose-smoke.sh) stops Whistle during signup and both
-Servers during delivery and [cleanup](../server/integration/cleanup_test.go).
-It also exercises [pause, retry, redrive and discard](../scripts/whistle-smoke.py)
-with a deliberately invalid event in a disposable Keyspace. The SDK
-[comparison](../worker/check-sdk.sh) builds the reference decoder in a
-separate Go process outside Flint's module graph.
+[Issue #67](https://github.com/anaregdesign/flint/issues/67) supersedes the
+retry and recovery rules of #58 at a3b048f. Formerly an occupied claim
+could ACK and a failed send scheduled a new generation. Remove that
+recovery transition (#64). A crash followed by a duplicate before claim
+expiry must leave Whistle able to retry. A temporary failure clears only
+the claim on the same publication. No accepted work is polled (#62).
+A conflicting admission is quarantined. Outbox checks nanoseconds,
+including the four-second margin and the irreversible lookup-only latch
+(#63). Jobs and Push use milliseconds after conservative projection.
+Zero dispatch time is rejected even for undated purges (#66).
 
-The first review identified two conflicting writes. A claim changing the due
-time would change a Message already in flight. Saving a late publication
-receipt on a claimed job would invalidate its completion guard. The second
-review keeps the generation's due time immutable and proves that a completed
-claim prevents this metadata update. Losing a page race keeps the winning
-checkpoint, including on an empty page. A third review closed a manual retry path that could bypass a released or dead-lettered transport. Recovery of an abandoned lease also checks acknowledgement before advancing. The models distinguish seconds in
-Jobs from millisecond wire checks in Push and Outbox.
+[Reconciliation tests](../core/identity/reconcile_test.go) exercise D1.
+[Execution tests](../core/identity/jobs_test.go) cover D2 and bounded D3
+progress. [Admin tests](../core/identity/list_test.go) exercise D4.
+[Compose](../scripts/compose-smoke.sh) exercises independent Server and
+Worker lifetimes and [Whistle operations](../scripts/whistle-smoke.py).
+The SDK [comparison](../worker/check-sdk.sh) builds an independent decoder.
+
+### D5 · Executable comparisons for #67
+
+After building Lean, run the [local checks](../README.md#local-checks)
+and `(cd core && go test -count=1 ./identity -run 'Test(Outbox|Jobs)Oracle$')`.
+The Specification workflow regenerates the fixtures and checks the diff.
+The Core tests use the reviewed fixtures without requiring Lean.
+
+- D1 · [OutboxOracle](../formal/OutboxOracle.lean) supplies 120 decisions
+  for [TestOutboxOracle](../core/identity/outbox_test.go), crossing four
+  admission states with three kinds of evidence at ten nanosecond offsets.
+- D2 · [JobsOracle](../formal/JobsOracle.lean) supplies 528 two-delivery
+  traces for [TestJobsOracle](../core/identity/jobs_oracle_test.go).
+  Compare ACK, external call count and persisted state at each step.
+  Cross four outcomes (success, temporary error, RCPT rejection and lost
+  completion write) with eleven times and three second requests (replay,
+  new attempt and Redrive). The first claim can expire at 30 seconds in
+  Core. HTTP Push also applies the shorter transport and request limits.
+  At 55 seconds of a 60-second lifetime a claim can commit, but sending
+  cannot start. The original model incorrectly allowed that send.
+  A released claim also previously allowed replay of the same attempt.
+  Copy the authenticated position on acquisition. Keep it on release.
+  The model represents the pair by its unbounded rank and the Go code
+  compares it directly. The broker alone advances it.
+- Detection check · In isolated Go overlays, acknowledging a busy claim
+  failed `lost/0/1/ok`. Removing the replay check failed `temporary/0/1/ok`.
+  The unchanged implementation passes both. A newer SMTP observation wins
+  over an older concurrent rejection in `TestNewerSMTPObservationSurvivesEarlierRejection`.
+- D3 and D4 · `TestEventFanoutBoundAndStaleCompletion`,
+  `TestAdvanceStepOverflow`, `TestJobReconciliationFencesHistoryAndPreservesPurge`
+  and `TestConsoleBoundary` exercise the actual split, restore, and Admin
+  boundaries. Compose exercises SMTP outage and recovery on one publication,
+  plus an intentionally invalid event on a disposable two-attempt policy.
+  These examples do not establish production retry timing or throughput.
 
 Proofs assume a trusted clock, fresh per-row versions, checked arithmetic,
 verified actor and context, one guarded decision per step and valid storage
 and receipt semantics. The models do not establish that queues drain,
 timers fire, an external service deduplicates or the Go implementation is
 equivalent to Lean. Exercise these boundaries with Go tests and the isolated
-Compose stack. Reproduce old lease completions, admission ambiguity,
+Compose stack. Reproduce late claim completions, admission ambiguity,
 restores, interrupted sweeps and Worker execution with all Servers stopped.

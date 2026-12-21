@@ -22,7 +22,7 @@ func TestWorkerRoutes(t *testing.T) {
 		want         int
 	}{
 		{"GET", "/livez", 204}, {"GET", "/readyz", 204}, {"GET", "/readyz", 503},
-		{"POST", "/livez", 405}, {"POST", "/push/mail", 401},
+		{"POST", "/livez", 405}, {"POST", "/push/mail.auth", 401},
 		{"GET", "/", 404}, {"GET", "/.well-known/openid-configuration", 404},
 		{"POST", "/token", 404}, {"POST", "/admin", 404},
 	} {
