@@ -37,8 +37,8 @@ func LoadRuntime() (Runtime, error) {
 	return runtimeSettings(os.Args[1:], os.LookupEnv)
 }
 
-func LoadFlashlightDatabase() (string, error) {
-	return shared.LoadFlashlightDatabase()
+func LoadNamespace() (string, error) {
+	return shared.LoadNamespace()
 }
 
 func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {

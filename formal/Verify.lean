@@ -3,7 +3,7 @@ import Flint
 
 open Lean Elab Command System
 
-private def reviewedSpec := "407327982b47b79da6b9d7a17f70a97eee15d16f"
+private def reviewedSpec := "2846bbe7aff6af3b374430bb40fc281885fe7e62"
 
 private partial def sourceModules (dir : FilePath) (parent : Name) : IO (Array Name) := do
   let mut result := #[]
@@ -22,20 +22,21 @@ run_cmd do
   unless hash.exitCode == 0 && hash.stdout.trimAscii.toString == reviewedSpec do
     throwError "Review the changed specification against the proofs before updating reviewedSpec."
   for (name, expected) in [
-      ("administration", "92cedeae44a06834684751681da84396232f2eb1"),
-      ("admin-storage", "0117b31fa40ece335c1db6ce0ee499be8befe5be"),
+      ("administration", "3dc0ec1bc42e2d31a0b2e1bcd24d492ab9854199"),
+      ("admin-storage", "5d8c938986897e40e34e7d5c9cace5b0b8ca14be"),
       ("client-administration", "a9666fcffacf49376453492a56f5b6c88ee5d80d"),
       ("localization", "fc78b2322ba2e3c93507b54b3f0708ec99b6d49b"),
       ("connections", "58fb7b7dadf69940bc740ae5c030e8ac5defbed3"),
       ("self-service", "4925b7dc7790f586bf370b694028e2073ac88010"),
-      ("shared-issuer", "b9af5f678b5c928b0267b9eacf306949b95fb532"),
+      ("shared-issuer", "6d0aa81b5298d90a9088f492acc1433240745ff2"),
       ("browser-journeys", "c35ae7f41c6cf26627b4bcc856ddf750fe9c0c32"),
-      ("account-center", "b6180a7346a0ea6d59b4a1595b8c036a12af1730"),
+      ("account-center", "d2f5eda73b7e33242994ac4b368864ab873cb13d"),
       ("access-options", "75766e923289bb11365727af30fb82b96ed09720"),
       ("oauth", "cd468be74cc102abd382119ccad1b4a6b152f254"),
-      ("worker", "9bd14b550f2ccffc556a29257e6a0a63c60652e3"),
-      ("carabiner", "2da1534deb09303f02ae8e066be7ffd13d8a256f"),
-      ("platform", "ab8f5c808025ad1eff69c8f8c3cce5eb7e3623ce")] do
+      ("worker", "6f240ee77a46274cc17b0f9204e15adb4fd4bd7d"),
+      ("namespace", "eeaebe443fc557e6184d791b7b9cf666cf41607b"),
+      ("carabiner", "725c939844e5d715acc942aacf846df75c258010"),
+      ("platform", "0cedf0ab778a8b3634427736f9cdec1098d2015f")] do
     let actual ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/" ++ name ++ ".md"]}
     unless actual.exitCode == 0 && actual.stdout.trimAscii.toString == expected do
       throwError "Review {name}.md against the implementation contract and proofs."

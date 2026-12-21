@@ -11,7 +11,7 @@ data:
   FLINT_DATA_KEY_FILE: "/issuer/data-key"
   FLINT_CARABINER_URL: "https://carabiner.storage.svc:8080"
   FLINT_CARABINER_CA_FILE: "/issuer/carabiner-ca.pem"
-  FLINT_FLASHLIGHT_DATABASE: "prod.flint.flashlight.main"
+  FLINT_NAMESPACE: "flint"
   FLINT_FLASHLIGHT_CERT_FILE: "/issuer/flashlight-cert.pem"
   FLINT_FLASHLIGHT_KEY_FILE: "/issuer/flashlight-key.pem"
   FLINT_ID_TOKEN_TTL: "5m"

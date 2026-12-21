@@ -83,7 +83,7 @@ Server and Worker each import Core. The Server commits each business change and 
 | `flashlightstore` | Implement identity persistence through the Flashlight Go SDK. Own document encodings, guarded operations and storage error mapping. |
 | `outbound` | Check resolved destinations for configured SMTP and event destinations. |
 | `smtptls` | Validate uploaded SMTP CA bundles and client identities at save time and before delivery. |
-| `whistle` | Authenticate and validate Push requests. Publish opaque references and reconcile uncertain admissions with LookupPublish through the Whistle Remote SDK v0.8.0. Use its Push decoder after authenticating the route. |
+| `whistle` | Authenticate and validate Push requests. Publish opaque references and reconcile uncertain admissions with LookupPublish through the Whistle Remote SDK v0.9.0. Use its Push decoder after authenticating the route. |
 | `events` | Deliver signed lifecycle events and back-channel logout to approved RP endpoints. |
 | `mail` | Render mail in the queued language and use the verified TLS mode, trust roots, optional client certificate and SMTP AUTH settings selected for the current execution claim. |
 | `httpserver` | Route protocol endpoints and UI requests, enforce browser and operator boundaries, authorize administrator transactions, select language, serve assets and handle readiness. |
@@ -95,11 +95,11 @@ The [identity transaction](../core/identity/store.go) assembles guards, writes a
 
 Operations such as `ActivateAccount`, `RecoverAccount`, `AllocateSubject`, `RedeemAuthorizationCode` and `DeleteAccount` express complete decisions. For example, redemption must check the live grant, client and account and commit consumption, the spent record, token and receipt together. Map the guards and effects of each atomic change to one Flashlight `Apply`. On a definite conflict, re-read and revalidate. Reconcile an unknown outcome using the receipt before deciding how to proceed. Never blindly retry.
 
-Resolve the database name in `config` and bind one `sdk.Database` in `flashlightstore` at startup. All reads, index probes, pages and guarded batches use this handle. The collection name is independent of database selection. Keep SDK imports in `flashlightstore`. Use the [same Carabiner origin](carabiner.md) for both Remote SDKs. Use separate outbound mTLS identities for the Document and Whistle APIs. Only Flashlight accesses the issuer’s Hitch Keyspace. Whistle uses its own Keyspace on the same local cluster. Keep Hitch and Tarp out of Flint's module graph. The [persistence contract](external-specification.md#flashlight-persistence-contract) specifies the backend versions, isolation, capacity checks and recovery requirements.
+Resolve the Namespace name in `config` and bind one `sdk.Namespace` in `flashlightstore` at startup. All reads, index probes, pages and guarded batches use this handle. The collection name is independent of Namespace selection. Keep SDK imports in `flashlightstore`. Use the [same Carabiner origin](carabiner.md) for both Remote SDKs. Use separate outbound mTLS identities for the Document and Whistle APIs. Only Flashlight accesses the issuer’s Hitch Keyspace. Whistle uses its own Keyspace on the same local cluster. Keep Hitch and Tarp out of Flint's module graph. The [persistence contract](external-specification.md#flashlight-persistence-contract) specifies the backend versions, isolation, capacity checks and recovery requirements.
 
 The adapter uses the SDK's Go type aliases for `MapValue`, `Value`, `Range`, `Scalar`, their `oneof` variants and `CommitOutcomeUnknown`. These names refer to the original generated types, so the adapter passes them directly to the SDK. It still uses the Go Protobuf runtime for timestamp validation and encoded size checks.
 
-Only [the RPC test](../core/flashlightstore/rpc_test.go) imports the generated Flashlight messages and Connect handler. It runs a DocumentService to check database routing and a wire error after a replica loses its registration. This test keeps `github.com/anaregdesign/flashlight/pb` as a direct requirement in [go.mod](../core/go.mod).
+Only [the RPC test](../core/flashlightstore/rpc_test.go) imports the generated Flashlight messages and Connect handler. It runs a DocumentService to check Namespace routing and a wire error after a replica loses its registration. This test keeps `github.com/anaregdesign/flashlight/pb` as a direct requirement in [go.mod](../core/go.mod).
 
 ## Web application and image
 
@@ -132,7 +132,7 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 ### Environment isolation
 
 - Publish the local service on loopback and use a certificate for `localhost` trusted by the development browser and OIDC clients. Port `8443` is illustrative. Keep the chosen port consistent across the issuer, origin and Discovery URL. Local work requires no public DNS or production credentials.
-- Use development-only signing keys, client registrations, test accounts, passkeys and a dedicated Flashlight database and development Carabiner origin. Keep the Flint session cookie host-only. Run only trusted services on the same host because [cookies are shared across ports](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5).
+- Use development-only signing keys, client registrations, test accounts, passkeys and a dedicated Flashlight Namespace and development Carabiner origin. Keep the Flint session cookie host-only. Run only trusted services on the same host because [cookies are shared across ports](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5).
 - Register each client's exact redirect URI. Use distinct callback hosts under your control. Test [public identity](external-specification.md#public-identity) by comparing validated subjects after approving each client. Verify that a new client cannot silently obtain the identifier.
 - Before [production enrollment](external-specification.md#operations-and-release-acceptance), confirm the final hostname, DNS and TLS, then fix the issuer URL and RP ID. Keep production enrollment independent of local accounts and credentials. Clients identify users by `(iss, sub)` and passkeys are scoped to their RP ID.
 
@@ -140,14 +140,14 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 
 | Lean modules | Implementation checks |
 | --- | --- |
-| `Startup` | Test database selection, environment parsing and diagnostics in `config`, then check process startup in `cmd/flint`. |
+| `Startup` | Test Namespace selection, environment parsing and diagnostics in `config`, then check process startup in `cmd/flint`. |
 | `Account`, `Identity`, `UserData` | Exercise lifecycle, public subjects, minimal storage and claim disclosure in `identity`. |
 | `Login` | Check discoverable assertions, account selection and session preservation after failure in `identity`, `httpserver` and Playwright. |
 | `UserInfo` | Check token lookup, current registration, per-client consent and replay revocation across `identity`, `oidc` and `flashlightstore`. |
 | `SharedIssuer`, `Admission` | Test the deployment marker and shared mail limits in `identity`. The server-side application example under `examples/relyingparty` owns local membership and freshness checks. The issuer never imports it in production. |
 | `Connection`, `SelfService` | Test claim permissions, client disconnect, session controls, protection and operator recovery in `identity`, `oidc`, `httpserver` and Playwright. |
 | `Session` | Check prompts, consent and both deadlines in `identity` and `oidc`. |
-| `Allocation`, `Apply` | Exercise database isolation, guards, contention and reservations in `identity` and `flashlightstore`. |
+| `Allocation`, `Apply` | Exercise Namespace isolation, guards, contention and reservations in `identity` and `flashlightstore`. |
 | `Exchange` | Test grant binding, single use, replay and uncertain outcomes across `identity`, `oidc` and `flashlightstore`. |
 | `Flow` | Run cross-replica scenarios against a real Flashlight backend under `server/integration`. Drive browser flows with Playwright in `web/e2e`. |
 | `Administration`, `AdminStorage` | Exercise first activation, concurrent administrator changes, session invalidation, encrypted pagination, audit and read-only mail visibility in `identity` and `httpserver`. |

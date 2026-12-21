@@ -13,7 +13,7 @@ x-flint: &runtime
     FLINT_SIGNING_KEYS_FILE: /keys/signing-keys.json
     FLINT_DATA_KEY_FILE: /keys/data-key
     FLINT_CARABINER_URL: ${FLINT_TEST_CARABINER_INTERNAL_URL:?run scripts/flashlight-test.sh}
-    FLINT_FLASHLIGHT_DATABASE:
+    FLINT_NAMESPACE:
     FLINT_CARABINER_CA_FILE: /flashlight/ca.pem
     FLINT_FLASHLIGHT_CERT_FILE: /flashlight/cert.pem
     FLINT_FLASHLIGHT_KEY_FILE: /flashlight/key.pem
@@ -90,19 +90,16 @@ services:
     read_only: true
     environment:
       CARABINER_MODE: worker
-      CARABINER_APPLICATIONS: flint
-      CARABINER_ENVIRONMENT: local
       CARABINER_PRODUCTS: whistle
       CARABINER_WORKERS: whistle
       SSL_CERT_FILE: /whistle-ca.pem
       WHISTLE_TLS_CLIENT_CA_FILE: /whistle-ca.pem
-      WHISTLE_HITCH_KEYSPACE: local.flint.whistle.main
       WHISTLE_HITCH_SEEDS: 1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
       WHISTLE_HITCH_CA_FILE: /coordinator/ca.pem
       WHISTLE_HITCH_CERT_FILE: /coordinator/cert.pem
       WHISTLE_HITCH_KEY_FILE: /coordinator/key.pem
       WHISTLE_HITCH_POLICY_FILE: /coordinator/messaging.json
-      WHISTLE_TOPICS: ${WHISTLE_FIXTURE_TOPICS:?run scripts/local.sh}
+      WHISTLE_NAMESPACES: ${WHISTLE_FIXTURE_NAMESPACES:?run scripts/local.sh}
     volumes:
       - ${WHISTLE_FIXTURE_DIR}/coordinator:/coordinator:ro
       - ${WHISTLE_FIXTURE_DIR}/credentials:/credentials:ro

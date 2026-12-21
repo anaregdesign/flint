@@ -22,13 +22,13 @@ type Lookup func(string) (string, bool)
 // Runtime contains the issuer and storage settings plus the defaults used
 // for delivery. Only the Worker loads startup SMTP credentials.
 type Runtime struct {
-	Issuer, History, RPName                                     string
-	CarabinerURL, FlashlightDatabase, CAFile, CertFile, KeyFile string
-	ClientsFile, KeysFile                                       string
-	DataKey                                                     []byte
-	IDTokenTTL, ReceiptTTL, NotificationTTL                     time.Duration
-	InvitationOnly                                              bool
-	SMTPAddr, From, User, Password, SMTPCA                      string
+	Issuer, History, RPName                            string
+	CarabinerURL, Namespace, CAFile, CertFile, KeyFile string
+	ClientsFile, KeysFile                              string
+	DataKey                                            []byte
+	IDTokenTTL, ReceiptTTL, NotificationTTL            time.Duration
+	InvitationOnly                                     bool
+	SMTPAddr, From, User, Password, SMTPCA             string
 }
 
 // Restrict the syntax before parsing so fractional input cannot round to a whole second.
@@ -47,21 +47,21 @@ func Duration(name string, lookup Lookup) (time.Duration, error) {
 	return 0, fmt.Errorf("%s must be a positive duration in integer h, m or s units", name)
 }
 
-// LoadFlashlightDatabase resolves the same database for standalone storage checks.
-func LoadFlashlightDatabase() (string, error) {
-	return flashlightDatabase(os.LookupEnv)
+// LoadNamespace resolves the logical issuer name for standalone checks.
+func LoadNamespace() (string, error) {
+	return loadNamespace(os.LookupEnv)
 }
 
-// Flashlight uses canonical Hitch Keyspace names for databases.
-var databaseName = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._/-]{0,63}$`)
+// Both products must accept the name. The longer prefix "flashlight."
+// leaves 53 ASCII bytes in a 64-byte Hitch Keyspace.
+var validNamespace = regexp.MustCompile(`^[a-z][a-z0-9-]{0,52}$`)
 
-func flashlightDatabase(lookup Lookup) (string, error) {
-	name, set := lookup("FLINT_FLASHLIGHT_DATABASE")
-	if !set {
-		return "", errors.New("FLINT_FLASHLIGHT_DATABASE is required")
-	}
-	if !databaseName.MatchString(name) {
-		return "", errors.New("FLINT_FLASHLIGHT_DATABASE must be a canonical Flashlight database name")
+func ValidNamespace(value string) bool { return validNamespace.MatchString(value) }
+
+func loadNamespace(lookup Lookup) (string, error) {
+	name, ok := lookup("FLINT_NAMESPACE")
+	if !ok || !ValidNamespace(name) {
+		return "", errors.New("FLINT_NAMESPACE must be a lowercase Namespace of 1 to 53 ASCII bytes")
 	}
 	return name, nil
 }
@@ -88,18 +88,13 @@ func Storage(args []string, lookup Lookup) (Runtime, error) {
 	if len(args) != 0 {
 		return Runtime{}, errors.New("Flint accepts no command-line arguments")
 	}
-	for _, old := range []string{"FLINT_FLASHLIGHT_URL", "FLINT_FLASHLIGHT_CA_FILE", "FLINT_WHISTLE_URL", "FLINT_WHISTLE_CA_FILE"} {
-		if _, ok := lookup(old); ok {
-			return Runtime{}, fmt.Errorf("%s is obsolete, use FLINT_CARABINER_URL and FLINT_CARABINER_CA_FILE", old)
-		}
-	}
 	var c Runtime
 	var data string
-	db, err := flashlightDatabase(lookup)
+	name, err := loadNamespace(lookup)
 	if err != nil {
 		return Runtime{}, err
 	}
-	c.FlashlightDatabase = db
+	c.Namespace = name
 	if err := required(lookup, setting{"CARABINER_URL", &c.CarabinerURL}, setting{"CARABINER_CA_FILE", &c.CAFile},
 		setting{"FLASHLIGHT_CERT_FILE", &c.CertFile}, setting{"FLASHLIGHT_KEY_FILE", &c.KeyFile}, setting{"DATA_KEY_FILE", &data}); err != nil {
 		return Runtime{}, err

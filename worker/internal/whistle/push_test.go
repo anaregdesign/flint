@@ -16,7 +16,7 @@ import (
 )
 
 func testConfig() config.Whistle {
-	cfg := config.Whistle{Routes: make(map[string]string)}
+	cfg := config.Whistle{Namespace: "flint", Routes: make(map[string]string)}
 	for _, name := range []string{"mail.auth", "mail.notification", "events", "purge", "reconcile"} {
 		cfg.Routes[name] = name + "-push"
 	}
@@ -322,4 +322,11 @@ func TestPushRejectsForgedJobsAndSkipsOldHistory(t *testing.T) {
 	restored := newCodec(c.key, "https://issuer.example", "history-two")
 	c.codec = restored
 	serve(t, h, request(t, "mail.notification", envelope(m)), 204)
+}
+
+func TestNamespacePrecedesDelivery(t *testing.T) {
+	c := client()
+	d := envelope(&pb.Message{Topic: "flint.mail.notification", Id: "rejected", Data: []byte("{}")})
+	d.Namespace = "preview"
+	serve(t, c.Handler(nil, nil), request(t, "mail.notification", d), 400)
 }

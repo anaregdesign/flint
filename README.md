@@ -8,13 +8,11 @@ For [shared sign-in](docs/shared-issuer.md), start each application with its own
 
 The [Go and TypeScript SDKs](docs/clients.md) cover sign-in, linking existing members and logout. The [account center](docs/account-center.md) includes service links, acceptance history, a personal download and deletion requests. Use [access options](docs/access-options.md) for invitations, recovery codes and external OIDC. See [OAuth](docs/oauth.md) for API access and [operations](docs/platform.md) for lifecycle delivery, staff permissions and restore checks.
 
-**Next design** · [One Namespace per issuer](docs/namespace.md) replaces database selection and application routing. It assumes fresh storage. The setup instructions below apply to the released version.
+Use [one Namespace per issuer](docs/namespace.md) and fresh storage. Both product SDKs use the same logical name on every replica.
 
 ## Add sign-in to your service
 
 Sign in and open **Account → Developers** (`/account/clients`). [Register your Web app](docs/integration.md#register-a-client) with a name and an exact HTTPS callback on a host you control. Verify with your passkey. Copy the client ID and one-time secret into your server's secret manager. Use the issuer's Discovery document, `client_secret_basic`, Authorization Code with PKCE S256 and `scope=openid`. The page also lets you rotate the secret, revoke grants and disable sign-in.
-
-**Upgrade from v0.8.0.** Public subjects, self-service registration and the [v2 outbox](docs/worker.md#job-and-outbox) require a [fresh deployment](docs/operations.md#deploy-the-public-identity-contract). Use a new database, issuer identity, registrations, credentials and clean Whistle topics. Resolve outstanding deletion work and fence old writers before switching.
 
 ## Try it locally
 
@@ -26,9 +24,9 @@ docker build -f worker/Dockerfile -t ghcr.io/anaregdesign/flint-worker:local .
 scripts/flashlight-test.sh scripts/local.sh docker compose -f deploy/compose/compose.yaml up
 ```
 
-Flint uses one [Flashlight database](docs/flashlight.md) per issuer. Set `FLINT_FLASHLIGHT_DATABASE` explicitly on every role. The disposable fixture supplies `local.flint.flashlight.main` by default. [Upgrade an existing issuer](docs/operations.md#move-an-existing-issuer-to-carabiner) using its current name. The collection remains `flint`.
+Set `FLINT_NAMESPACE` explicitly on every role. The disposable fixture supplies `flint` and provisions `flashlight.flint` and `whistle.flint`. See [storage setup](docs/flashlight.md).
 
-Open [the sign-in page](https://localhost:8443/login) and choose **Create an account**. Read the terms, enter a test email address and open the confirmation link in [Mailpit](http://localhost:8025). Register a passkey, then [choose it to sign in](web/README.md#passkey-sign-in). The passkey determines which account you use. Stop the foreground command to discard the test database and credentials. The [local client example](docs/integration.md) requires a separate relying party.
+Open [the sign-in page](https://localhost:8443/login) and choose **Create an account**. Read the terms, enter a test email address and open the confirmation link in [Mailpit](http://localhost:8025). Register a passkey, then [choose it to sign in](web/README.md#passkey-sign-in). The passkey determines which account you use. Stop the foreground command to discard the test Namespace and credentials. The [local client example](docs/integration.md) requires a separate relying party.
 
 The browser that completes registration supplies your initial profile language and time zone when available. In [Account → Profile](https://localhost:8443/account/profile), change or clear either value. Choose **Include regions and scripts** for more specific language tags. Flint draws a default icon for each account. **Preview picture** loads a supplied HTTPS URL directly in your browser.
 
@@ -42,7 +40,7 @@ Review the [registration terms](docs/operations.md#publish-registration-terms) i
 
 ## Container releases
 
-The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. Run the Server and Worker from the same release. For `v0.10.0`, [configure the shared Carabiner origin](docs/operations.md#move-an-existing-issuer-to-carabiner) before replacing either process. Version `v0.9.0` requires a fresh issuer for public subjects, self-service registration and the v2 delivery format. Follow the [cutover procedure](docs/operations.md#deploy-the-public-identity-contract) before replacing a v0.8.0 deployment.
+The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. Run the Server and Worker from the same release. For `v0.11.0`, [configure the shared Carabiner origin](docs/operations.md#configure-carabiner) and follow the [fresh deployment procedure](docs/operations.md#deploy-the-public-identity-contract).
 
 For a compatible release, set the shell variable `version` to the reviewed Git tag and pull both images at that version.
 
@@ -80,6 +78,6 @@ scripts/check-carabiner.sh
 (cd web && bun install --frozen-lockfile && bun run typecheck && bun run build && bunx playwright install chromium webkit && bun run e2e && bun run e2e:integrated && bun run e2e:integrated --browser=webkit --grep @issuer-origin)
 (cd sdk/typescript && bun install --frozen-lockfile && bun run test)
 bun test deploy/kubernetes/manifest.test.ts
-FLINT_TEST_FLASHLIGHT_OTHER_DATABASE=local.flint.flashlight.isolation scripts/flashlight-test.sh
-FLINT_FLASHLIGHT_DATABASE=local.flint.flashlight.ci scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
+FLINT_TEST_OTHER_NAMESPACE=preview scripts/flashlight-test.sh
+FLINT_NAMESPACE=ci scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
 ```

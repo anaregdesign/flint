@@ -107,7 +107,7 @@ func TestApplyErrorsDistinguishWireConflictsFromUncertainCommits(t *testing.T) {
 
 func TestOpenRejectsInvalidSettingsWithoutEchoingValues(t *testing.T) {
 	if _, err := Open(t.Context(), "https://server", "", "", "", ""); err == nil {
-		t.Fatal("missing database accepted")
+		t.Fatal("missing namespace accepted")
 	}
 	for _, endpoint := range []string{
 		"http://private", "https://private@server", "https://server/private",

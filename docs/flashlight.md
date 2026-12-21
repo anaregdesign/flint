@@ -1,10 +1,8 @@
 # Flashlight storage
 
-Each Flint issuer uses **one** Flashlight database. A database groups collections and maps to a Hitch Keyspace of the same name. Flint uses the `flint` collection inside the selected database. Flashlight maintains its synchronous indexes and Hitch Stores hold the replicated data.
+Each Flint issuer uses **one** Namespace for both products. For example, `FLINT_NAMESPACE=flint` selects `flashlight.flint` for the `flint` collection and `whistle.flint` for delivery. Initialize each destination once. An invalid name or failed index probe stops startup.
 
-Set `FLINT_FLASHLIGHT_DATABASE` explicitly on every Flint role. The fresh fixture supplies `local.flint.flashlight.main`. Preserve existing names when [moving to Carabiner](operations.md#move-an-existing-issuer-to-carabiner). The collection remains `flint`. An invalid name or failed index probe stops startup.
-
-Use Flashlight Server v0.18.0, Flashlight Go SDK v0.14.0 and Hitch Store v0.19.0 for this [persistence contract](external-specification.md#flashlight-persistence-contract). Both Flashlight components use Protobuf v0.10.0. Revalidate before upgrading any component.
+Use Flashlight Server v0.19.0, Flashlight Go SDK v0.15.0 and Hitch Store v0.19.0 for this [persistence contract](external-specification.md#flashlight-persistence-contract). Both Flashlight components use Protobuf v0.11.0. Revalidate before upgrading any component.
 
 ## Disposable development cluster
 
@@ -14,11 +12,11 @@ Run from the repository root with Bash, a local Docker daemon on a Unix socket, 
 scripts/flashlight-test.sh
 ```
 
-The [fixture helper](../server/integration/fixturedb/main.go) resolves the selected database. The script starts three Hitch Stores on an isolated Docker network, provisions separate Keyspaces for Flashlight and Whistle, initializes the selected database once and waits for two Carabiner replicas. The integration tests use both replicas for concurrent decisions. Normal Go tests skip live tests outside the fixture. The script removes its disposable resources on exit.
+The [fixture helper](../server/integration/fixturens/main.go) resolves the selected Namespace. The script starts three Hitch Stores on an isolated Docker network, provisions separate Keyspaces for Flashlight and Whistle, initializes the selected Namespace once and waits for two Carabiner replicas. The integration tests use both replicas for concurrent decisions. Normal Go tests skip live tests outside the fixture. The script removes its disposable resources on exit.
 
 If Docker exhausts its default address pools, set `HITCH_FIXTURE_SUBNET` to an unused private subnet, for example `10.211.178.0/24`, for this command.
 
-For the optional isolation test only, run `FLINT_TEST_FLASHLIGHT_OTHER_DATABASE=local.flint.flashlight.isolation scripts/flashlight-test.sh`. This adds a second temporary database for testing identical keys, guards and continuation tokens across databases. The script ignores this test setting when starting a local issuer or any other foreground command.
+For the optional isolation test only, run `FLINT_TEST_OTHER_NAMESPACE=preview scripts/flashlight-test.sh`. This adds a second temporary Namespace. It checks identical keys, guards and continuation tokens across Namespaces, plus publication lookup after restarting one Carabiner replica. The script ignores this test setting when starting a local issuer or any other foreground command.
 
 Pass a foreground command to use the cluster for a synthetic account test.
 
@@ -29,11 +27,11 @@ scripts/flashlight-test.sh sh -ec '
 '
 ```
 
-Host processes inherit the endpoint and three credential paths below, the selected `FLINT_FLASHLIGHT_DATABASE` and a second loopback endpoint in `FLINT_TEST_FLASHLIGHT_PEER_URL`. For a Docker client, join `FLINT_TEST_FLASHLIGHT_NETWORK`, use `FLINT_TEST_CARABINER_INTERNAL_URL` and mount `FLINT_TEST_FLASHLIGHT_TLS_DIR` read-only. It contains `ca.pem`, `cert.pem` and `key.pem`. The [local Compose setup](../deploy/compose/README.md) does this for Flint. Stop custom containers before the command exits. Use synthetic accounts only. Fixture credentials and storage are disposable.
+Host processes inherit the endpoint and three credential paths below, the selected `FLINT_NAMESPACE` and a second loopback endpoint in `FLINT_TEST_FLASHLIGHT_PEER_URL`. For a Docker client, join `FLINT_TEST_FLASHLIGHT_NETWORK`, use `FLINT_TEST_CARABINER_INTERNAL_URL` and mount `FLINT_TEST_FLASHLIGHT_TLS_DIR` read-only. It contains `ca.pem`, `cert.pem` and `key.pem`. The [local Compose setup](../deploy/compose/README.md) does this for Flint. Stop custom containers before the command exits. Use synthetic accounts only. Fixture credentials and storage are disposable.
 
 ## Provision an issuer
 
-1. For a new issuer, reserve an empty Keyspace in a private Hitch cluster. Set `FLASHLIGHT_HITCH_KEYSPACE` to the selected name for the initializer. Grant the Flashlight coordinator access on every Store. For example, include `coordinator/issuer=local.flint.flashlight.main` in `HITCH_STORE_KEYSPACE_GRANTS` for principal `issuer` and database `local.flint.flashlight.main`. Select the same Hitch connection settings for the initializer and servers. Keep Hitch credentials out of Flint.
+1. For a new issuer reserve two empty Keyspaces on a private Hitch cluster. With `FLINT_NAMESPACE=flint` set `FLASHLIGHT_NAMESPACE=flint` for the initializer. Grant the Flashlight coordinator access on every Store. For example, include `coordinator/issuer=flashlight.flint` in `HITCH_STORE_KEYSPACE_GRANTS` for principal `issuer`. Separately authorize the Whistle coordinator for `whistle.flint` and its [messaging policy](operations.md#configure-whistle). Use the same Hitch connection settings for the initializer and servers. Keep Hitch credentials out of Flint.
    - For Direct mode set `FLASHLIGHT_HITCH_MODE=direct`, provide `FLASHLIGHT_HITCH_SEEDS` and mount the Store CA, a coordinator certificate (for example `hitch://coordinator/issuer`) and its key. All advertised Store origins must be reachable.
    - For Gateway mode set `FLASHLIGHT_HITCH_MODE=gateway` and `FLASHLIGHT_HITCH_ENDPOINT` to the Gateway HTTPS origin. Omit the seeds. Mount the Gateway CA, a client certificate (for example `hitch://client/issuer`) and its key. Authorize that client for the selected Keyspace on every Gateway and map it to the same coordinator ID. Mount the coordinator key only on the Gateways.
 2. With the selected Hitch settings and credentials, run the matching image's `/usr/local/bin/flashlight-init` **once**. Pass the following JSON as `FLASHLIGHT_INDEXES`. The catalog is established at initialization. A failed or uncertain initialization requires inspecting that Keyspace before doing anything else.
@@ -45,24 +43,22 @@ Host processes inherit the endpoint and three credential paths below, the select
 ]
 ```
 
-3. Register the database on every Carabiner replica with the same application settings. For example set `FLASHLIGHT_DATABASES='["local.flint.flashlight.main"]'`. Use a server certificate covering the private endpoint, the Document client CA and an exact URI SAN allowlist such as `FLASHLIGHT_TLS_DOCUMENT_CLIENT_URIS='["spiffe://example.internal/flint"]'`.
-4. Give every Flint replica the same logical endpoint and database setting. Startup probes both named indexes. Verify their definitions against the initialization manifest. Every authorized Document client can access all databases registered in its Runtime. Use a distinct Runtime, credentials and Keyspaces for each application with different grants.
+3. Register the Namespace on every Carabiner replica with the same logical name. For example set `FLASHLIGHT_NAMESPACES='["flint"]'`. Use a server certificate covering the private endpoint, the Document client CA and an exact URI SAN allowlist such as `FLASHLIGHT_TLS_DOCUMENT_CLIENT_URIS='["spiffe://example.internal/flint"]'`.
+4. Give every Flint replica the same logical endpoint and Namespace setting. Startup probes both named indexes. Verify their definitions against the initialization manifest. Every authorized Document client can access all Namespaces registered in its Runtime. Only share an endpoint with trusted services. Enforce user permissions at the calling service.
 
 | Flint variable | Value |
 | --- | --- |
 | `FLINT_CARABINER_URL` | Private HTTPS origin, for example `https://carabiner:8080` |
-| `FLINT_FLASHLIGHT_DATABASE` | Required single name matching the initialized Keyspace and registration. See [name validation](configuration.md#runtime-settings). |
+| `FLINT_NAMESPACE` | Required logical name matching both product registrations. See [name validation](configuration.md#runtime-settings). |
 | `FLINT_CARABINER_CA_FILE` | PEM trust bundle for the Carabiner origin |
 | `FLINT_FLASHLIGHT_CERT_FILE` | PEM client chain, leaf first, with an authorized URI SAN |
 | `FLINT_FLASHLIGHT_KEY_FILE` | Matching private key, separate from issuer TLS and OIDC signing keys |
 
 Flint checks the server name and CA, requires TLS 1.3 and does not follow redirects. Mount keys read-only. Restart clients after replacing their files. For CA rotation, overlap old and new trust until every client has reconnected successfully.
 
-## Changing the storage deployment
+## Replacing a replica
 
-Stop writers before changing storage versions. [Hitch Store v0.19.0](https://github.com/anaregdesign/hitch/blob/f68ab474b01278d47ff495839e7ab4eb98cbf99c/README.md) requires a fresh cluster. Retain the source volumes, issuer history and data key. Confirm that the target release accepts the source data and manifest before attempting a restore. Never initialize a populated Keyspace. Keep every Flashlight server on the same storage release, database registration and principal grants. Verify `FLINT_FLASHLIGHT_DATABASE` on all Flint replicas.
-
-Verify the target and its existing records before admitting traffic. Selecting a different database does not migrate data. Follow the [restore procedure](operations.md#backup-and-restore) for a restored copy.
+Keep every replica on the same storage release, Namespace registration and principal grants. Never initialize populated storage. Verify records and both indexes before admitting traffic. See [restore](operations.md#backup-and-restore) for recovery.
 
 ## Administrator inventory
 
@@ -75,6 +71,6 @@ Fence all writers during offline initialization. During offline initialization, 
 - The adapter stores encrypted application bytes in an unpadded base64 field. Opaque record IDs, expiry metadata and version times remain visible to the backend. Keep the data key recoverable separately from the backup.
 - `expires` is the exact cleanup deadline or next reconciliation time. `expiry_ms` selects earlier milliseconds for bounded [Worker discovery](worker.md). Permanent records omit both. The worker rereads the current version before processing each candidate. Authentication checks its own exact deadlines even if cleanup is delayed.
 - Only audit rows have `audit_order`, the negative expiry in milliseconds. With constant retention the index returns recent events first, using the ID to break ties. Changing retention can change the order relative to event time.
-- A single-key `BatchGet` distinguishes a missing document from an unavailable database. A failed version guard on a missing document and a removed database can both return `NOT_FOUND` on `Apply`. In that case a read-only check verifies routing without retrying the write.
+- A single-key `BatchGet` distinguishes a missing document from an unavailable Namespace. A failed version guard on a missing document and a removed Namespace can both return `NOT_FOUND` on `Apply`. In that case a read-only check verifies routing without retrying the write.
 - One guarded `Apply` includes all effects and dependencies of a decision. Allow for encryption, base64 and Protobuf overhead in the 256 KiB document limit. Synchronous indexes also count against the expanded Hitch transaction budget. The adapter never divides an oversized batch. A missing receipt after a lost reply is inconclusive. See [atomic changes](external-specification.md#atomic-changes).
 - For a [Hitch restore](https://github.com/anaregdesign/flashlight/blob/8db120a125109cfff3e08aeada20010224b73afd/docs/operations.md), fence all writers and stop traffic first. Restore in isolation. Follow [the continuity checks](external-specification.md#failures-and-restore) before binding the same issuer with a new history. A snapshot alone cannot prove continuity of subjects, deletions and revocations. Keep the issuer offline if evidence is incomplete.

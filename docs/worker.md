@@ -2,7 +2,7 @@
 
 This is part of the [external specification](external-specification.md) for
 [Issue #58](https://github.com/anaregdesign/flint/issues/58). The transport
-contract is [Whistle Go SDK v0.8.0](https://github.com/anaregdesign/whistle/releases/tag/sdks/go/v0.8.0).
+contract is [Whistle Go SDK v0.9.0](https://github.com/anaregdesign/whistle/releases/tag/sdks/go/v0.9.0).
 The issuer's authoritative state lives in Flashlight.
 
 ## Roles and deployment
@@ -39,11 +39,11 @@ old version, cursor or delivery to the new history. Preserve permanent
 reservations.
 
 Server and Worker startup perform read-only validation of the existing
-deployment, roster, policy, database and indexes. Require the ready format
+deployment, roster, policy, Namespace and indexes. Require the ready format
 and matching history. Keep the deployment version in each guarded operation
 and validate current policy dependencies in the same decision. A replaced
 replica cannot resume work with a stale guard. A bootstrap on an empty
-database is an explicit operator action.
+Namespace is an explicit operator action.
 
 ## Job and outbox
 

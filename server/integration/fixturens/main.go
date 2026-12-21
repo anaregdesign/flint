@@ -1,4 +1,4 @@
-// Command fixturedb validates the explicit database name to provision before
+// Command fixturens validates the explicit namespace name to provision before
 // the disposable Carabiner replicas open their Flashlight registries.
 package main
 
@@ -10,7 +10,7 @@ import (
 )
 
 func main() {
-	name, err := config.LoadFlashlightDatabase()
+	name, err := config.LoadNamespace()
 	if err != nil {
 		log.Fatal(err)
 	}

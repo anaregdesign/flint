@@ -23,7 +23,7 @@ func New(c config.Whistle, dataKey []byte, issuer, history string) (*Client, err
 		return nil, errors.New("Whistle requires a publisher certificate")
 	}
 	tr := &http.Transport{TLSClientConfig: c.TLS, ForceAttemptHTTP2: true}
-	service, err := sdk.NewClient(&http.Client{Transport: tr}, c.URL)
+	service, err := sdk.NewClient(&http.Client{Transport: tr}, c.URL, c.Namespace)
 	if err != nil {
 		return nil, err
 	}

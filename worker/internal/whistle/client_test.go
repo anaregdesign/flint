@@ -38,7 +38,7 @@ func (b *fakeBroker) check(h http.Header) error {
 }
 
 func (b *fakeBroker) Publish(_ context.Context, r *connect.Request[pb.PublishRequest]) (*connect.Response[pb.PublishResponse], error) {
-	if !proto.Equal(r.Msg.Message, b.expected) {
+	if r.Msg.Namespace != "flint" || !proto.Equal(r.Msg.Message, b.expected) {
 		b.t.Errorf("unstable publish %v", r.Msg)
 	}
 	if err := b.check(r.Header()); err != nil {
@@ -47,7 +47,7 @@ func (b *fakeBroker) Publish(_ context.Context, r *connect.Request[pb.PublishReq
 	return connect.NewResponse(&pb.PublishResponse{Topic: b.expected.Topic, Id: b.expected.Id, PublicationId: "pub1"}), nil
 }
 func (b *fakeBroker) LookupPublish(_ context.Context, r *connect.Request[pb.LookupPublishRequest]) (*connect.Response[pb.PublishResponse], error) {
-	if r.Msg.Topic != b.expected.Topic || r.Msg.Id != b.expected.Id {
+	if r.Msg.Namespace != "flint" || r.Msg.Topic != b.expected.Topic || r.Msg.Id != b.expected.Id {
 		b.t.Error("wrong producer lookup")
 	}
 	if err := b.check(r.Header()); err != nil {

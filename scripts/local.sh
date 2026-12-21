@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Generate disposable credentials for exactly one local, isolated database.
+# Generate disposable credentials for exactly one isolated local Namespace.
 set -euo pipefail
 FLINT_TEST_FLASHLIGHT_NETWORK=${FLINT_TEST_FLASHLIGHT_NETWORK:-}
 if [[ -z "$FLINT_TEST_FLASHLIGHT_NETWORK" || $# == 0 ]]; then

@@ -168,6 +168,16 @@ def signup(address):
     return confirmation_link(address)
 
 
+def pending_mail():
+    output = subprocess.check_output(["go", "test", "-mod=readonly", "-count=1", "-v",
+                                      "-run", "^TestPendingMail$", "./integration"],
+                                     cwd="server", text=True)
+    result = re.search(r"outbox fingerprint ([A-Za-z0-9_-]{43})", output)
+    if not result:
+        sys.exit("Could not inspect the five pending mail jobs")
+    return result[1]
+
+
 begin = time.monotonic()
 verification = signup("smoke@example.test")
 print(f"First signup to mailbox {time.monotonic()-begin:.2f}s")
@@ -200,7 +210,31 @@ for address in batch:
     request_signup(address)
 stop("flint")
 stop("flint-peer")
+stop("worker")
+# The five jobs must survive losing both issuer processes, the Worker and
+# the first Carabiner replica. Never run an initializer on restart.
+pending = pending_mail()
+network = os.environ["FLINT_TEST_FLASHLIGHT_NETWORK"]
+rpc = network + "-primary"
+label = subprocess.check_output(["docker", "inspect", "--format",
+    '{{index .Config.Labels "flint.fixture"}}', rpc], text=True).strip()
+if label != network:
+    sys.exit("Expected a disposable Carabiner replica")
+subprocess.run(["docker", "restart", rpc], check=True, stdout=subprocess.DEVNULL)
+binding = subprocess.check_output(["docker", "port", rpc, "8080/tcp"], text=True).strip()
+if not re.fullmatch(r"127\.0\.0\.1:[0-9]+", binding):
+    sys.exit("Expected a loopback port after restart")
+os.environ["FLINT_CARABINER_URL"] = "https://" + binding
+probe = Path(os.environ["FLINT_TEST_FLASHLIGHT_TLS_DIR"]).parent / "probe"
+wait_for(lambda: subprocess.run(["curl", "--silent", "--fail", "--noproxy", "*", "--max-time", "2",
+    "--cert", probe / "cert.pem", "--key", probe / "key.pem", "--cacert", os.environ["FLINT_CARABINER_CA_FILE"],
+    os.environ["FLINT_CARABINER_URL"] + "/readyz"], stdout=subprocess.DEVNULL).returncode == 0,
+    "Carabiner readiness after restart")
 begin = time.monotonic()
+start("worker")
+if pending_mail() != pending:
+    sys.exit("Pending Outbox jobs changed across restart")
+print("Five Outbox IDs and versions preserved across Carabiner and Worker restart")
 start("carabiner-worker")
 queued = [confirmation_link(address) for address in batch]
 print(f"Carabiner worker restart to {len(batch)} deliveries with both Servers stopped {time.monotonic()-begin:.2f}s")

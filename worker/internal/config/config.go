@@ -25,6 +25,7 @@ type Runtime struct {
 }
 
 type Whistle struct {
+	Namespace      string
 	URL            string
 	TLS            *tls.Config
 	TrustedIngress bool
@@ -72,6 +73,7 @@ func load(base shared.Runtime, lookup shared.Lookup) (Runtime, error) {
 	if err != nil || c.Document.URI() == publisher.URI() {
 		return Runtime{}, errors.New("FLINT_WHISTLE_CERT_FILE and FLINT_WHISTLE_KEY_FILE require a distinct publisher identity")
 	}
+	c.Whistle.Namespace = base.Namespace
 	c.Whistle.URL, c.Whistle.TLS = base.CarabinerURL, publisher.TLS()
 	dir := value("WHISTLE_CREDENTIAL_DIR")
 	if !c.Whistle.TrustedIngress && dir == "" {

@@ -1,19 +1,19 @@
 # Operating Flint
 
-Use the [disposable Compose deployment](../deploy/compose/README.md) for development. The [Kubernetes example](../deploy/kubernetes/README.md) illustrates two replicas. Neither supplies a production database, backup service, gateway or trusted administrator identity.
+Use the [disposable Compose deployment](../deploy/compose/README.md) for development. The [Kubernetes example](../deploy/kubernetes/README.md) illustrates two replicas. Neither supplies production storage, backup service, gateway or trusted administrator identity.
 
 ## Start and monitor
 
-1. Provision a [dedicated Flashlight database](flashlight.md#provision-an-issuer). Mount protected credentials read-only. Use [role-specific runtime settings](configuration.md#process-settings). Keep clocks synchronized and stop dispatch on clock anomalies. [Configure Whistle](#configure-whistle). Run the Server image once with entry point `/flint-init` before enabling any writer. Require exit status zero.
-2. Start `/flint` and `/flint-worker` as independent services, each without arguments. The Worker exposes `/livez` and `/readyz`. For the Server, check `GET /healthz` for process liveness and `GET /readyz` for access to the current database history and OIDC policy. Success is HTTP 204. An old replica can remain live after losing readiness. Drain it. A readiness probe does not test SMTP delivery.
+1. Provision a [dedicated Flashlight Namespace](flashlight.md#provision-an-issuer). Mount protected credentials read-only. Use [role-specific runtime settings](configuration.md#process-settings). Keep clocks synchronized and stop dispatch on clock anomalies. [Configure Whistle](#configure-whistle). Run the Server image once with entry point `/flint-init` before enabling any writer. Require exit status zero.
+2. Start `/flint` and `/flint-worker` as independent services, each without arguments. The Worker exposes `/livez` and `/readyz`. For the Server, check `GET /healthz` for process liveness and `GET /readyz` for access to the current Namespace history and OIDC policy. Success is HTTP 204. An old replica can remain live after losing readiness. Drain it. A readiness probe does not test SMTP delivery.
 3. Restrict `/operator` and `/metrics` to a private management network. Keep the original HTTPS host. Use `Authorization: Bearer <operator-token>` for account administration and a separate `Authorization: Bearer <metrics-token>` for `GET /metrics`. Both reject browser Origin headers. Give the collector only the metrics credential. The HTTP counter includes probes.
 4. Disable logging of query strings, fragments, authorization headers, cookies, payloads and credentials at all intermediaries. Protect backups and give operators individual identities and access logs outside Flint. Coordinate policy changes and [signing key rotations](integration.md) with a readiness check on each replica. Drain before SIGTERM. Allow at least 30 seconds for shutdown.
 
 ## Deploy the public identity contract
 
-The v0.9.0 cutover from v0.8.0 changes both subject identifiers and delivery ownership. Plan a replacement deployment. Select Server and Worker images from the same reviewed commit. Before switching traffic, test a transient delivery failure, verify that Whistle retries the original publication and confirm that a replay cannot reuse a live claim.
+Select Server and Worker images from the same reviewed commit. Test a transient delivery failure, verify that Whistle retries the original publication and confirm that a replay cannot reuse a live claim.
 
-1. For a replacement, resolve outstanding deletion obligations and reconcile any uncertain deliveries before cutover. Pause the old Whistle subscriptions, drain running attempts and fence all old writers and publishers. Keep the previous deployment and backups isolated. Provision a fresh database, issuer URL, history and keys. Use a fresh dedicated Whistle Keyspace for the new routing manifest and topics. The [v2 outbox](worker.md#job-and-outbox) rejects previous deployment formats and v1 Push messages. No in-place conversion or mixed rollout is supported. Never associate replacement accounts by email.
+1. Provision fresh storage, issuer URL, history and keys. Register the issuer Namespace and complete routing manifest. Use the [v2 outbox](worker.md#job-and-outbox).
 2. Review registration terms in all supported languages. Explain that all connected clients can match users by public ID. Have applications register again, discard stale sessions and verify the new issuer and audience. Use independently authenticated account linking when needed.
 3. Configure the current [client file](integration.md#operator-managed-clients), [Whistle routes](#configure-whistle) and deployment settings. Run `/flint-init` offline. Only publish traffic after both readiness checks pass. Check Discovery for the single public subject type. Test self-service registration, explicit first approval, secret rotation and application revocation from separate replicas. Review issuer limits before opening registration.
 4. For subsequent file revision changes within the same format, stop writers and drain in-flight deliveries before reinitializing. The initializer checks the roster, reconciles client and signing policy and validates jobs. A [restore](#backup-and-restore) with a fresh history discards old notifications and preserves deletion work. An interrupted initialization can resume under the same target while fenced. Do not downgrade or run mixed versions.
@@ -88,35 +88,13 @@ Choose **Verify and save** and verify with a passkey. Saving only commits the se
 
 Each queued message retains its sender, [language](localization.md) and original deadline. Empty sender names follow the service name at enqueue. Review pending deliveries before changing relays. Each new claim uses the current relay and credentials. Check that the relay accepts the original sender. An in-flight delivery may still use the previous settings.
 
-## Move an existing issuer to Carabiner
+## Configure Carabiner
 
-Flint v0.10.0 preserves the v0.9.0 data and job format.
-The separate v0.8.0 replacement procedure applies only to older issuers.
-Fence writers, drain in-flight attempts and preserve both source Keyspaces,
-backups, issuer history, encryption keys, subscriptions and pending jobs.
-Confirm that the target products support the existing manifests and
-storage versions. If they do not, keep the old deployment and follow the
-products' supported data transfer procedures before cutover. Never run
-initialization against a populated Keyspace or reset the queue.
-
-Set `FLINT_FLASHLIGHT_DATABASE` to the exact existing name, including
-`flint` for a deployment that used the former default. For an existing
-non-scoped name use `CARABINER_KEYSPACE_MODE=existing` on the host.
-Preserve the database and Whistle Topic mappings. Remove both product
-URL and CA settings and configure `FLINT_CARABINER_URL` and
-`FLINT_CARABINER_CA_FILE` on every role. Issue two distinct mTLS
-identities. Replace the Worker’s Publish tokens with its publisher
-certificate and key. Preserve the individual incoming Push credentials.
-
-Before resuming traffic, verify both index probes, an existing account,
-a committed outbox record and lookup of its original publication.
-Restart a Carabiner replica and confirm the same state through its peer.
-Keep the previous endpoints, image pins and credentials available for
-a fenced rollback. Never serve from two independent copies of the data.
+Set `FLINT_CARABINER_URL`, `FLINT_CARABINER_CA_FILE` and `FLINT_NAMESPACE` on every role. Use distinct mTLS identities for the Document and publisher roles. Configure matching destinations through `FLASHLIGHT_NAMESPACES` and `WHISTLE_NAMESPACES`. Every replica must agree on the logical name. Verify service permissions and initialize only fresh storage. Drain and replace one replica, then check the same account, pending work and publication receipts through its peer.
 
 ## Configure Whistle
 
-Use the [Whistle configuration guide](https://github.com/anaregdesign/whistle/blob/server/v0.10.0/docs/configuration.md) and [disposable example](../scripts/local-whistle.sh). Whistle and Flashlight use dedicated Keyspaces on the same three-Store Hitch cluster in the fixture. Do not reuse the issuer Keyspace. Configure one Push subscription on each source. Give each subscription a private redrive topic with a matching group and partition count.
+Use the [Whistle configuration guide](https://github.com/anaregdesign/whistle/blob/server/v0.11.0/docs/configuration.md) and [disposable example](../scripts/local-whistle.sh). Whistle and Flashlight use dedicated Keyspaces on the same three-Store Hitch cluster in the fixture. Do not reuse the issuer Keyspace. Configure one Push subscription on each source. Give each subscription a private redrive topic with a matching group and partition count.
 
 | Source | Subscription | Worker path | Purpose |
 | --- | --- | --- | --- |
@@ -126,7 +104,7 @@ Use the [Whistle configuration guide](https://github.com/anaregdesign/whistle/bl
 | `flint.events` | `flint.events.worker` | `/push/events` | RP events and back-channel logout |
 | `flint.purge` | `flint.purge.worker` | `/push/purge` | Consent and terms deletion work |
 
-Provision distinct [route credentials](configuration.md#process-settings). Reserve the mTLS publisher identity and producer IDs for this issuer's Workers. LookupPublish confirms admission by topic and producer ID. Its response cannot establish that the original payload bytes match. Keep other publishers out of this namespace. Restrict Push access to Whistle and prevent direct access around a trusted ingress. Disable automatic retries and request replay in gateways and proxies. Keep separate Whistle operator credentials outside Flint, including the Worker and browser. Give operators only the permissions needed for their subscriptions. Never grant Discard for purge work.
+Provision distinct [route credentials](configuration.md#process-settings). Reserve the mTLS publisher identity and producer IDs for this issuer's Workers. LookupPublish confirms admission by Namespace, topic and producer ID. Its response cannot establish that the original payload bytes match. Keep other publishers out of this namespace. Restrict Push access to Whistle and prevent direct access around a trusted ingress. Disable automatic retries and request replay in gateways and proxies. Keep separate Whistle operator credentials outside Flint, including the Worker and browser. Give operators only the permissions needed for their subscriptions. Never grant Discard for purge work.
 
 Set `tick_interval` only on `flint.reconcile`. Keep Whistle available when the Worker scales to zero. The Compose interval of five seconds yields a nominal 17,280 ticks per day per issuer. Thirty seconds yields 2,880 at the cost of longer discovery latency.
 
@@ -145,15 +123,15 @@ Flint commits the job with its business change in Flashlight. The Worker discove
 
 Retention settings govern eligibility for removal. They do not guarantee physical removal at the exact deadline. Monitor lag and capacity, including permanent subject, credential and handle reservations. Expired authority is rejected on use. Consent removal after account deletion runs in batches of at most 20 client IDs. Audit events retain opaque actor and target references, action, outcome and time.
 
-Monitor login completions, rate limits, SMTP health, Whistle backlog, retries and dead letters by subscription. Alert on delayed recovery delivery. Track database capacity including permanent reservations for interrupted flows. Measure the time until each application rejects a revoked test session. Keep credentials, addresses and subjects out of labels. A 60-second read limit requires each RP to enforce the [shared sign-in contract](shared-issuer.md#revocation-deadline).
+Monitor login completions, rate limits, SMTP health, Whistle backlog, retries and dead letters by subscription. Alert on delayed recovery delivery. Track Namespace capacity including permanent reservations for interrupted flows. Measure the time until each application rejects a revoked test session. Keep credentials, addresses and subjects out of labels. A 60-second read limit requires each RP to enforce the [shared sign-in contract](shared-issuer.md#revocation-deadline).
 
 ## Backup and restore
 
 Use [offline checkpoints](platform.md#offline-checkpoint) to compare the fenced source with a restored copy of the same format. Reconcile staff roles, external bindings, recovery credentials, retained decisions, deletion cases and grant revocations alongside the existing evidence. Pause Whistle reservations and drain in-flight attempts. A history change drops old notifications and preserves outstanding deletion progress under fresh publication identities. Reconcile each pending purge with independent evidence before reopening traffic.
 
-1. Before production, establish independent evidence of all security changes and permanent allocations through the recovery point. Back up the encrypted Keyspace and protect its data key separately. Test recovery of that key. A new data key cannot decrypt the existing database or recover its private mailbox indexes.
+1. Before production, establish independent evidence of all security changes and permanent allocations through the recovery point. Back up the encrypted Keyspace and protect its data key separately. Test recovery of that key. A new data key cannot decrypt the existing Namespace or recover its private mailbox indexes.
 2. Stop traffic, isolate the restored cluster and fence **all** writers, including workers. Discard old requests, cursors and cached versions. Reconcile post-snapshot changes from independent records, including deletions, field removals, retired identifiers, connection and consent generations, recovery protection, credentials, suspensions, policy and key changes. A bounded audit view or an earlier snapshot cannot establish continuity. Keep the issuer offline if evidence is incomplete.
-3. Keep the issuer and data key unchanged. Set `FLINT_PREVIOUS_HISTORY` to the history in the reconciled database and `FLINT_HISTORY` to a fresh, never-used ID. Use the isolated `/flint-init` command to compare any required trusted checkpoint and change the marker. Successful binding invalidates previous ephemeral authority and fences writers using the previous marker in this database. External fencing is still required for any separate database copy.
+3. Keep the issuer and data key unchanged. Set `FLINT_PREVIOUS_HISTORY` to the history in the reconciled Namespace and `FLINT_HISTORY` to a fresh, never-used ID. Use the isolated `/flint-init` command to compare any required trusted checkpoint and change the marker. Successful binding invalidates previous ephemeral authority and fences writers using the previous marker in this Namespace. External fencing is still required for any separate Namespace copy.
 4. Remove `FLINT_PREVIOUS_HISTORY` and `FLINT_RESTORE_CHECKPOINT_FILE`, keep the new ID on all replicas and restart. If interrupted after reserving the new history, inspect the marker and resume initialization with the new ID and both one-time variables removed. Verify readiness and rejection of old links, codes, sessions and tokens. Verify retained subjects, revocations and deleted data against independent evidence before admitting traffic. For uncertain requests, reconcile the receipt internally. Never replay an ambiguous grant or restore a prior history ID.
 
 ## Publish a container image
@@ -182,4 +160,4 @@ Publishing an image leaves running issuers unchanged. Each installation needs it
 
 ## Before launch
 
-Confirm the final issuer, RP ID, trusted DNS, TLS, approved client owners and callbacks, SMTP, service name, administrator verification procedure and client key custody. [Review the registration terms](#publish-registration-terms) for your deployment before inviting users. Set lifetimes, send limits, clock tolerances, retention and recovery objectives. Exercise the [release scenarios](external-specification.md#operations-and-release-acceptance) with the actual gateway, backup mechanism, supported browsers and physical authenticators. Qualify database failover separately. See [implementation coverage](verification.md#implementation-checks) for the local evidence and its limits.
+Confirm the final issuer, RP ID, trusted DNS, TLS, approved client owners and callbacks, SMTP, service name, administrator verification procedure and client key custody. [Review the registration terms](#publish-registration-terms) for your deployment before inviting users. Set lifetimes, send limits, clock tolerances, retention and recovery objectives. Exercise the [release scenarios](external-specification.md#operations-and-release-acceptance) with the actual gateway, backup mechanism, supported browsers and physical authenticators. Qualify Namespace failover separately. See [implementation coverage](verification.md#implementation-checks) for the local evidence and its limits.

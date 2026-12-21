@@ -3,7 +3,7 @@ import Flint.Apply
 
 /-!
 Refinement for one issuer's two permanent reservation indexes. The ledger
-carries the decoded values. The database projection tracks occupancy and
+carries the decoded values. The Namespace projection tracks occupancy and
 versions. Key encoding and decoding are obligations of the Go adapter.
 -/
 namespace Flint.Allocation

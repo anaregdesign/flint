@@ -17,7 +17,8 @@ const maxBytes = 512 << 10
 func envelope(m *pb.Message) *pb.Delivery {
 	now := time.Now()
 	return &pb.Delivery{
-		Message: m, Subscription: m.Topic + ".worker", PublicationId: "pub1", DeliveryId: "delivery1",
+		Namespace: "flint",
+		Message:   m, Subscription: m.Topic + ".worker", PublicationId: "pub1", DeliveryId: "delivery1",
 		Origin: &pb.Origin{EventId: make([]byte, 32), Partition: 1, Offset: 12}, TransportEventId: make([]byte, 32),
 		Partition: 1, Offset: 12, Lane: pb.Lane_LANE_NORMAL, Attempt: 1,
 		Deadline: now.Add(30 * time.Second).UnixMilli(), PushDeadline: now.Add(15 * time.Second).UnixMilli(),

@@ -4,7 +4,7 @@ import Flint.Identity
 import Flint.Connection
 
 /-!
-A linearization point in the shared database, independent of replica.
+A linearization point in the shared Namespace, independent of replica.
 The request contains authenticated client identity and S256(verifier), or
 validated enrollment evidence. Raw network data cannot supply these facts.
 All times are samples immediately before submission, in one clock domain.

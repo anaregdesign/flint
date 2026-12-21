@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare all Boolean configurations with the actual Worker and Core loaders.
+# Compare all flag combinations across the selected Namespace examples with the actual Worker and Core loaders.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)

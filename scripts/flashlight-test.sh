@@ -3,39 +3,40 @@
 set -euo pipefail
 umask 077
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-fixture_database() {
-    (cd "$repo/server" && go run -mod=readonly ./integration/fixturedb)
+fixture_namespace() {
+    (cd "$repo/server" && go run -mod=readonly ./integration/fixturens)
 }
-export FLINT_FLASHLIGHT_DATABASE=${FLINT_FLASHLIGHT_DATABASE-local.flint.flashlight.main}
-selected=$(fixture_database)
+export FLINT_NAMESPACE=${FLINT_NAMESPACE-flint}
+selected=$(fixture_namespace)
 provision=("$selected")
-# A normal issuer uses one database. Only the standalone isolation test
+# A normal issuer uses one namespace. Only the standalone isolation test
 # requests another, validated using the same environment parser.
-if [[ $# -eq 0 && -n ${FLINT_TEST_FLASHLIGHT_OTHER_DATABASE:-} ]]; then
-    other=$(FLINT_FLASHLIGHT_DATABASE="$FLINT_TEST_FLASHLIGHT_OTHER_DATABASE" fixture_database)
+if [[ $# -eq 0 && -n ${FLINT_TEST_OTHER_NAMESPACE:-} ]]; then
+    other=$(FLINT_NAMESPACE="$FLINT_TEST_OTHER_NAMESPACE" fixture_namespace)
     if [[ "$other" == "$selected" ]]; then
-        echo 'The isolation test requires distinct database names.' >&2
+        echo 'The isolation test requires distinct namespace names.' >&2
         exit 1
     fi
     provision+=("$other")
 else
-    unset FLINT_TEST_FLASHLIGHT_OTHER_DATABASE
+    unset FLINT_TEST_OTHER_NAMESPACE
 fi
 # Canonical Keyspace names contain no quotes or JSON escapes.
-databases=$(printf '"%s",' "${provision[@]}")
-databases="[${databases%,}]"
+namespaces=$(printf '"%s",' "${provision[@]}")
+namespaces="[${namespaces%,}]"
 # Grant the two coordinators access only to their own Keyspaces.
-grants=$(printf 'coordinator/flint-fixture=%s,' "${provision[@]}")
-grants="${grants%,},coordinator/whistle-fixture=local.flint.whistle.main"
+grants=$(printf 'coordinator/flint-fixture=flashlight.%s,' "${provision[@]}")
+grants+=$(printf 'coordinator/whistle-fixture=whistle.%s,' "${provision[@]}")
+grants=${grants%,}
 host=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
 if [[ "$host" != unix://* ]]; then
     echo 'The test fixture requires a local Docker daemon.' >&2
     exit 1
 fi
 
-# Multi-platform indexes from the Flashlight v0.18.0 / Hitch Store v0.19.0 release.
-flashlight=${FLINT_TEST_INIT_IMAGE:-ghcr.io/anaregdesign/flashlight@sha256:7e7876ec28a619af472795aa94e6ab0dad39604591152717b910492e7b340826}
-export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:e56519f1782f6c8ffff720b4238e141baf2cb17f2a329a0abfce18383c8d4210}
+# Multi-platform indexes for Carabiner v0.2.0, Flashlight v0.19.0 and Hitch Store v0.19.0.
+flashlight=${FLINT_TEST_INIT_IMAGE:-ghcr.io/anaregdesign/flashlight@sha256:b6de986d036b001d354284db0e131d523de10ebbab0e70214dc02d95dde8f937}
+export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:cce8538cc8bcd61c101eb786e04494240082f9e9662bcaa9253c3e86e063d1d6}
 store=ghcr.io/anaregdesign/hitch-store@sha256:65f62c077d1eae477d3ce5328f49aadb23ea11a11ba3c578bfd65c86c9c212c6
 seeds=1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
 name="flint-test-$(openssl rand -hex 8)"
@@ -109,19 +110,19 @@ for id in 1 2 3; do
         --env HITCH_STORE_ID="$id" --env HITCH_STORE_DATA_DIR=/var/lib/hitch \
         --env HITCH_STORE_KEYSPACE_GRANTS="$grants" --env HITCH_STORE_MESSAGING="$WHISTLE_FIXTURE_POLICY" \
         --env HITCH_STORE_SEEDS="$seeds" --env HITCH_STORE_BOOTSTRAP=true \
-        --env HITCH_CLUSTER_INCARNATION="$incarnation" --env HITCH_STORE_SPLITS="$selected:03" \
+        --env HITCH_CLUSTER_INCARNATION="$incarnation" --env HITCH_STORE_SPLITS="flashlight.$selected:03" \
         --env HITCH_TLS_CA_FILE=/tls/ca.pem --env HITCH_TLS_CERT_FILE=/tls/cert.pem \
         --env HITCH_TLS_KEY_FILE=/tls/key.pem "$store" >/dev/null
 done
 
-database=("${run[@]}" --mount "type=bind,source=$work/coordinator,target=/hitch,readonly"
+namespace=("${run[@]}" --mount "type=bind,source=$work/coordinator,target=/hitch,readonly"
     --env FLASHLIGHT_HITCH_MODE=direct --env FLASHLIGHT_HITCH_SEEDS="$seeds"
     --env FLASHLIGHT_HITCH_CA_FILE=/hitch/ca.pem --env FLASHLIGHT_HITCH_CERT_FILE=/hitch/cert.pem
     --env FLASHLIGHT_HITCH_KEY_FILE=/hitch/key.pem)
 
 # Wait for an authenticated read of the empty Keyspace. Never retry initialization.
 for attempt in {1..15}; do
-    "${database[@]}" --rm --entrypoint /usr/local/bin/flashlight --env FLASHLIGHT_DATABASES="$databases" \
+    "${namespace[@]}" --rm --entrypoint /usr/local/bin/flashlight --env FLASHLIGHT_NAMESPACES="$namespaces" \
         --mount "type=bind,source=$work/server,target=/tls,readonly" \
         --env FLASHLIGHT_TLS_CERT_FILE=/tls/cert.pem --env FLASHLIGHT_TLS_KEY_FILE=/tls/key.pem \
         --env FLASHLIGHT_TLS_CLIENT_CA_FILE=/tls/ca.pem \
@@ -136,9 +137,9 @@ for attempt in {1..15}; do
     fi
     sleep 0.5
 done
-for db in "${provision[@]}"; do
-    "${database[@]}" --rm --entrypoint /usr/local/bin/flashlight-init \
-        --env FLASHLIGHT_HITCH_KEYSPACE="$db" \
+for target in "${provision[@]}"; do
+    "${namespace[@]}" --rm --entrypoint /usr/local/bin/flashlight-init \
+        --env FLASHLIGHT_NAMESPACE="$target" \
         --env 'FLASHLIGHT_INDEXES=[
           {"collection":"flint","name":"by_expiry","fields":[{"path":["expiry_ms"],"type":"int64"}]},
           {"collection":"flint","name":"by_audit_expiry","fields":[{"path":["audit_order"],"type":"int64"}]}
@@ -148,31 +149,33 @@ done
 export FLINT_CARABINER_CA_FILE="$work/document/ca.pem"
 export FLINT_FLASHLIGHT_CERT_FILE="$work/document/cert.pem"
 export FLINT_FLASHLIGHT_KEY_FILE="$work/document/key.pem"
-keyspace_mode=scoped
-for db in "${provision[@]}"; do
-    if [[ ! $db =~ ^local[.]flint[.]flashlight[.][a-z][a-z0-9-]*$ ]]; then keyspace_mode=existing; fi
-done
 start_server() {
-    local role=$1 alias=$2 url
-    "${database[@]}" --detach --name "$name-$role" --network-alias "$alias" --publish 127.0.0.1::8080 \
+    local role=$1 alias=$2
+    "${namespace[@]}" --detach --name "$name-$role" --network-alias "$alias" --publish 127.0.0.1::8080 \
         --mount "type=bind,source=$work/server,target=/tls,readonly" \
         --mount "type=bind,source=$WHISTLE_FIXTURE_DIR/coordinator,target=/coordinator,readonly" \
         --mount "type=bind,source=$WHISTLE_FIXTURE_DIR/credentials,target=/credentials,readonly" \
         --mount "type=bind,source=$WHISTLE_FIXTURE_DIR/ca.pem,target=/whistle-ca.pem,readonly" \
         --env CARABINER_MODE=serve --env CARABINER_PRODUCTS=whistle,flashlight \
-        --env CARABINER_ENVIRONMENT=local --env CARABINER_APPLICATIONS=flint \
-        --env CARABINER_KEYSPACE_MODE="$keyspace_mode" --env CARABINER_LISTEN_ADDR=:8080 \
+        --env CARABINER_LISTEN_ADDR=:8080 \
         --env CARABINER_TLS_CERT_FILE=/tls/cert.pem --env CARABINER_TLS_KEY_FILE=/tls/key.pem \
         --env CARABINER_TLS_PROBE_CA_FILE=/tls/ca.pem \
         --env 'CARABINER_TLS_PROBE_CLIENT_URIS=["spiffe://flint.test/probe"]' \
-        --env FLASHLIGHT_DATABASES="$databases" --env FLASHLIGHT_TLS_CLIENT_CA_FILE=/tls/ca.pem \
+        --env FLASHLIGHT_NAMESPACES="$namespaces" --env FLASHLIGHT_TLS_CLIENT_CA_FILE=/tls/ca.pem \
         --env 'FLASHLIGHT_TLS_DOCUMENT_CLIENT_URIS=["spiffe://flint.test/document"]' \
-        --env WHISTLE_HITCH_KEYSPACE=local.flint.whistle.main --env WHISTLE_HITCH_SEEDS="$seeds" \
+        --env WHISTLE_HITCH_SEEDS="$seeds" \
         --env WHISTLE_HITCH_CA_FILE=/coordinator/ca.pem --env WHISTLE_HITCH_CERT_FILE=/coordinator/cert.pem \
         --env WHISTLE_HITCH_KEY_FILE=/coordinator/key.pem --env WHISTLE_HITCH_POLICY_FILE=/coordinator/messaging.json \
-        --env WHISTLE_TOPICS="$WHISTLE_FIXTURE_TOPICS" --env WHISTLE_TLS_CLIENT_CA_FILE=/whistle-ca.pem \
+        --env WHISTLE_NAMESPACES="$WHISTLE_FIXTURE_NAMESPACES" --env WHISTLE_TLS_CLIENT_CA_FILE=/whistle-ca.pem \
         "$CARABINER_IMAGE" >/dev/null
-    url="https://$(docker port "$name-$role" 8080/tcp)"
+    wait_server "$role"
+}
+wait_server() {
+    local role=$1 url
+    url="https://$(docker port "$name-$role" 8080/tcp)" || {
+        docker logs "$name-$role" >&2
+        return 1
+    }
     for _ in {1..60}; do
         if curl --silent --fail --noproxy '*' --max-time 1 --output /dev/null \
             --cacert "$FLINT_CARABINER_CA_FILE" --cert "$work/probe/cert.pem" \
@@ -194,6 +197,16 @@ if [[ $# -gt 0 ]]; then
     export FLINT_TEST_FLASHLIGHT_TLS_DIR="$work/document"
     "$@"
 else
+    if [[ -n ${FLINT_TEST_OTHER_NAMESPACE:-} ]]; then
+        publication() {
+            FLINT_TEST_PUBLICATION_PHASE="$1" go -C "$repo/worker" test -mod=readonly -race -count=1 \
+                -timeout=1m -v -run '^TestNamespacePublication$' ./internal/whistle
+        }
+        publication publish
+        docker restart "$name-primary" >/dev/null
+        FLINT_CARABINER_URL=$(wait_server primary)
+        publication recover
+    fi
     cd "$repo/server"
     go test -mod=readonly -race -count=1 -timeout=3m -v -run '^TestFlashlight' ./integration
 fi
