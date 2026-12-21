@@ -181,6 +181,10 @@ type AuditEvent struct {
 	Time                           time.Time
 }
 
+// Commit submits a transaction at most once. On the first submission only
+// ErrConflict establishes a failed precondition. After an uncertain Apply,
+// a mismatched receipt returns ErrUnavailable even if the change took effect.
+// Calling Commit again on a closed transaction is always rejected locally.
 func (t *Tx) Commit() (result error) {
 	if t.done {
 		return ErrConflict

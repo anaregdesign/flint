@@ -39,13 +39,18 @@ func TestOutboxOracle(t *testing.T) {
 		"fresh": firstSend, "unknown": needLookup, "missing": confirmedMissing,
 	}
 	scanner := bufio.NewScanner(f)
-	rows := 0
+	seen := map[string]bool{}
 	for scanner.Scan() {
 		var state, proof, want string
 		var first, now int64
 		if _, err := fmt.Sscan(scanner.Text(), &state, &first, &now, &proof, &want); err != nil {
 			t.Fatal(err)
 		}
+		key := fmt.Sprintf("%s/%d/%d/%s", state, first, now, proof)
+		if seen[key] {
+			t.Fatal("duplicate", key)
+		}
+		seen[key] = true
 		s, known := states[state]
 		e, valid := evidence[proof]
 		if !known || !valid {
@@ -55,9 +60,8 @@ func TestOutboxOracle(t *testing.T) {
 		if string(got) != want {
 			t.Errorf("vector %q produced %s", scanner.Text(), got)
 		}
-		rows++
 	}
-	if scanner.Err() != nil || rows != 120 {
-		t.Fatalf("read %d vectors: %v", rows, scanner.Err())
+	if scanner.Err() != nil || len(seen) != 144 {
+		t.Fatalf("read %d vectors: %v", len(seen), scanner.Err())
 	}
 }

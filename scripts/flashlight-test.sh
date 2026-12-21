@@ -32,9 +32,9 @@ if [[ "$host" != unix://* ]]; then
     exit 1
 fi
 
-# Multi-platform indexes from the Flashlight v0.12.0 / Hitch Store v0.17.0 release.
-flashlight=ghcr.io/anaregdesign/flashlight@sha256:146933be9014af6debfa5d5a7a5a4df3f11d7dca9464a8c5a49aefe7013d71f8
-store=ghcr.io/anaregdesign/hitch-store@sha256:9af1616d5a366f1915c548eb8eab54d7c9136f3f5b8c13456670278eee96f87b
+# Multi-platform indexes from the Flashlight v0.13.3 / Hitch Store v0.19.0 release.
+flashlight=ghcr.io/anaregdesign/flashlight@sha256:dfb4bb3d44e836b5375ec67aba96d12c850250f0bee23692219650c57ed74adf
+store=ghcr.io/anaregdesign/hitch-store@sha256:65f62c077d1eae477d3ce5328f49aadb23ea11a11ba3c578bfd65c86c9c212c6
 seeds=1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
 name="flint-test-$(openssl rand -hex 8)"
 work=$(mktemp -d "${TMPDIR:-/tmp}/flint-test.XXXXXXXX")

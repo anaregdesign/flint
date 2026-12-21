@@ -367,16 +367,50 @@ theorem recovery_identity {m : Recovery} {a a' : Account.State} {version key : N
 /-- A read of an operation receipt can confirm a decision, never issue another
 token. Missing evidence after an uncertain outcome is not evidence of abort. -/
 inductive Resolution where
-  | confirmed | conflict | unresolved
+  | confirmed | inconsistent | unresolved
   deriving DecidableEq
 
 def reconcile (request : Nat) (storedDigest : Option Nat) : Resolution :=
   match storedDigest with
   | none => .unresolved
-  | some digest => if request = digest then .confirmed else .conflict
+  | some digest => if request = digest then .confirmed else .inconsistent
 
 theorem confirmation_requires_match (d : Nat) (stored : Option Nat) :
     reconcile d stored = .confirmed ↔ stored = some d := by
   cases stored <;> simp [reconcile] <;> grind
+
+-- Map guarded writes to the caller of Tx.Commit. Only a definite
+-- precondition failure permits revalidation for another attempt.
+inductive ApplyEvidence
+  | committed | failedPrecondition | unknown (stored : Option Nat)
+  deriving DecidableEq
+
+inductive CommitResult
+  | success | conflict | unavailable | unknown
+  deriving DecidableEq
+
+def commitResult (request : Nat) : ApplyEvidence → CommitResult
+  | .committed => .success
+  | .failedPrecondition => .conflict
+  | .unknown stored => match reconcile request stored with
+    | .confirmed => .success
+    | .inconsistent => .unavailable
+    | .unresolved => .unknown
+
+theorem conflict_iff (d : Nat) (e : ApplyEvidence) :
+    commitResult d e = .conflict ↔ e = .failedPrecondition := by
+  cases e <;> simp [commitResult]
+  split <;> simp
+
+theorem unknown_success_iff (d : Nat) (stored : Option Nat) :
+    commitResult d (.unknown stored) = .success ↔ stored = some d := by
+  rw [← confirmation_requires_match]
+  simp only [commitResult]
+  cases reconcile d stored <;> simp
+
+theorem inconsistent_receipt {requested stored : Nat} (different : requested ≠ stored) :
+    let result := commitResult requested (.unknown (some stored))
+    result = .unavailable ∧ result ≠ .success ∧ result ≠ .conflict := by
+  simp [commitResult, reconcile, different]
 
 end Flint.Exchange

@@ -21,10 +21,10 @@ x-flint: &runtime
 x-ready: &ready
   flint-init: {condition: service_completed_successfully}
 
-# Whistle v0.3.0 and a dedicated Hitch v0.18.0 cluster.
+# Whistle v0.3.1 and a dedicated Hitch v0.19.0 cluster.
 x-seeds: &seeds 1=https://whistle-store-1:8443,2=https://whistle-store-2:8443,3=https://whistle-store-3:8443
 x-store: &store
-  image: ghcr.io/anaregdesign/hitch-store@sha256:b5c7e28621b8474c07fc6a3b83eb7316965931d77d5fef7037c778eb178956f8
+  image: ghcr.io/anaregdesign/hitch-store@sha256:65f62c077d1eae477d3ce5328f49aadb23ea11a11ba3c578bfd65c86c9c212c6
   labels: *labels
   environment: &store-env
     HITCH_STORE_SEEDS: *seeds
@@ -96,7 +96,7 @@ services:
       - ${WHISTLE_FIXTURE_DIR}/worker:/tls:ro
 
   whistle:
-    image: ghcr.io/anaregdesign/whistle@sha256:c31f969ea4218c942019b17c90fd3b5ed8344d91bc5bfd4339195afe277f97b2
+    image: ghcr.io/anaregdesign/whistle@sha256:d4402400f13b49e480bfd34bf93049951513cb6c35ab1362b7b2cfcc7764a205
     labels: *labels
     depends_on: [whistle-store-1, whistle-store-2, whistle-store-3, worker]
     restart: "on-failure:5"

@@ -3,7 +3,7 @@ module github.com/anaregdesign/flint/server
 go 1.26.11
 
 require (
-	github.com/anaregdesign/flint/core v0.8.0
+	github.com/anaregdesign/flint/core v0.9.0
 	github.com/coreos/go-oidc/v3 v3.18.0
 	github.com/go-jose/go-jose/v4 v4.1.4
 	golang.org/x/oauth2 v0.38.0
@@ -12,7 +12,7 @@ require (
 require (
 	connectrpc.com/connect v1.21.1 // indirect
 	github.com/anaregdesign/flashlight/pb v0.10.0 // indirect
-	github.com/anaregdesign/flashlight/sdk v0.11.0 // indirect
+	github.com/anaregdesign/flashlight/sdk v0.11.1 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.4 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/go-webauthn/webauthn v0.18.2 // indirect

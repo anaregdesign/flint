@@ -7,9 +7,9 @@ open Flint.Outbox
 def main : IO Unit := do
   let first := 1700000001000000000
   let limit := first + window - budget
-  let times := [first - 1, first, first + 60000000000,
+  let times := [first - 1, first, first + 1000000, first + 60000000000,
     limit - 1000000, limit - 1, limit, limit + 1,
-    first + window - 1000000, first + window, first + window + 1]
+    first + window - 1000000, first + window, first + window + 1, first + window + 1000000]
   let id : Identity := ⟨10, 20, 0, 30⟩
   for (state, label) in [(State.pending, "pending"), (.lookupOnly, "lookup-only"),
       (.accepted 42, "accepted"), (.quarantined, "quarantined")] do

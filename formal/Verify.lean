@@ -3,7 +3,7 @@ import Flint
 
 open Lean Elab Command System
 
-private def reviewedSpec := "25e1dd47642869bfe9f8beafa2cd190cb909cb1f"
+private def reviewedSpec := "8770ad3738cdf6d5777c0313dd5a8de625661004"
 
 private partial def sourceModules (dir : FilePath) (parent : Name) : IO (Array Name) := do
   let mut result := #[]
@@ -33,7 +33,7 @@ run_cmd do
       ("account-center", "b6180a7346a0ea6d59b4a1595b8c036a12af1730"),
       ("access-options", "75766e923289bb11365727af30fb82b96ed09720"),
       ("oauth", "cd468be74cc102abd382119ccad1b4a6b152f254"),
-      ("worker", "8ddfd4bdded1443dd60f2066e12fbf08cac0aec1"),
+      ("worker", "f112fa369076c0df6559b344704a48fc79cf9a33"),
       ("platform", "ab8f5c808025ad1eff69c8f8c3cce5eb7e3623ce")] do
     let actual ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/" ++ name ++ ".md"]}
     unless actual.exitCode == 0 && actual.stdout.trimAscii.toString == expected do

@@ -26,6 +26,7 @@ import Flint.OAuth
 import Flint.Platform
 import Flint.Outbox
 import Flint.Jobs
+import Flint.Delivery
 import Flint.Replicas
 import Flint.Push
 import Flint.Developer

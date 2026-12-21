@@ -36,7 +36,7 @@ jobs:
         with:
           version: "1.72.0"
           setup_only: true
-      - name: Verify generated files and Whistle v0.3.0 SDK parity
+      - name: Verify generated files and Whistle v0.3.1 SDK parity
         if: matrix.module == 'worker'
         run: |
           ./generate.sh
