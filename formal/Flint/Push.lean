@@ -131,12 +131,12 @@ def sendEnd (r : Request) (d : Envelope) (c : Claim) :=
 -- The dispatch test is re-evaluated at the start of external I/O.
 def canSend (e : Endpoint) (d : Envelope) (r : Request) (c : Claim) (now : Nat) : Bool :=
   dispatch e d r now && (d.kind == .mail true || d.kind == .mail false || d.kind == .event) &&
-    c.confirmed && c.eligible && now + 1000 ≤ sendEnd r d c
+    c.confirmed && c.eligible && now + 1000 < sendEnd r d c
 
 theorem send_budget {e : Endpoint} {d : Envelope} {r : Request} {c : Claim} {now : Nat}
     (ok : canSend e d r c now) :
     dispatch e d r now ∧ ((d.kind = .mail true ∨ d.kind = .mail false) ∨ d.kind = .event) ∧ c.confirmed ∧ c.eligible ∧
-    now + 1000 ≤ sendEnd r d c ∧ sendEnd r d c + 4000 ≤ workEnd r d ∧
+    now + 1000 < sendEnd r d c ∧ sendEnd r d c + 4000 ≤ workEnd r d ∧
     sendEnd r d c + 4000 ≤ c.leaseEnd ∧ sendEnd r d c + 4000 ≤ c.jobEnd := by
   simp [canSend, Bool.or_eq_true, and_assoc] at ok
   obtain ⟨authorized, kind, confirmed, eligible, enough⟩ := ok

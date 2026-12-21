@@ -6,6 +6,16 @@ The adapter authenticates delivery, checks its binding and re-reads eligibility.
 A receipt may be lost even though the state transition committed. -/
 namespace Flint.Jobs
 
+-- Order only, independent of retry policy. The adapter compares the pair
+-- lexicographically so no machine multiplication or overflow is required.
+def rank (cycle attempt : Nat) := cycle * 32 + attempt
+
+theorem rank_order {cycle attempt next trial : Nat}
+    (a : 0 < attempt ∧ attempt ≤ 32) (b : 0 < trial ∧ trial ≤ 32) :
+    rank cycle attempt < rank next trial ↔ cycle < next ∨ cycle = next ∧ attempt < trial := by
+  unfold rank
+  omega
+
 structure Claim where
   attempt : Nat
   stop : Nat
@@ -13,11 +23,12 @@ structure Claim where
 
 structure Row where
   version : Nat
+  lastAttempt : Nat
   claim : Option Claim
   closed : Bool
   deriving DecidableEq, Repr
 
-def initial : Row := ⟨0, none, false⟩
+def initial : Row := ⟨0, 0, none, false⟩
 
 structure Request where
   version : Nat
@@ -34,11 +45,11 @@ def untilTime (deadline : Nat) (r : Request) :=
 
 def claimable (deadline : Nat) (s : Row) (r : Request) : Bool :=
   !s.closed && r.eligible && !busy s r.now && decide
-    (s.version = r.version ∧ r.now + 5000 ≤ untilTime deadline r)
+    (s.version = r.version ∧ s.lastAttempt < r.attempt ∧ r.now + 5000 ≤ untilTime deadline r)
 
 def acquire (deadline : Nat) (s : Row) (r : Request) : Row :=
   if claimable deadline s r then
-    ⟨s.version + 1, some ⟨r.attempt, untilTime deadline r⟩, false⟩
+    ⟨s.version + 1, r.attempt, some ⟨r.attempt, untilTime deadline r⟩, false⟩
   else s
 
 def owns (s : Row) (version attempt now : Nat) : Bool :=
@@ -47,7 +58,7 @@ def owns (s : Row) (version attempt now : Nat) : Bool :=
 
 def send (s : Row) (version attempt now : Nat) (confirmed : Bool) : Bool :=
   confirmed && owns s version attempt now &&
-    s.claim.any fun c => now + 5000 ≤ c.stop
+    s.claim.any fun c => now + 5000 < c.stop
 
 inductive Outcome | success | rejected | transient deriving DecidableEq
 
@@ -55,7 +66,7 @@ inductive Outcome | success | rejected | transient deriving DecidableEq
 -- unchanged. A stale result can neither delete nor release another claim.
 def finish (s : Row) (version attempt now : Nat) (out : Outcome) : Row :=
   if owns s version attempt now then
-    ⟨s.version + 1, none, out != .transient⟩
+    ⟨s.version + 1, s.lastAttempt, none, out != .transient⟩
   else s
 
 def response (s : Row) (version attempt now : Nat) (out : Outcome)
@@ -70,9 +81,22 @@ variable {d v a t : Nat} {s : Row} {r : Request}
 
 theorem claim_guard (ok : claimable d s r) :
     s.closed = false ∧ r.eligible ∧ busy s r.now = false ∧ s.version = r.version ∧
-    r.now + 5000 ≤ d ∧ r.now + 5000 ≤ r.workEnd := by
+    s.lastAttempt < r.attempt ∧ r.now + 5000 ≤ d ∧ r.now + 5000 ≤ r.workEnd := by
   simp [claimable, untilTime, Nat.le_min, and_assoc] at ok
   exact ok
+
+theorem no_replay (ok : claimable d s r) (next : Request) (old : next.attempt ≤ r.attempt)
+    (v a t : Nat) :
+    let held := acquire d s r
+    claimable d held next = false ∧
+      claimable d (finish held v a t .transient) next = false := by
+  simp only [acquire, ok, ↓reduceIte, finish]
+  split <;> simp [claimable, Nat.not_lt.mpr old]
+
+theorem send_margin (c : Claim) (held : s.claim = some c) (ok : send s v a t true) :
+    t + 5000 < c.stop := by
+  simp [send, held] at ok
+  exact ok.2
 
 theorem unknown_claim : send s v a t false = false := rfl
 
@@ -96,7 +120,7 @@ theorem expiry_replaces (ok : claimable d s r) (old : Claim)
   simp [idle, acquire, ok, finish, owns]
 
 theorem retry_bound (held : owns s v a t) :
-    finish s v a t .transient = ⟨s.version + 1, none, false⟩ ∧
+    finish s v a t .transient = ⟨s.version + 1, s.lastAttempt, none, false⟩ ∧
     response s v a t .transient true = .temporary := by
   simp [finish, response, held]
 
@@ -117,25 +141,28 @@ inductive Action
 def step (d : Nat) (s : Row) : Action → Row
   | .push req => acquire d s req
   | .complete version attempt now out => finish s version attempt now out
-  | .retire => if s.closed then s else ⟨s.version+1, none, true⟩
+  | .retire => if s.closed then s else ⟨s.version+1, s.lastAttempt, none, true⟩
 
 def safe (d : Nat) (s : Row) : Prop :=
   (s.closed = true → s.claim = none) ∧ ∀ c, s.claim = some c → c.stop ≤ d
 
 theorem trace_safe (events : List Action) (valid : safe d s) :
     let last := events.foldl (step d) s
-    safe d last ∧ s.version ≤ last.version ∧ (s.closed = true → last = s) := by
+    safe d last ∧ s.version ≤ last.version ∧ s.lastAttempt ≤ last.lastAttempt ∧
+    (s.closed = true → last = s) := by
   induction events generalizing s with
   | nil => simp [valid]
   | cons e rest ih =>
     have one : safe d (step d s e) ∧ s.version ≤ (step d s e).version ∧
+        s.lastAttempt ≤ (step d s e).lastAttempt ∧
         (s.closed = true → step d s e = s) := by
       cases e with
       | push req =>
         by_cases ok : claimable d s req = true
         · have live := (claim_guard ok).1
           have limit := (lease_bound ok).2.1
-          simp [step, acquire, ok, safe, live, limit]
+          have fresh := Nat.le_of_lt (claim_guard ok).2.2.2.2.1
+          simp [step, acquire, ok, safe, live, limit, fresh]
         · simp [step, acquire, ok, valid]
       | complete version attempt now out =>
         by_cases ok : owns s version attempt now = true
@@ -146,11 +173,11 @@ theorem trace_safe (events : List Action) (valid : safe d s) :
         cases h : s.closed
         · simp [step, h, safe]
         · simp [step, h, valid]
-    obtain ⟨inv, mono, stays⟩ := ih one.1
+    obtain ⟨inv, mono, ordered, stays⟩ := ih one.1
     simp only [List.foldl_cons]
-    refine ⟨inv, Nat.le_trans one.2.1 mono, ?_⟩
+    refine ⟨inv, Nat.le_trans one.2.1 mono, Nat.le_trans one.2.2.1 ordered, ?_⟩
     intro closed
-    rw [stays (by rw [one.2.2 closed, closed]), one.2.2 closed]
+    rw [stays (by rw [one.2.2.2 closed, closed]), one.2.2.2 closed]
 
 theorem initial_safe (d : Nat) : safe d initial := by simp [safe, initial]
 

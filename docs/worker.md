@@ -21,16 +21,18 @@ disposable telemetry can be process-local. No response requires a subsequent
 goroutine. Stopping all Servers must leave delivery and cleanup operational.
 Stopping all Workers must leave expiry, deletion and revocation effective.
 
-Run the no-argument initializer offline with writers fenced. Check the issuer,
-history reservation and any required restore evidence. Transition the
-deployment to initializing under its observed version before changing the
-roster, registry or queue. Complete the census if absent, reconcile the
-OIDC policy, then validate the current queue and reconcile restored jobs. Reject jobs without a valid outbox state and history. Only the same initialization may seal
-the ready marker. An interruption must leave the issuer closed. Resume
-under the same target with traffic still fenced. For a restore, invalidate
-prior ephemeral authority and notifications, reconcile outstanding deletion
-obligations and require a new history. Never apply an old version, cursor or
-delivery to the new history. Preserve permanent reservations.
+Run the no-argument initializer offline with writers fenced. Check the
+issuer, history reservation and any required restore evidence. Transition
+the deployment to initializing under its observed version before changing
+the roster, registry or queue. Complete the census if absent, reconcile the
+OIDC policy, then validate the current queue and reconcile restored jobs.
+Reject jobs without a valid outbox state and history. Only the same
+initialization may seal the ready marker. An interruption must leave the
+issuer closed. Resume under the same target with traffic still fenced. For a
+restore, invalidate prior ephemeral authority and notifications, reconcile
+outstanding deletion obligations and require a new history. Never apply an
+old version, cursor or delivery to the new history. Preserve permanent
+reservations.
 
 Server and Worker startup perform read-only validation of the existing
 deployment, roster, policy, database and indexes. Require the ready format
@@ -91,14 +93,19 @@ the account, link, registration and destination as applicable. A revoked
 grant or a stale destination cannot authorize delivery. Some deletion
 notifications can outlive an account.
 
-For SMTP and RP calls, commit an execution claim before I/O. Scope it to
-the exact job, history, step, publication and delivery attempt, with a fresh
-version. Bound it by 30 seconds, the request work budget and business expiry.
-Do not dispatch with less than five seconds available. Recheck time before
-sending and completing. Concurrent deliveries observing a live claim must
-fail retryably. Only another authenticated Push can replace an expired
-claim under the current version and eligibility checks. There is no
-independent recovery that could restart a dead letter.
+For SMTP and RP calls, commit an execution claim before I/O. Scope it to the
+exact job, history, step, publication and delivery attempt, with a fresh
+version. Bound it by 30 seconds, the request work budget and business
+expiry. Require at least five seconds to acquire a claim and strictly more
+than five seconds to start I/O. Recheck time before sending and completing.
+Record the greatest authenticated Whistle (cycle, attempt) with the claim,
+even if the I/O budget later runs out. Require a strictly newer pair for
+every subsequent claim, including after release or expiry. Only Whistle
+allocates these values. An ingress must never schedule retries of its own.
+Concurrent deliveries observing a live claim must fail retryably. Only
+another authenticated Push can replace an expired claim under the current
+version and eligibility checks. There is no independent recovery that could
+restart a dead letter.
 
 - On confirmed success remove the matching job. A repeated Push after removal
   succeeds without sending. A stale history or completed step is a no-op.
@@ -106,7 +113,8 @@ independent recovery that could restart a dead letter.
   publication, step, original release, link and deadline. Return 503 even
   after the failure is saved. Only Whistle schedules the next attempt.
 - A definitive SMTP RCPT rejection (5xx) finishes delivery only after a
-  negative SMTP observation and removal are committed. Transport, relay
+  guarded removal. In the same transaction record negative SMTP health
+  unless a more recent observation is already present. Transport, relay
   configuration and ambiguous failures remain retryable.
 - A live claim, premature attempt, unresolved storage outcome or stale
   completion cannot confirm success. Resolve ambiguous writes by exact
@@ -148,12 +156,13 @@ caller-supplied arbitrary deletion key. No public issuer endpoints or
 Whistle operator credentials belong on the Worker.
 
 Process at most one job or a bounded reconciliation batch. Limit the request
-to 20 seconds and the earlier transport deadlines, reserving 250 ms for
-the response. Bound external calls by the job, lease and request, leaving
-four seconds for persistence and reconciliation. Refuse to start with
-under one second available for the external call. Keep the five-second
-RP limit. A Push lease cannot be extended. Return 204 only for durable
-progress or a verified no-op, excluding a live claim. Reject malformed or unauthorized requests with 4xx. Retryable
-failure, early delivery and unresolved storage decisions require a non-2xx
-response. Whistle manages all delivery retries. Pause stops new reservations. Fence running attempts before
-maintenance. Observe backlog, stale leases, errors and unresolved DLQs.
+to 20 seconds and the earlier transport deadlines, reserving 250 ms for the
+response. Bound external calls by the job, lease and request, leaving four
+seconds for persistence and reconciliation. Refuse to start with one second
+or less available for the external call. Keep the five-second RP limit. A
+Push lease cannot be extended. Return 204 only for durable progress or a
+verified no-op, excluding a live claim. Reject malformed or unauthorized
+requests with 4xx. Retryable failure, early delivery and unresolved storage
+decisions require a non-2xx response. Whistle manages all delivery retries.
+Pause stops new reservations. Fence running attempts before maintenance.
+Observe backlog, stale leases, errors and unresolved DLQs.

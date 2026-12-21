@@ -14,7 +14,7 @@ For example, `fr-CA, ja-JP;q=0.7, en;q=0.5` selects French. The regional tag `es
 
 Use the same selection rule for the request that queues a message. Keep its language with the message until delivery or expiry, including retries. Translate the subject and explanatory copy. Keep the intended recipient, link, purpose, token and deadline unchanged. A browser opening the link chooses its own display language.
 
-Snapshot the [mail sender](administration.md#mail-settings) when queuing each message. Use the sender name when configured, otherwise the current issuer display name. Format it as the MIME-safe display name in the `From` header. Use the captured sender address for both the header and envelope. A legacy item without a captured address uses the startup sender. A later name change does not alter a queued message or a retry. For a legacy message with no recorded name, use the validated startup value of `FLINT_RP_NAME`. Preserve the service name verbatim in all four languages.
+Snapshot the [mail sender](administration.md#mail-settings) when queuing each message. Use the sender name when configured, otherwise the current issuer display name. Format it as the MIME-safe display name in the `From` header. Use the captured sender address for both the header and envelope. Reject delivery if the captured address, name or supported language is missing. A later name change does not alter a queued message or a retry. Preserve the service name verbatim in all four languages.
 
 ## Registration terms
 

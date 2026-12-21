@@ -151,7 +151,7 @@ The roster proof assumes correct classification of each guarded account transiti
 
 [SMTP tests](../worker/internal/mail/transport_test.go) check STARTTLS and implicit TLS, PLAIN and LOGIN, client certificates, server trust, version floors, sender snapshots and private endpoint restrictions. [PEM tests](../core/smtptls/pem_test.go) use ephemeral certificates to check key matching, usage, expiry and rejection of malformed uploads.
 
-[Issue #43](https://github.com/anaregdesign/flint/issues/43) models normalized fields, validated PEM inputs and typed credential actions in Lean. A fresh revision models an independently generated nonce. The guarded save represents one committed transaction. The transport model takes certificate verification, client certificate presentation, negotiated mode and TLS level, and advertised mechanisms as inputs. Test the actual AUTH exchange separately. Test input validation, version encoding, encryption at rest, secret redaction in HTTP responses and logs, network destination checks, actual TLS handshakes, and the attachment of transport settings at lease time separately. Snapshot proofs apply to newly enqueued messages. Legacy message decoding is an implementation check.
+[Issue #43](https://github.com/anaregdesign/flint/issues/43) models normalized fields, validated PEM inputs and typed credential actions in Lean. A fresh revision models an independently generated nonce. The guarded save represents one committed transaction. The transport model takes certificate verification, client certificate presentation, negotiated mode and TLS level, and advertised mechanisms as inputs. Test the actual AUTH exchange separately. Test input validation, version encoding, encryption at rest, secret redaction in HTTP responses and logs, network destination checks, actual TLS handshakes, and the attachment of transport settings at claim time separately. The Worker rejects missing snapshots. Test that boundary in the SMTP adapter.
 
 ### [Shared issuer](shared-issuer.md) · [SharedIssuer.lean](../formal/Flint/SharedIssuer.lean) and [Admission.lean](../formal/Flint/Admission.lean)
 
@@ -277,8 +277,9 @@ Repeat the [pre-launch checks](operations.md#before-launch) with the chosen oper
 | Safety property | Lean theorems |
 | --- | --- |
 | Ordinary startup is read-only. Initialization requires completion evidence. Deployment changes fence stale replicas. | `Replicas.startup_iff`, `Replicas.startup_read_only`, `Replicas.restore_requires_evidence`, `Replicas.interrupted_init`, `Replicas.finish_requires_all`, `Replicas.initializer_fenced`, `Replicas.initialized_replicas`, `Replicas.trace_preserves_fences`, `Replicas.stale_writer_trace` |
-| D2. One eligible claim with enough budget. Only live confirmed completion can ACK. Competing attempts, crash, stale completion and immutable publication on failure. Closed rows stay closed over traces. | `Jobs.initial_safe`, `Jobs.claim_guard`, `Jobs.unknown_claim`, `Jobs.lease_bound`, `Jobs.stale_completion`, `Jobs.expiry_replaces`, `Jobs.retry_bound`, `Jobs.ack_iff`, `Jobs.expired_never_sends`, `Jobs.trace_safe`, `Jobs.recovery_examples` |
+| D2. Only a newer Whistle attempt can claim for I/O. Starting requires more than five seconds. Only live confirmed terminal completion can ACK an external call. Competing attempts, crash, stale completion and immutable publication on failure. Closed rows stay closed over traces. | `Jobs.rank_order`, `Jobs.no_replay`, `Jobs.send_margin`, `Jobs.initial_safe`, `Jobs.claim_guard`, `Jobs.unknown_claim`, `Jobs.lease_bound`, `Jobs.stale_completion`, `Jobs.expiry_replaces`, `Jobs.retry_bound`, `Jobs.ack_iff`, `Jobs.expired_never_sends`, `Jobs.trace_safe`, `Jobs.recovery_examples` |
 | D1, D3. Late replies cannot alter a claimed job. Four-second admission margin, durable rollback latch, quarantine and guarded continuations including empty pages. | `Outbox.no_resurrection`, `Outbox.stale_reply`, `Outbox.receipt_stable`, `Outbox.conflict_quarantine`, `Outbox.claim_wins`, `Outbox.publish_fence`, `Outbox.exact_boundary`, `Outbox.rollback_latch`, `Outbox.lookup_only_stable`, `Outbox.accepted_stable`, `Outbox.competing_progress`, `Outbox.no_skipped_suffix`, `Outbox.empty_page`, `Outbox.finish_walk` |
+| D3. Each nonterminal chunk consumes 1–20 items with a strict suffix, advances the same parent without overflow and fences late replies. | `Outbox.bounded_progress`, `Outbox.overflow_fenced`, `Outbox.old_step_fenced` |
 | D1, D2, D4. Authenticated v2 route, positive dispatch time, inward rounding, deadlines and durable outcomes for acknowledgement. | `Push.exact_scope`, `Push.mail_scope`, `Push.positive_dispatch`, `Push.boundary_examples`, `Push.inward`, `Push.empty_window`, `Push.untimed`, `Push.request_budget`, `Push.send_budget`, `Push.no_send_on_reconcile`, `Push.ack_iff`, `Push.no_early_ack`, `Push.terminal_ack`, `Push.delivery_examples` |
 
 [Issue #67](https://github.com/anaregdesign/flint/issues/67) supersedes the
@@ -299,10 +300,44 @@ progress. [Admin tests](../core/identity/list_test.go) exercise D4.
 Worker lifetimes and [Whistle operations](../scripts/whistle-smoke.py).
 The SDK [comparison](../worker/check-sdk.sh) builds an independent decoder.
 
+### D5 · Executable comparisons for #67
+
+After building Lean, run the [local checks](../README.md#local-checks)
+and `(cd core && go test -count=1 ./identity -run 'Test(Outbox|Jobs)Oracle$')`.
+The Specification workflow regenerates the fixtures and checks the diff.
+The Core tests use the reviewed fixtures without requiring Lean.
+
+- D1 · [OutboxOracle](../formal/OutboxOracle.lean) supplies 120 decisions
+  for [TestOutboxOracle](../core/identity/outbox_test.go), crossing four
+  admission states with three kinds of evidence at ten nanosecond offsets.
+- D2 · [JobsOracle](../formal/JobsOracle.lean) supplies 528 two-delivery
+  traces for [TestJobsOracle](../core/identity/jobs_oracle_test.go).
+  Compare ACK, external call count and persisted state at each step.
+  Cross four outcomes (success, temporary error, RCPT rejection and lost
+  completion write) with eleven times and three second requests (replay,
+  new attempt and Redrive). The first claim can expire at 30 seconds in
+  Core. HTTP Push also applies the shorter transport and request limits.
+  At 55 seconds of a 60-second lifetime a claim can commit, but sending
+  cannot start. The original model incorrectly allowed that send.
+  A released claim also previously allowed replay of the same attempt.
+  Copy the authenticated position on acquisition. Keep it on release.
+  The model represents the pair by its unbounded rank and the Go code
+  compares it directly. The broker alone advances it.
+- Detection check · In isolated Go overlays, acknowledging a busy claim
+  failed `lost/0/1/ok`. Removing the replay check failed `temporary/0/1/ok`.
+  The unchanged implementation passes both. A newer SMTP observation wins
+  over an older concurrent rejection in `TestNewerSMTPObservationSurvivesEarlierRejection`.
+- D3 and D4 · `TestEventFanoutBoundAndStaleCompletion`,
+  `TestAdvanceStepOverflow`, `TestJobReconciliationFencesHistoryAndPreservesPurge`
+  and `TestConsoleBoundary` exercise the actual split, restore, and Admin
+  boundaries. Compose exercises SMTP outage and recovery on one publication,
+  plus an intentionally invalid event on a disposable two-attempt policy.
+  These examples do not establish production retry timing or throughput.
+
 Proofs assume a trusted clock, fresh per-row versions, checked arithmetic,
 verified actor and context, one guarded decision per step and valid storage
 and receipt semantics. The models do not establish that queues drain,
 timers fire, an external service deduplicates or the Go implementation is
 equivalent to Lean. Exercise these boundaries with Go tests and the isolated
-Compose stack. Reproduce old lease completions, admission ambiguity,
+Compose stack. Reproduce late claim completions, admission ambiguity,
 restores, interrupted sweeps and Worker execution with all Servers stopped.

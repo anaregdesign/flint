@@ -128,6 +128,43 @@ example : plan ⟨⟨1,2,0,3⟩, 100, .pending⟩ 604796000000099 .missing =
     .publish ⟨1,2,0,3⟩ := by decide
 example : plan ⟨⟨1,2,0,3⟩, 100, .pending⟩ 604796000000100 .missing = .latch := by decide
 
+-- D3. One transaction emits a bounded prefix (purged items or new event
+-- children) and replaces the parent with the remaining work. The caller
+-- verifies the route, tombstone and cursor. Empty suffixes retire the row.
+def maxStep : Nat := 2^64 - 1
+
+def advance (old : Identity) (wire : Nat) (items : List Nat) (count : Nat) :
+    Option (Identity × List Nat × List Nat) :=
+  if old.step < maxStep ∧ 0 < count ∧ count ≤ 20 ∧ count < items.length then
+    some ({old with step := old.step + 1, wire}, items.take count, items.drop count)
+  else none
+
+theorem bounded_progress {old next : Identity} {w n : Nat} {items done rest : List Nat}
+    (ok : advance old w items n = some (next, done, rest)) :
+    next.history = old.history ∧ next.key = old.key ∧ next.step = old.step + 1 ∧
+    next.step ≤ maxStep ∧ 0 < done.length ∧ done.length ≤ 20 ∧
+    done ++ rest = items ∧ 0 < rest.length ∧ rest.length < items.length := by
+  simp [advance] at ok
+  obtain ⟨⟨step, pos, cap, more⟩, rfl, rfl, rfl⟩ := ok
+  simp [Nat.min_eq_left (Nat.le_of_lt more)]
+  omega
+
+theorem overflow_fenced (old : Identity) (last : old.step = maxStep)
+    (wire n : Nat) (items : List Nat) : advance old wire items n = none := by
+  simp [advance, last]
+
+theorem old_step_fenced {old next : Identity} {w n : Nat} {items done rest : List Nat}
+    (ok : advance old w items n = some (next, done, rest)) (first other : Nat)
+    (state : State) (o : Observation) :
+    let current : Intent := ⟨next, first, .pending⟩
+    remember (some current) ⟨old, other, state⟩ o = some current := by
+  have newer := (bounded_progress ok).2.2.1
+  apply stale_reply
+  left
+  intro eq
+  have same : next.step = old.step := congrArg Identity.step eq
+  omega
+
 /- Cursor writes compare the observed version. Rows not attempted before the
 request ends are carried forward. A failed row remains in the source index.
 A token can exist even when the returned page is empty. -/
