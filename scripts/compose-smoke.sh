@@ -325,7 +325,7 @@ if not options["challenge"] or not pk["challenge"] or pk["rp"]["id"] != "localho
     sys.exit("Unexpected WebAuthn challenge after failover")
 stop("flint")
 binding = os.environ["FLINT_CARABINER_URL"].removeprefix("https://")
-subprocess.run([sys.executable, "scripts/whistle-smoke.py", binding], check=True)
+subprocess.run([sys.executable, "-B", "scripts/whistle-smoke.py", binding], check=True)
 stop("worker")
 print("Cross-replica link, replay rejection, WebAuthn begin and graceful shutdown passed")
 PY
