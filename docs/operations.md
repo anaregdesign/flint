@@ -90,11 +90,11 @@ Each queued message retains its sender, [language](localization.md) and original
 
 ## Configure Carabiner
 
-Use [Carabiner v0.3.0](https://github.com/anaregdesign/carabiner/releases/tag/v0.3.0) and configure the [private wake route](configuration.md#worker-wake). Set `FLINT_CARABINER_URL`, `FLINT_CARABINER_CA_FILE` and `FLINT_NAMESPACE` on every role. Use distinct mTLS identities for the Document and publisher roles. Configure matching destinations through `FLASHLIGHT_NAMESPACES` and `WHISTLE_NAMESPACES`. Every replica must agree on the logical name. Verify service permissions and initialize only fresh storage. Drain and replace one replica, then check the same account, pending work and publication receipts through its peer.
+Use [Carabiner v0.4.0](https://github.com/anaregdesign/carabiner/releases/tag/v0.4.0) and configure the [private wake route](configuration.md#worker-wake). Set `FLINT_CARABINER_URL`, `FLINT_CARABINER_CA_FILE` and `FLINT_NAMESPACE` on every role. Use distinct mTLS identities for the Document and publisher roles. Configure matching destinations through `FLASHLIGHT_NAMESPACES` and `WHISTLE_NAMESPACES`. Every replica must agree on the logical name. Verify service permissions and initialize only fresh storage. Drain and replace one replica, then check the same account, pending work and publication receipts through its peer.
 
 ## Configure Whistle
 
-Use the [Whistle configuration guide](https://github.com/anaregdesign/whistle/blob/server/v0.12.0/docs/configuration.md) and [disposable example](../scripts/local-whistle.sh). Whistle and Flashlight use dedicated Keyspaces on the same three-Store Hitch cluster in the fixture. Do not reuse the issuer Keyspace. Configure one Push subscription on each source. Give each subscription a private redrive topic with a matching group and partition count.
+Use the [Whistle configuration guide](https://github.com/anaregdesign/whistle/blob/server/v0.13.0/docs/configuration.md) and [disposable example](../scripts/local-whistle.sh). Whistle and Flashlight use dedicated Keyspaces on the same three-Store Hitch cluster in the fixture. Do not reuse the issuer Keyspace. Configure one Push subscription on each source. Give each subscription a private redrive topic with a matching group and partition count.
 
 | Source | Subscription | Worker path | Purpose |
 | --- | --- | --- | --- |

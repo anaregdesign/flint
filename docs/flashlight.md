@@ -2,7 +2,7 @@
 
 Each Flint issuer uses **one** Namespace for both products. For example, `FLINT_NAMESPACE=flint` selects `flashlight.flint` for the `flint` collection and `whistle.flint` for delivery. Initialize each destination once. An invalid name or failed index probe stops startup.
 
-Use Flashlight Server v0.19.0, Flashlight Go SDK v0.15.0 and Hitch Store v0.21.0 for this [persistence contract](external-specification.md#flashlight-persistence-contract). Both Flashlight components use Protobuf v0.11.0. Revalidate before upgrading any component.
+Use Flashlight Server v0.19.0, Flashlight Go SDK v0.15.0 and Hitch Store v0.22.0 for this [persistence contract](external-specification.md#flashlight-persistence-contract). Both Flashlight components use Protobuf v0.11.0. Revalidate before upgrading any component.
 
 ## Disposable development cluster
 

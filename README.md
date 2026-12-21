@@ -40,7 +40,7 @@ Review the [registration terms](docs/operations.md#publish-registration-terms) i
 
 ## Container releases
 
-The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. Run the Server and Worker from the same release. For `v0.12.0`, [configure Carabiner v0.3.0](docs/operations.md#configure-carabiner), set up the [private Worker wake endpoint](docs/configuration.md#worker-wake) and follow the [fresh deployment procedure](docs/operations.md#deploy-the-public-identity-contract).
+The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. Run the Server and Worker from the same release. For `v0.13.0`, [configure Carabiner v0.4.0](docs/operations.md#configure-carabiner), set up the [private Worker wake endpoint](docs/configuration.md#worker-wake) and follow the [fresh deployment procedure](docs/operations.md#deploy-the-public-identity-contract).
 
 For a compatible release, set the shell variable `version` to the reviewed Git tag and pull both images at that version.
 
