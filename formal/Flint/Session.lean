@@ -47,7 +47,7 @@ def inScope (scopes : List String) (claim : String) : Bool :=
 structure Policy where
   approvedScopes : List String
   approvedClaims : List String
-  reconnect : Bool
+  needsConfirmation : Bool
   consented : List String
 
 inductive Challenge where
@@ -102,7 +102,7 @@ def evaluate (now : Nat) (p : Policy) (r : Request)
     | some s =>
       if r.prompts.contains .login || !fresh now s r.maxAge then login
       else if r.prompts.contains .selectAccount then .interact .selectAccount
-      else if r.prompts.contains .consent || p.reconnect || !r.personal.all p.consented.contains ||
+      else if r.prompts.contains .consent || p.needsConfirmation || !r.personal.all p.consented.contains ||
           r.termsRequired || r.scopes.contains "offline_access" || r.scopes.contains "api" then
         if silent then .reject .consent_required else .interact .consent
       else .reuse s.authTime
@@ -118,7 +118,7 @@ theorem silent_no_ui (h : Prompt.silent ∈ r.prompts) (c : Challenge) :
 theorem reuse_policy (ok : evaluate now p r b = .reuse t) :
     "openid" ∈ r.scopes ∧ (∀ s ∈ r.scopes, s ∈ p.approvedScopes) ∧
     (∀ c ∈ r.personal, c ∈ p.approvedClaims) ∧
-    (p.reconnect = false ∧ ∀ c ∈ r.personal, c ∈ p.consented) ∧
+    (p.needsConfirmation = false ∧ ∀ c ∈ r.personal, c ∈ p.consented) ∧
     Prompt.login ∉ r.prompts ∧ Prompt.selectAccount ∉ r.prompts ∧
     Prompt.consent ∉ r.prompts ∧
     ∃ session, b = some session ∧ session.authTime = t ∧ fresh now session r.maxAge := by
@@ -126,7 +126,7 @@ theorem reuse_policy (ok : evaluate now p r b = .reuse t) :
   all_goals repeat' split at ok
   all_goals simp_all
 
-theorem reconnect_requires_consent (ended : p.reconnect = true) :
+theorem unconnected_requires_consent (ended : p.needsConfirmation = true) :
     evaluate now p r b ≠ .reuse t := by
   intro ok
   have := (reuse_policy ok).2.2.2.1.1
@@ -216,9 +216,9 @@ private def request : Request :=
 private def active : Option Browser := some ⟨100, 115, ⟨10, 100⟩⟩
 
 -- Every client needs consent for personal details, including with a fresh session.
-example : evaluate 120 { client with reconnect := true } { prompts := [.silent] } active =
+example : evaluate 120 { client with needsConfirmation := true } { prompts := [.silent] } active =
     .reject .consent_required := by decide
-example : evaluate 120 { client with reconnect := true } {} active =
+example : evaluate 120 { client with needsConfirmation := true } {} active =
     .interact .consent := by decide
 example : evaluate 120 client request active = .reject .consent_required := by decide
 example : evaluate 120 client { request with prompts := [] } active =

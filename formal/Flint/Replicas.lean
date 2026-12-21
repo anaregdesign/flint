@@ -5,7 +5,7 @@ a fresh deployment update time. A restore also requires external fencing,
 reconciliation and a match for any supplied checkpoint. Copies of a database
 and unconfirmed decisions are outside this projection.
 
-The census and conversion flags represent successful completion, including
+The roster and job validation flags represent successful completion, including
 all pages. A policy identity covers the issuer, approved clients, signing
 material and lifetime checks. Live registry edits require their own exact
 transaction guards. The index probes are read-only.
@@ -23,7 +23,7 @@ structure Target where
   deriving DecidableEq
 
 inductive Phase where
-  | legacy | initializing | ready
+  | incompatible | initializing | ready
   deriving DecidableEq
 
 structure State where
@@ -34,13 +34,13 @@ structure State where
   phase : Phase
   roster : Bool
   policy : Option Nat
-  converted : Bool
+  checked : Bool
   writes : Nat
   deriving DecidableEq
 
--- The initializer validates the old schema and history reservation before
--- choosing the ordinary upgrade or the explicit restore branch.
+-- Reject another schema even for an explicit restore.
 def canBegin (s : State) (t : Target) (previous : Option Nat) (verified : Bool) : Bool :=
+  if s.phase = .incompatible then false else
   match s.issuer, previous with
   | none, none => decide (t.history ∉ s.used)
   | some i, none => decide (i = t.issuer ∧ s.history = t.history ∧ s.history ∈ s.used)
@@ -56,22 +56,22 @@ def beginInit (s : State) (t : Target) (previous : Option Nat) (verified : Bool)
       used := s.used.insert t.history
       version := s.version + 1
       phase := .initializing
-      converted := false }
+      checked := false }
   else s
 
 inductive Task where
-  | census | reconcile (policy : Nat) | convert | finish (t : Target)
+  | census | reconcile (policy : Nat) | checkJobs | finish (t : Target)
 
 def complete (s : State) (t : Target) : Bool :=
   decide (s.issuer = some t.issuer ∧ s.history = t.history ∧
-    t.history ∈ s.used ∧ s.roster ∧ s.policy = some t.policy ∧ s.converted)
+    t.history ∈ s.used ∧ s.roster ∧ s.policy = some t.policy ∧ s.checked)
 
 def runTask (s : State) (observed : Nat) (task : Task) : State :=
   if s.phase = .initializing ∧ s.version = observed then
     match task with
     | .census => { s with roster := true }
     | .reconcile p => { s with policy := some p }
-    | .convert => { s with converted := true }
+    | .checkJobs => { s with checked := true }
     | .finish t =>
       if complete s t then { s with version := s.version + 1, phase := .ready } else s
   else s
@@ -103,7 +103,7 @@ theorem startup_iff (role : Role) :
     openReplica s role t indexes = some v ↔
       indexes ∧ s.phase = .ready ∧ s.issuer = some t.issuer ∧
       s.history = t.history ∧ t.history ∈ s.used ∧ s.roster ∧
-      s.policy = some t.policy ∧ s.converted ∧ v = s.version := by
+      s.policy = some t.policy ∧ s.checked ∧ v = s.version := by
   simp [openReplica, complete, and_assoc] <;> grind
 
 theorem startup_read_only (roles : List Role) :
@@ -116,6 +116,11 @@ theorem restore_requires_evidence (ok : canBegin s t (some old) verified) :
     verified ∧ s.issuer = some t.issuer ∧ old = s.history ∧ old ∈ s.used ∧
       t.history ∉ s.used ∧ t.history ≠ old := by
   cases h : s.issuer <;> simp [canBegin, h] at ok <;> grind
+
+theorem incompatible_closed (bad : s.phase = .incompatible) (previous : Option Nat)
+    (role : Role) : beginInit s t previous verified = s ∧
+      openReplica s role t indexes = none := by
+  simp [beginInit, canBegin, openReplica, bad]
 
 theorem interrupted_init (ok : canBegin s t (some old) verified)
     (role : Role) (target : Target) :
@@ -135,7 +140,7 @@ theorem initializer_fenced (task : Task) (stale : v ≠ s.version) :
 theorem initialized_replicas (previous : Option Nat) (ok : canBegin s t previous verified)
     (role : Role) :
     let db := beginInit s t previous verified
-    let steps := [Task.census, .reconcile t.policy, .convert, .finish t]
+    let steps := [Task.census, .reconcile t.policy, .checkJobs, .finish t]
     let final := steps.foldl (fun current task => runTask current db.version task) db
     openReplica final role t true = some (s.version + 2) := by
   simp [openReplica, beginInit, ok, runTask, complete]

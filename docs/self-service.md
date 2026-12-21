@@ -20,7 +20,7 @@ Require the current active account and a live Flint session on every request. Ke
 | `lock-recovery` | None | Turn off email recovery for an ordinary account with at least two enrolled keys. |
 | `unlock-recovery` | None | Restore email recovery for a protected ordinary account. |
 
-Return HTTP 200 with `{}` for a confirmed change. Reject unknown actions, invalid fields and ineligible targets with HTTP 400. Missing authority or a stale proof gives HTTP 401. Return HTTP 409 on a guard conflict and HTTP 503 for unavailable or inconclusive storage. Refuse epoch overflow. Preserve account ID, role, email ownership, profile, pairwise subjects, remaining credentials and permanent reservations.
+Return HTTP 200 with `{}` for a confirmed change. Reject unknown actions, invalid fields and ineligible targets with HTTP 400. Missing authority or a stale proof gives HTTP 401. Return HTTP 409 on a guard conflict and HTTP 503 for unavailable or inconclusive storage. Refuse epoch overflow. Preserve account ID, role, email ownership, profile, public subjects, remaining credentials and permanent reservations.
 
 ## Sessions and lost credentials
 

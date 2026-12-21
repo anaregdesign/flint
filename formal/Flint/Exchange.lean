@@ -348,12 +348,12 @@ theorem recovery_stages :
       some (true, true, true, true, [78], none, none, some 21, some 21) := by rfl
 
 theorem recovery_identity {m : Recovery} {a a' : Account.State} {version key : Nat}
-    {t u : Identity.Ledger} {i s v : String}
+    {t u : Identity.Ledger} {i v : String}
     (ok : recover db m r a version key = some (next, a'))
-    (history : Identity.History t u) (old : t.byKey i a.id s = some v) :
+    (history : Identity.History t u) (old : t.byKey i a.id = some v) :
     next (.grant m.id) = none ∧ next (.account m.account) = some r.stamp ∧
     next (.reservation key) = some r.stamp ∧ Account.accepts a' a.id a.epoch = false ∧
-    u.byKey i a'.id s = some v := by
+    u.byKey i a'.id = some v := by
   simp only [recover, bind, Option.bind_eq_some_iff, pure, Option.some.injEq, Prod.mk.injEq] at ok
   obtain ⟨_, _, a1, changed, store, applied, rfl, rfl⟩ := ok
   have h := (authorized applied).2.2.2

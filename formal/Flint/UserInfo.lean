@@ -14,7 +14,6 @@ structure Token where
   version : Nat
   issuer : String
   client : Nat
-  sector : String
   binding : Flow.Binding
   expiry : Nat
   idSub : String
@@ -41,18 +40,18 @@ structure View where
   connections : Connections
 
 /-- An approval describes the client. Only the user's own consent record for
-this client can supply consent, even for two clients in the same sector. -/
+this client can supply consent, even for two clients sharing a subject. -/
 def policy (v : View) (t : Token) : Session.Policy :=
   let a := v.approval v.issuer t.client
   let connection := v.connections v.issuer t.binding.id t.client
-  ⟨a.scopes, a.claims, Connection.reconnect connection, Connection.granted connection t.generation⟩
+  ⟨a.scopes, a.claims, Connection.needsConfirmation connection, Connection.granted connection t.generation⟩
 
 def subject (v : View) (t : Token) : Option String :=
   if v.issuer = t.issuer ∧ v.db (.token t.handle) = some t.version ∧
       Connection.active (v.connections v.issuer t.binding.id t.client) t.generation ∧
-      Identity.activeSector v.registry v.issuer t.client = some t.sector ∧
+      Identity.active v.registry v.issuer t.client = true ∧
       "openid" ∈ t.grant.scopes ∧ "openid" ∈ (policy v t).approvedScopes ∧ "api" ∉ t.grant.scopes ∧
-      Flow.userInfo v.ledger v.issuer t.sector v.account v.history v.now t.expiry t.binding =
+      Flow.userInfo v.ledger v.issuer v.account v.history v.now t.expiry t.binding =
         some t.idSub then some t.idSub
   else none
 
@@ -64,11 +63,11 @@ variable {v : View} {t : Token} {c : Claim} {value : Value} {sub : String}
 theorem subject_authority (ok : subject v t = some sub) :
     sub = t.idSub ∧ v.issuer = t.issuer ∧ v.db (.token t.handle) = some t.version ∧
     Connection.active (v.connections v.issuer t.binding.id t.client) t.generation ∧
-    Identity.activeSector v.registry v.issuer t.client = some t.sector ∧
+    Identity.active v.registry v.issuer t.client = true ∧
     "openid" ∈ t.grant.scopes ∧ "openid" ∈ (policy v t).approvedScopes ∧
     v.history = t.binding.history ∧ v.now < t.expiry ∧
     Account.accepts v.account t.binding.id t.binding.epoch ∧
-    v.ledger.byKey v.issuer t.binding.id t.sector = some sub := by
+    Identity.lookup v.ledger v.issuer t.binding.id = some sub := by
   unfold subject at ok
   split at ok
   · rename_i h
@@ -78,6 +77,28 @@ theorem subject_authority (ok : subject v t = some sub) :
     exact ⟨rfl, issuer, live, connected, client, grant, scope, reply.1.1.1, reply.1.2,
       reply.1.1.2, reply.2⟩
   · contradiction
+
+/-- Distinct grants, connections, clients or redirect hosts may expose different
+claims but all successful reads for this issuer and account agree. -/
+theorem common_subject {later : View} {other : Token} {value : String}
+    (first : subject v t = some sub) (second : subject later other = some value)
+    (issuer : v.issuer = later.issuer) (account : t.binding.id = other.binding.id)
+    (history : Identity.History v.ledger later.ledger) : sub = value := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, left⟩ := subject_authority first
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, right⟩ := subject_authority second
+  rw [issuer, account] at left
+  have stable := Identity.history_stable history (Identity.lookup_iff.mp left).1
+  exact Option.some.inj (stable.symm.trans (Identity.lookup_iff.mp right).1)
+
+/-- The common ID never substitutes for this client's own connection, even
+when the same browser has authorized another client. -/
+theorem unconnected {browser : Option Session.Browser} {authTime : Nat}
+    (absent : (v.connections v.issuer t.binding.id t.client).connected = false) :
+    Session.evaluate v.now (policy v t) t.grant browser ≠ .reuse authTime ∧
+    subject v t = none ∧ extra v t c = none := by
+  constructor
+  · exact Session.unconnected_requires_consent (by simp [policy, Connection.needsConfirmation, absent])
+  · simp [extra, subject, disclose, Connection.active, absent]
 
 theorem claim_mapping (claim : Claim) :
     Session.claimScope claim.name = some claim.scope := by
@@ -123,7 +144,7 @@ theorem replay_blocks_userInfo {before : Apply.DB} {s : Exchange.Spent}
 namespace Scenarios
 
 private def issued : Token :=
-  ⟨88, 30, "https://id.example", 2, "group.example", ⟨1, 7, 0⟩, 300, "X7",
+  ⟨88, 30, "https://id.example", 2, ⟨1, 7, 0⟩, 300, "X7",
     { scopes := ["openid", "email"], personal := ["email"] }, ⟨1, 1⟩⟩
 
 private def current : View where
@@ -135,18 +156,18 @@ private def current : View where
     | .token 89 => some 31
     | .account 7 => some 10
     | .client 2 | .client 3 => some 5
-    | .subject 7 "group.example" | .owner "X7" => some 20
+    | .subject 7 | .owner "X7" => some 20
     | _ => none
   registry := fun _ client => if client = 2 ∨ client = 3 then
-    some ⟨"group.example", ["https://group.example/cb"], true⟩ else none
-  ledger := (Identity.allocate Identity.empty issued.issuer 7 issued.sector "X7").getD Identity.empty
+    some ⟨[if client = 2 then Identity.Scenarios.blog else Identity.Scenarios.social], true⟩ else none
+  ledger := (Identity.allocate Identity.empty issued.issuer 7 "X7").getD Identity.empty
   account := Flow.Scenarios.active
   profile := empty
   approval := fun _ _ => ⟨["openid", "email"], ["email"], true⟩
   connections := fun i a client => Connection.connect Connection.initial
     (if i = issued.issuer ∧ a = 7 ∧ client = 2 then ["email"] else [])
 
-theorem shared_sector_permissions :
+theorem independent_client_permissions :
     let second := { issued with handle := 89, version := 31, client := 3 }
     subject current issued = some "X7" ∧ subject current second = some "X7" ∧
     extra current issued .email = some (.mailbox 3) ∧ extra current second .email = none ∧
@@ -170,7 +191,7 @@ version come from the exchange and replay commits in this trace. -/
 theorem exchange_then_replay :
     (do
       let (allocated, ledger) ← Allocation.reserve issued.issuer Flow.Scenarios.start Identity.empty
-        ⟨7, 10, 2, 5, issued.sector, issued.idSub, 22⟩ 20 Flow.Scenarios.req.budget
+        ⟨7, 10, 2, 5, issued.idSub, 22⟩ 20 Flow.Scenarios.req.budget
       let code := Flow.Scenarios.code
       let db ← Exchange.exchange allocated code Flow.Scenarios.req Flow.Scenarios.evidence
       let live := { current with db, ledger }
@@ -186,8 +207,9 @@ theorem invalid_contexts :
     subject { current with registry := disabled } issued = none ∧
     subject current { issued with version := 29 } = none ∧
     subject current { issued with issuer := "https://other.example" } = none ∧
-    subject current { issued with sector := "other.example" } = none ∧
+    subject current { issued with client := 4 } = none ∧
     subject current { issued with idSub := "x7" } = none ∧
+    subject { current with ledger := { current.ledger with reserved := fun _ _ => none } } issued = none ∧
     subject { current with now := issued.expiry } issued = none ∧
     subject { current with history := 2 } issued = none := by decide
 
