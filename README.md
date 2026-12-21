@@ -65,7 +65,7 @@ For [Kubernetes](deploy/kubernetes/README.md), pin each index digest from the in
 
 ## Local checks
 
-Use the Go version in [go.mod](server/go.mod), Elan for [Lean](formal/lean-toolchain), Node.js 24 and Bun 1.3.14. See [browser prerequisites](web/README.md#browser-checks) for Chromium and WebKit. Install Buf 1.72.0 and build both local images above before the final command.
+Use the Go version in [go.mod](server/go.mod), Elan for [Lean](formal/lean-toolchain), Python 3 for delivery terminology, Node.js 24 and Bun 1.3.14. See [browser prerequisites](web/README.md#browser-checks) for Chromium and WebKit. Install Buf 1.72.0 and build both local images above before the final command.
 
 ```sh
 for module in core server worker; do
@@ -73,8 +73,7 @@ for module in core server worker; do
 done
 (cd worker && ./generate.sh && git diff --exit-code -- internal/pb && ./check-sdk.sh)
 (cd formal && lake build && lake env lean -DwarningAsError=true Verify.lean && lake env leanchecker -v Flint)
-(cd formal && lake env lean -DwarningAsError=true --run OutboxOracle.lean | diff -u ../core/identity/testdata/outbox.tsv -)
-(cd formal && lake env lean -DwarningAsError=true --run JobsOracle.lean | diff -u ../core/identity/testdata/jobs.tsv -)
+scripts/check-delivery.sh
 (cd web && bun install --frozen-lockfile && bun run typecheck && bun run build && bunx playwright install chromium webkit && bun run e2e && bun run e2e:integrated && bun run e2e:integrated --browser=webkit --grep @issuer-origin)
 (cd sdk/typescript && bun install --frozen-lockfile && bun run test)
 bun test deploy/kubernetes/manifest.test.ts

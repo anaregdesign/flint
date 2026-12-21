@@ -5,10 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/core/teststore"
 	pb "github.com/anaregdesign/flint/worker/internal/pb/whistle/v1"
 	rpc "github.com/anaregdesign/flint/worker/internal/pb/whistle/v1/whistlev1connect"
 	"google.golang.org/protobuf/proto"
@@ -20,6 +23,7 @@ type fakeBroker struct {
 	expected *pb.Message
 	token    string
 	fail     connect.Code
+	replyID  string
 }
 
 func (b *fakeBroker) check(h http.Header) error {
@@ -48,7 +52,11 @@ func (b *fakeBroker) LookupPublish(_ context.Context, r *connect.Request[pb.Look
 	if err := b.check(r.Header()); err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&pb.PublishResponse{Topic: b.expected.Topic, Id: b.expected.Id, PublicationId: "pub1", Duplicate: true}), nil
+	id := b.expected.Id
+	if b.replyID != "" {
+		id = b.replyID
+	}
+	return connect.NewResponse(&pb.PublishResponse{Topic: b.expected.Topic, Id: id, PublicationId: "pub1", Duplicate: true}), nil
 }
 
 func (b *fakeBroker) start() *Client {
@@ -131,4 +139,103 @@ func TestReconciliationCheckpointHints(t *testing.T) {
 	serve(t, h, request(t, reconcile, envelope(old)), 400)
 	next.Id = "forged"
 	serve(t, h, request(t, reconcile, envelope(next)), 400)
+}
+
+type countingSender struct{ calls int }
+
+func (s *countingSender) Send(context.Context, identity.Message) error { s.calls++; return nil }
+
+// A contradictory LookupPublish receipt is evidence for quarantine.
+// Unavailable transport and a mismatched Push alone cannot change a binding.
+func TestPushAfterAdmissionConflict(t *testing.T) {
+	for _, mode := range []string{"matching", "conflicting", "unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			now := time.Now().UTC().Add(-time.Minute).Truncate(time.Millisecond)
+			db := teststore.New()
+			s := &identity.Service{
+				Store: db, DefaultDisplayName: "Example ID", History: "history-one", Issuer: "https://issuer.example", Now: func() time.Time { return now },
+				PrivacyKey: []byte(identity.Random()), LinkTTL: 10 * time.Minute, ReceiptTTL: time.Hour, NotificationTTL: time.Hour,
+				RateLimit: 100, RateWindow: time.Minute, SendLimit: 200, RecoveryReserve: 100,
+				ClientIDsTx: func(*identity.Tx) ([]string, error) { return nil, nil },
+			}
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(s.BeginBootstrap(ctx, ""))
+			must(s.InitAdminCount(ctx))
+			must(s.ReconcileJobs(ctx))
+			must(s.FinishBootstrap(ctx))
+			must(s.RequestLink(ctx, "signup", "worker@example.test", "", ""))
+			now = now.Add(time.Second)
+			keys, _, err := db.DuePage(ctx, now, "", 100)
+			must(err)
+			var key string
+			for _, k := range keys {
+				if strings.HasPrefix(k, "mail-") {
+					key = k
+				}
+			}
+			_, ref, _, err := s.InspectJob(s.Begin(ctx), key)
+			must(err)
+			msg, err := client("").message(ref)
+			must(err)
+			const token = "mail.auth-publish"
+			missing := (&fakeBroker{t: t, expected: msg, token: token, fail: connect.CodeUnavailable}).start()
+			if _, err := s.Reconcile(ctx, missing); !errors.Is(err, identity.ErrUnavailable) {
+				t.Fatal(err)
+			}
+			now = now.Add(time.Second)
+			b := &fakeBroker{t: t, expected: msg, token: token}
+			if mode == "conflicting" {
+				b.replyID = "otherProducer"
+			}
+			if mode == "unavailable" {
+				b.fail = connect.CodeUnavailable
+			}
+			c := b.start()
+			_, err = s.Reconcile(ctx, c)
+			if mode == "unavailable" {
+				if !errors.Is(err, identity.ErrUnavailable) {
+					t.Fatal(err)
+				}
+			} else {
+				must(err)
+			}
+			before, err := db.Get(ctx, key)
+			must(err)
+			now = now.Add(31 * time.Second)
+			sender := new(countingSender)
+			h := c.Handler(s, sender)
+			if mode == "matching" {
+				_, err = s.Reconcile(ctx, missing)
+				must(err)
+				bad := envelope(msg)
+				bad.PublicationId = "foreign"
+				serve(t, h, request(t, "mail.auth", bad), 400)
+			}
+			if mode == "conflicting" {
+				serve(t, h, request(t, "mail.auth", envelope(msg)), 503)
+				j, _, _, err := s.InspectJob(s.Begin(ctx), key)
+				must(err)
+				if j.PublishState != identity.PublishQuarantined || sender.calls != 0 {
+					t.Fatal("quarantine bypassed")
+				}
+			} else {
+				serve(t, h, request(t, "mail.auth", envelope(msg)), 204)
+				if sender.calls != 1 {
+					t.Fatal("valid Push blocked")
+				}
+				return
+			}
+			after, err := db.Get(ctx, key)
+			must(err)
+			if !after.Version.Equal(before.Version) {
+				t.Fatal("quarantined row mutated")
+			}
+		})
+	}
 }

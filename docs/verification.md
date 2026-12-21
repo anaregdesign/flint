@@ -96,6 +96,7 @@ Names in the tables are relative to the `Flint` namespace. Theorems quantify ove
 | The presented grant identifier must match. A different code or internal lookup cannot revoke this token | `Exchange.exact_grant`, `Exchange.unrelated_replay_rejected` |
 | Live authority, binding and observation checks for exchange, one winner at most, spent record and token created together, successful guarded revocation removes the token | `Exchange.valid_exchange`, `Exchange.stale_exchange`, `Exchange.second_exchange_fails`, `Exchange.exchange_records_origin`, `Exchange.replay_revoked` |
 | Recovery joins the guarded update, epoch invalidation and permanent subject history. Receipt confirmation requires a matching request digest | `Exchange.recovery_identity`, `Exchange.confirmation_requires_match` |
+| An uncertain guarded write succeeds only with a matching operation receipt. A mismatched digest cannot establish a failed precondition. | `Exchange.conflict_iff`, `Exchange.unknown_success_iff`, `Exchange.inconsistent_receipt` |
 | Mailbox recovery preserves the original version across both stages. An account update blocks redemption. Replacement commits the audit, notification intent and receipt | `Exchange.recovery_link_binding`, `Exchange.stale_recovery`, `Exchange.recovery_commit` |
 | Examples of both recovery stages, a non-consuming GET, wrong purpose, stale account and exact expiry | `Exchange.recovery_stages` |
 | Examples of registration through recovery, replay revocation, invalid exchanges, stale credential replacement and a single-use confirmation | `Flow.Scenarios.registration_to_recovery`, `Flow.Scenarios.replay_response`, `Flow.Scenarios.invalid_exchanges`, `Flow.Scenarios.concurrent_recovery`, `Flow.Scenarios.confirmation_once` |
@@ -278,6 +279,7 @@ Repeat the [pre-launch checks](operations.md#before-launch) with the chosen oper
 | --- | --- |
 | Ordinary startup is read-only. Initialization requires completion evidence. Deployment changes fence stale replicas. | `Replicas.startup_iff`, `Replicas.startup_read_only`, `Replicas.restore_requires_evidence`, `Replicas.interrupted_init`, `Replicas.finish_requires_all`, `Replicas.initializer_fenced`, `Replicas.initialized_replicas`, `Replicas.trace_preserves_fences`, `Replicas.stale_writer_trace` |
 | D2. Only a newer Whistle attempt can claim for I/O. Starting requires more than five seconds. Only live confirmed terminal completion can ACK an external call. Competing attempts, crash, stale completion and immutable publication on failure. Closed rows stay closed over traces. | `Jobs.rank_order`, `Jobs.no_replay`, `Jobs.send_margin`, `Jobs.initial_safe`, `Jobs.claim_guard`, `Jobs.unknown_claim`, `Jobs.lease_bound`, `Jobs.stale_completion`, `Jobs.expiry_replaces`, `Jobs.retry_bound`, `Jobs.ack_iff`, `Jobs.expired_never_sends`, `Jobs.trace_safe`, `Jobs.recovery_examples` |
+| D1 to D2. A claim binds an eligible Push to its publication. Quarantine blocks claims. An accepted binding survives replies, competing recoveries and stale attempts. | `Delivery.changed_iff`, `Delivery.quarantine_blocks`, `Delivery.replacement_guard`, `Delivery.accepted_trace`, `Delivery.competing_recovery`, `Delivery.early_push_example` |
 | D1, D3. Late replies cannot alter a claimed job. Four-second admission margin, durable rollback latch, quarantine and guarded continuations including empty pages. | `Outbox.no_resurrection`, `Outbox.stale_reply`, `Outbox.receipt_stable`, `Outbox.conflict_quarantine`, `Outbox.claim_wins`, `Outbox.publish_fence`, `Outbox.exact_boundary`, `Outbox.rollback_latch`, `Outbox.lookup_only_stable`, `Outbox.accepted_stable`, `Outbox.competing_progress`, `Outbox.no_skipped_suffix`, `Outbox.empty_page`, `Outbox.finish_walk` |
 | D3. Each nonterminal chunk consumes 1–20 items with a strict suffix, advances the same parent without overflow and fences late replies. | `Outbox.bounded_progress`, `Outbox.overflow_fenced`, `Outbox.old_step_fenced` |
 | D1, D2, D4. Authenticated v2 route, positive dispatch time, inward rounding, deadlines and durable outcomes for acknowledgement. | `Push.exact_scope`, `Push.mail_scope`, `Push.positive_dispatch`, `Push.boundary_examples`, `Push.inward`, `Push.empty_window`, `Push.untimed`, `Push.request_budget`, `Push.send_budget`, `Push.no_send_on_reconcile`, `Push.ack_iff`, `Push.no_early_ack`, `Push.terminal_ack`, `Push.delivery_examples` |
@@ -300,16 +302,23 @@ progress. [Admin tests](../core/identity/list_test.go) exercise D4.
 Worker lifetimes and [Whistle operations](../scripts/whistle-smoke.py).
 The SDK [comparison](../worker/check-sdk.sh) builds an independent decoder.
 
-### D5 · Executable comparisons for #67
+### D5 · Executable comparisons for #62–67
 
-After building Lean, run the [local checks](../README.md#local-checks)
-and `(cd core && go test -count=1 ./identity -run 'Test(Outbox|Jobs)Oracle$')`.
-The Specification workflow regenerates the fixtures and checks the diff.
-The Core tests use the reviewed fixtures without requiring Lean.
+After building Lean, run [scripts/check-delivery.sh](../scripts/check-delivery.sh)
+from the repository root. The [glossary check](../scripts/check-delivery-glossary.py)
+checks D1, D2 and the first guarded write rule in Failures and restore.
+Review new words in these passages against the [19 terms](worker.md#delivery-and-receipt-glossary)
+and the existing vocabulary. The check flags unknown spellings and duplicate
+terms. Review definitions and guarantees manually before updating blob IDs.
+The Specification workflow regenerates all five
+fixtures, checks each diff and runs the matching Core and Worker tests
+under the race detector. The Go tests can also read the reviewed fixtures
+without Lean. There are 757 vectors, including multiple observations of
+the same boundary.
 
-- D1 · [OutboxOracle](../formal/OutboxOracle.lean) supplies 120 decisions
+- D1 · [OutboxOracle](../formal/OutboxOracle.lean) supplies 144 decisions
   for [TestOutboxOracle](../core/identity/outbox_test.go), crossing four
-  admission states with three kinds of evidence at ten nanosecond offsets.
+  admission states with three kinds of evidence at twelve nanosecond offsets.
 - D2 · [JobsOracle](../formal/JobsOracle.lean) supplies 528 two-delivery
   traces for [TestJobsOracle](../core/identity/jobs_oracle_test.go).
   Compare ACK, external call count and persisted state at each step.
@@ -323,9 +332,38 @@ The Core tests use the reviewed fixtures without requiring Lean.
   Copy the authenticated position on acquisition. Keep it on release.
   The model represents the pair by its unbounded rank and the Go code
   compares it directly. The broker alone advances it.
+- [ConformanceOracle](../formal/ConformanceOracle.lean) adds 32 claim
+  cases (#62, #64), five guarded write outcomes (#65) and 48 wire windows
+  (#66). [TestClaimsOracle](../core/identity/claims_oracle_test.go) reads
+  the durable binding and attempt after a failed completion write. It
+  covers pending, lookup-only, quarantined and accepted states, including
+  a mismatched publication at the exact claim deadline. The comparison
+  assumes an authenticated Push and a valid reference. A Whistle status
+  is never an input to this decision.
+- [TestReceiptsOracle](../core/identity/store_test.go) distinguishes
+  a definite rejection from an inconsistent operation receipt after a
+  committed change. It checks the first result, the persisted row and
+  exactly one Apply. The model covers a fresh write within its deadline.
+  The tests separately check closed transactions and late confirmation.
+  [TestWindowsOracle](../worker/internal/whistle/windows_oracle_test.go)
+  compares the production encoder with `Push.window` and decodes accepted
+  messages. Negative times are outside Lean's natural numbers and covered
+  in `TestPositiveDispatchWindow`.
+- [TestCompetingPushAfterLostClaim](../core/identity/claim_race_test.go)
+  loses the claim reply and receipt read, overlaps a duplicate and then
+  races two newer Pushes for one expired claim. Only one send occurs.
+  [TestPushAfterAdmissionConflict](../worker/internal/whistle/client_test.go)
+  runs the HTTP handler with a counting sender and a local Connect broker.
+  It distinguishes a conflicting producer ID, a temporary lookup failure
+  and a Push for another publication. These injections use a serializable
+  test store and simulated mail delivery.
 - Detection check · In isolated Go overlays, acknowledging a busy claim
   failed `lost/0/1/ok`. Removing the replay check failed `temporary/0/1/ok`.
-  The unchanged implementation passes both. A newer SMTP observation wins
+  Five further mutations failed the corresponding oracle. Removing the
+  quarantine or publication guard caused a send, accepting the exact
+  four-second margin changed latch to publish, mapping a receipt mismatch
+  to `ErrConflict` changed the caller result and permitting zero dispatch
+  produced a wire window at the Unix epoch. The unmodified code passed. A newer SMTP observation wins
   over an older concurrent rejection in `TestNewerSMTPObservationSurvivesEarlierRejection`.
 - D3 and D4 · `TestEventFanoutBoundAndStaleCompletion`,
   `TestAdvanceStepOverflow`, `TestJobReconciliationFencesHistoryAndPreservesPurge`

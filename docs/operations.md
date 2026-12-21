@@ -11,6 +11,8 @@ Use the [disposable Compose deployment](../deploy/compose/README.md) for develop
 
 ## Deploy the public identity contract
 
+The v0.9.0 cutover from v0.8.0 changes both subject identifiers and delivery ownership. Plan a replacement deployment. Select Server and Worker images from the same reviewed commit. Before switching traffic, test a transient delivery failure, verify that Whistle retries the original publication and confirm that a replay cannot reuse a live claim.
+
 1. For a replacement, resolve outstanding deletion obligations and reconcile any uncertain deliveries before cutover. Pause the old Whistle subscriptions, drain running attempts and fence all old writers and publishers. Keep the previous deployment and backups isolated. Provision a fresh database, issuer URL, history, keys and clean Whistle topics. The [v2 outbox](worker.md#job-and-outbox) rejects previous deployment formats and v1 Push messages. No in-place conversion or mixed rollout is supported. Never associate replacement accounts by email.
 2. Review registration terms in all supported languages. Explain that all connected clients can match users by public ID. Have applications register again, discard stale sessions and verify the new issuer and audience. Use independently authenticated account linking when needed.
 3. Configure the current [client file](integration.md#operator-managed-clients), [Whistle routes](#configure-whistle) and deployment settings. Run `/flint-init` offline. Only publish traffic after both readiness checks pass. Check Discovery for the single public subject type. Test self-service registration, explicit first approval, secret rotation and application revocation from separate replicas. Review issuer limits before opening registration.

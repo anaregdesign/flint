@@ -1,10 +1,12 @@
 package identity_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -21,6 +23,12 @@ type uncertain struct {
 
 func (u *uncertain) Apply(ctx context.Context, ops []identity.Change) error {
 	u.calls++
+	if u.mode == "committed" {
+		return u.Store.Apply(ctx, ops)
+	}
+	if u.mode == "conflict" {
+		return identity.ErrConflict
+	}
 	if u.mode == "lost" {
 		return identity.ErrUnknown
 	}
@@ -207,5 +215,45 @@ func TestDeletionFencesStaleProfileAndRestorePreservesRetirement(t *testing.T) {
 	f.rejected(err)
 	if f.exists(k) {
 		t.Fatal("profile resurrected")
+	}
+}
+
+// The caller must distinguish a receipt mismatch from a failed precondition.
+// The former can hide an applied change and never permits resubmission.
+func TestReceiptsOracle(t *testing.T) {
+	file, err := os.Open("testdata/receipts.tsv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	seen := map[string]bool{}
+	lines := bufio.NewScanner(file)
+	for lines.Scan() {
+		var mode, want string
+		if _, err := fmt.Sscan(lines.Text(), &mode, &want); err != nil || seen[mode] {
+			t.Fatalf("invalid receipt vector %q", lines.Text())
+		}
+		seen[mode] = true
+		t.Run(mode, func(t *testing.T) {
+			f := newLifecycle(t)
+			db := &uncertain{Store: f.s.Store, mode: mode}
+			f.s.Store = db
+			tx := f.s.Begin(f.ctx)
+			f.ok(tx.Create("decision", true, time.Time{}))
+			got := tx.Commit()
+			labels := map[error]string{nil: "success", identity.ErrConflict: "conflict", identity.ErrUnknown: "unknown", identity.ErrUnavailable: "unavailable"}
+			if labels[got] != want {
+				t.Fatalf("got %v, Lean expects %s", got, want)
+			}
+			if !errors.Is(tx.Commit(), identity.ErrConflict) || db.calls != 1 {
+				t.Fatal("resubmitted a closed transaction")
+			}
+			if f.exists("decision") != (mode == "confirmed" || mode == "different" || mode == "committed") {
+				t.Fatal("unexpected durable decision")
+			}
+		})
+	}
+	if lines.Err() != nil || len(seen) != 5 {
+		t.Fatalf("read %d receipts: %v", len(seen), lines.Err())
 	}
 }
