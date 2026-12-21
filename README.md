@@ -8,6 +8,8 @@ For [shared sign-in](docs/shared-issuer.md), start each application with its own
 
 The [Go and TypeScript SDKs](docs/clients.md) cover sign-in, linking existing members and logout. The [account center](docs/account-center.md) includes service links, acceptance history, a personal download and deletion requests. Use [access options](docs/access-options.md) for invitations, recovery codes and external OIDC. See [OAuth](docs/oauth.md) for API access and [operations](docs/platform.md) for lifecycle delivery, staff permissions and restore checks.
 
+**Next design** · [One Namespace per issuer](docs/namespace.md) replaces database selection and application routing. It assumes fresh storage. The setup instructions below apply to the released version.
+
 ## Add sign-in to your service
 
 Sign in and open **Account → Developers** (`/account/clients`). [Register your Web app](docs/integration.md#register-a-client) with a name and an exact HTTPS callback on a host you control. Verify with your passkey. Copy the client ID and one-time secret into your server's secret manager. Use the issuer's Discovery document, `client_secret_basic`, Authorization Code with PKCE S256 and `scope=openid`. The page also lets you rotate the secret, revoke grants and disable sign-in.

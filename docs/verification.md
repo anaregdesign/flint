@@ -382,6 +382,8 @@ restores, interrupted sweeps and Worker execution with all Servers stopped.
 
 ### [Carabiner access](carabiner.md) · [Carabiner.lean](../formal/Flint/Carabiner.lean)
 
+The following evidence covers the released settings. [The Namespace design](namespace.md) in [#72](https://github.com/anaregdesign/flint/issues/72) needs new checks for the logical name, both product destinations and isolation across fresh issuers.
+
 [Issue #70](https://github.com/anaregdesign/flint/issues/70) starts from `123c765`.
 The Lean model takes classified origin, database, legacy settings, document
 certificate, publisher certificate, identity separation, ingress and Push
