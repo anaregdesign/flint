@@ -38,9 +38,9 @@ spec:
             - configMapRef:
                 name: flint-issuer-v2
             - configMapRef:
-                name: flint-replicas-v1
+                name: flint-replicas-v2
             - configMapRef:
-                name: flint-server-v1
+                name: flint-server-v2
           ports:
             - name: https
               containerPort: 8443
@@ -79,7 +79,7 @@ spec:
             defaultMode: 288 # 0440
         - name: keys
           secret:
-            secretName: flint-server-keys-v1
+            secretName: flint-server-keys-v2
             defaultMode: 288 # 0440
 ---
 apiVersion: v1

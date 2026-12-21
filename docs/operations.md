@@ -90,11 +90,11 @@ Each queued message retains its sender, [language](localization.md) and original
 
 ## Configure Carabiner
 
-Set `FLINT_CARABINER_URL`, `FLINT_CARABINER_CA_FILE` and `FLINT_NAMESPACE` on every role. Use distinct mTLS identities for the Document and publisher roles. Configure matching destinations through `FLASHLIGHT_NAMESPACES` and `WHISTLE_NAMESPACES`. Every replica must agree on the logical name. Verify service permissions and initialize only fresh storage. Drain and replace one replica, then check the same account, pending work and publication receipts through its peer.
+Use [Carabiner v0.3.0](https://github.com/anaregdesign/carabiner/releases/tag/v0.3.0) and configure the [private wake route](configuration.md#worker-wake). Set `FLINT_CARABINER_URL`, `FLINT_CARABINER_CA_FILE` and `FLINT_NAMESPACE` on every role. Use distinct mTLS identities for the Document and publisher roles. Configure matching destinations through `FLASHLIGHT_NAMESPACES` and `WHISTLE_NAMESPACES`. Every replica must agree on the logical name. Verify service permissions and initialize only fresh storage. Drain and replace one replica, then check the same account, pending work and publication receipts through its peer.
 
 ## Configure Whistle
 
-Use the [Whistle configuration guide](https://github.com/anaregdesign/whistle/blob/server/v0.11.0/docs/configuration.md) and [disposable example](../scripts/local-whistle.sh). Whistle and Flashlight use dedicated Keyspaces on the same three-Store Hitch cluster in the fixture. Do not reuse the issuer Keyspace. Configure one Push subscription on each source. Give each subscription a private redrive topic with a matching group and partition count.
+Use the [Whistle configuration guide](https://github.com/anaregdesign/whistle/blob/server/v0.12.0/docs/configuration.md) and [disposable example](../scripts/local-whistle.sh). Whistle and Flashlight use dedicated Keyspaces on the same three-Store Hitch cluster in the fixture. Do not reuse the issuer Keyspace. Configure one Push subscription on each source. Give each subscription a private redrive topic with a matching group and partition count.
 
 | Source | Subscription | Worker path | Purpose |
 | --- | --- | --- | --- |
@@ -106,7 +106,7 @@ Use the [Whistle configuration guide](https://github.com/anaregdesign/whistle/bl
 
 Provision distinct [route credentials](configuration.md#process-settings). Reserve the mTLS publisher identity and producer IDs for this issuer's Workers. LookupPublish confirms admission by Namespace, topic and producer ID. Its response cannot establish that the original payload bytes match. Keep other publishers out of this namespace. Restrict Push access to Whistle and prevent direct access around a trusted ingress. Disable automatic retries and request replay in gateways and proxies. Keep separate Whistle operator credentials outside Flint, including the Worker and browser. Give operators only the permissions needed for their subscriptions. Never grant Discard for purge work.
 
-Set `tick_interval` only on `flint.reconcile`. Keep Whistle available when the Worker scales to zero. The Compose interval of five seconds yields a nominal 17,280 ticks per day per issuer. Thirty seconds yields 2,880 at the cost of longer discovery latency.
+Set `tick_on_assignment: true` and `tick_interval: 30s` only on `flint.reconcile` with one partition and one Push subscription. Each new source assignment prompts reconciliation. Periodic ticks provide 2,880 recovery opportunities per day per issuer under normal operation. Keep Whistle available when the Worker scales to zero. A deployment that suspends CPU after responding to requests must allocate background CPU for dispatch and reconciliation.
 
 Use a 20-second Push timeout. Include startup and network overhead in sizing. The Worker respects earlier deadlines and reserves 250 ms for the response. Reconciliation reserves two seconds for checkpointing. SMTP and RP delivery need at least five seconds remaining to acquire a claim and **more than five seconds** to start I/O, including four seconds for completion and receipt reconciliation. Check available and remaining time in Worker logs.
 
@@ -114,7 +114,7 @@ Review the [per-route settings table](../deploy/kubernetes/README.md#prepare-the
 
 ## Delivery and cleanup
 
-Flint commits the job with its business change in Flashlight. The Worker discovers up to 100 keys per reconciliation Push with a fixed exclusive cutoff or resumes a saved suffix. A later Tick can recover progress if a continuation is lost. Whistle owns scheduling, attempt limits, delivery history, dead letters and Redrive. See the [delivery contract](worker.md#job-and-outbox).
+Flint commits the job with its business change in Flashlight. After commit, the Server dispatches a [best-effort wake](wake.md) independently of the request. A Worker scans on startup and on authenticated wake or reconciliation Push. Each page discovers up to 100 keys with a fixed exclusive cutoff or resumes a saved suffix. A later Tick can recover progress if a continuation is lost. Whistle owns scheduling, attempt limits, delivery history, dead letters and Redrive. See the [delivery contract](worker.md#job-and-outbox).
 
 1. **Check publication.** For mail, inspect the topic, purpose, deadline and publication state under **Pending mail**. A pending request may already have reached Whistle. The Worker uses LookupPublish after an ambiguous response. It may submit the same bytes again only on confirmed absence within the original seven-day window with room for the full RPC. Investigate lookup-only or quarantined work and preserve the sealed row. Never assign a new producer ID to bypass uncertainty or a conflict.
 2. **Trace the original publication.** Acceptance confirms publication only. Give the topic and confirmed Publication ID to a Whistle operator. Check GetSubscription, GetEvent, delivery history and dead letters for lag or failure. SetPaused stops new reservations. Drain active attempts before fencing the Worker. After acceptance Flint never republishes the same step, even if a claim expires.

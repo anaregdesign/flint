@@ -59,7 +59,8 @@ for lane, partitions, attempts, first, maximum in (
     topic = dict(name=source, publish_client_uri="spiffe://flint.test/publisher",
                  subscriptions=[subscription])
     if lane == "reconcile":
-        topic["tick_interval"] = "5s"
+        topic["tick_interval"] = "30s"
+        topic["tick_on_assignment"] = True
     topics.append(topic)
 
 scopes = [dict(name=namespace, topics=topics)]
