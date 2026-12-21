@@ -2,7 +2,7 @@
 
 This is part of the [external specification](external-specification.md) for
 [Issue #58](https://github.com/anaregdesign/flint/issues/58). The transport
-contract is [Whistle v0.3.0](https://github.com/anaregdesign/whistle/blob/v0.3.0/docs/specification.md).
+contract is [Whistle v0.3.1](https://github.com/anaregdesign/whistle/blob/v0.3.1/docs/specification.md).
 The issuer's authoritative state lives in Flashlight.
 
 ## Roles and deployment

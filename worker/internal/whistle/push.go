@@ -24,7 +24,7 @@ var (
 	opaqueID = regexp.MustCompile(`^[!-~]{1,256}$`)
 )
 
-// Mirror Whistle v0.3.0's public Push envelope checks. check-sdk.sh
+// Mirror Whistle v0.3.1's public Push envelope checks. check-sdk.sh
 // compares this adapter with the released SDK in a separate process.
 func decodePush(r io.Reader) (*pb.Delivery, error) {
 	if r == nil {

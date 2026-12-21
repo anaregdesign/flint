@@ -2,7 +2,7 @@
 
 Flint is a self-hosted OpenID Connect Provider for server-side Web applications and native clients. All clients of an issuer receive the same opaque public subject for an account. Each app needs its own user approval, even for identifier-only sign-in. Each issuer controls its own accounts, passkeys and keys.
 
-The Go server and React Router UI run together on one HTTPS origin. Flint commits issuer state and pending jobs together in Flashlight. A separate [Worker](docs/worker.md) processes HTTP Push for mail, RP notifications and cleanup. [Whistle v0.3.0](https://github.com/anaregdesign/whistle/releases/tag/v0.3.0) schedules delivery attempts, handles retries and keeps delivery history and dead letters. The initial implementation is for local development. [Production enrollment](docs/operations.md#before-launch) has separate acceptance checks. `id.anareg.design` is a provisional choice for Anareg.
+The Go server and React Router UI run together on one HTTPS origin. Flint commits issuer state and pending jobs together in Flashlight. A separate [Worker](docs/worker.md) processes HTTP Push for mail, RP notifications and cleanup. [Whistle v0.3.1](https://github.com/anaregdesign/whistle/releases/tag/v0.3.1) schedules delivery attempts, handles retries and keeps delivery history and dead letters. The initial implementation is for local development. [Production enrollment](docs/operations.md#before-launch) has separate acceptance checks. `id.anareg.design` is a provisional choice for Anareg.
 
 For [shared sign-in](docs/shared-issuer.md), start each application with its own client and `scope=openid`. Sign-in leaves membership, publication rights and public names to the application. Users can [review connected apps](docs/connections.md), withdraw claim sharing, disconnect one service and [manage sessions and lost passkeys](docs/self-service.md). The [Go application example](core/examples/relyingparty/) illustrates the revalidation needed for revocation to reach local sessions.
 
@@ -40,7 +40,7 @@ Review the [registration terms](docs/operations.md#publish-registration-terms) i
 
 ## Container releases
 
-The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. The v0.8.0 images predate public subjects, self-service registration and the v2 delivery format. Build both `:local` images from this checkout for the disposable Compose fixture.
+The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. Run the Server and Worker from the same release. Version `v0.9.0` requires a fresh issuer for public subjects, self-service registration and the v2 delivery format. Follow the [cutover procedure](docs/operations.md#deploy-the-public-identity-contract) before replacing a v0.8.0 deployment.
 
 For a compatible release, set the shell variable `version` to the reviewed Git tag and pull both images at that version.
 

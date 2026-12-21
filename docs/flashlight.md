@@ -4,7 +4,7 @@ Each Flint issuer uses **one** Flashlight database. A database groups collection
 
 Leave `FLINT_FLASHLIGHT_DATABASE` unset to use the default database `flint`. To use another registered database, set the variable on every Flint replica, for example `FLINT_FLASHLIGHT_DATABASE=identity-prod`. This selects `identity-prod` alone and keeps the collection named `flint`. Flint reads the setting once at startup. An invalid name or failed index probe stops startup. There is no fallback to another database.
 
-Use Flashlight Server v0.12.0, Flashlight Go SDK v0.11.0 and Hitch Store v0.17.0 for this [persistence contract](external-specification.md#flashlight-persistence-contract). The SDK and Server both use the existing Flashlight Protobuf module v0.10.0. Revalidate before upgrading any component.
+Use Flashlight Server v0.13.3, Flashlight Go SDK v0.11.1 and Hitch Store v0.19.0 for this [persistence contract](external-specification.md#flashlight-persistence-contract). The SDK and Server both use the existing Flashlight Protobuf module v0.10.0. Revalidate before upgrading any component.
 
 ## Disposable development cluster
 
@@ -50,7 +50,7 @@ Host processes inherit the endpoint and three credential paths below, any explic
 ]
 ```
 
-3. Set `FLASHLIGHT_DATABASES` on every Flashlight server to the same JSON array of registered names. For the default setup use `FLASHLIGHT_DATABASES='["flint"]'`. For the example override use `FLASHLIGHT_DATABASES='["identity-prod"]'`. Configure [mTLS](https://github.com/anaregdesign/flashlight/blob/bbc61faee850b33a4a06c9d82eab8014030e469b/docs/mutual-tls.md) using a server certificate covering the private endpoint name, the Document client CA and an exact URI SAN allowlist such as `FLASHLIGHT_TLS_DOCUMENT_CLIENT_URIS='["spiffe://example.internal/flint"]'`.
+3. Set `FLASHLIGHT_DATABASES` on every Flashlight server to the same JSON array of registered names. For the default setup use `FLASHLIGHT_DATABASES='["flint"]'`. For the example override use `FLASHLIGHT_DATABASES='["identity-prod"]'`. Configure [mTLS](https://github.com/anaregdesign/flashlight/blob/8db120a125109cfff3e08aeada20010224b73afd/docs/mutual-tls.md) using a server certificate covering the private endpoint name, the Document client CA and an exact URI SAN allowlist such as `FLASHLIGHT_TLS_DOCUMENT_CLIENT_URIS='["spiffe://example.internal/flint"]'`.
 4. Give every Flint replica the same logical endpoint, database setting and authorized Document identity. Startup probes both named indexes in the selected database. Verify their definitions separately against the initialization manifest. Every authorized Document client can access **all** databases registered on that endpoint. Use a dedicated endpoint and distinct credentials for separate trust boundaries.
 
 | Flint variable | Value |
@@ -65,7 +65,7 @@ Flint checks the server name and CA, requires TLS 1.3 and does not follow redire
 
 ## Changing the storage deployment
 
-Stop writers before changing storage versions. [Hitch Store v0.17.0 beta](https://github.com/anaregdesign/hitch/blob/6fadb94ee237f4192cab05f926e71293a4c4c6d2/README.md) requires a fresh cluster. Retain the source volumes, issuer history and data key. Confirm that the target release accepts the source data and manifest before attempting a restore. Never initialize a populated Keyspace. Keep every Flashlight server on the same storage release, database registration and principal grants. Verify `FLINT_FLASHLIGHT_DATABASE` on all Flint replicas.
+Stop writers before changing storage versions. [Hitch Store v0.19.0](https://github.com/anaregdesign/hitch/blob/f68ab474b01278d47ff495839e7ab4eb98cbf99c/README.md) requires a fresh cluster. Retain the source volumes, issuer history and data key. Confirm that the target release accepts the source data and manifest before attempting a restore. Never initialize a populated Keyspace. Keep every Flashlight server on the same storage release, database registration and principal grants. Verify `FLINT_FLASHLIGHT_DATABASE` on all Flint replicas.
 
 Verify the target and its existing records before admitting traffic. Selecting a different database does not migrate data. Follow the [restore procedure](operations.md#backup-and-restore) for a restored copy.
 
@@ -82,4 +82,4 @@ Fence all writers during offline initialization. During offline initialization, 
 - Only audit rows have `audit_order`, the negative expiry in milliseconds. With constant retention the index returns recent events first, using the ID to break ties. Changing retention can change the order relative to event time.
 - A single-key `BatchGet` distinguishes a missing document from an unavailable database. A failed version guard on a missing document and a removed database can both return `NOT_FOUND` on `Apply`. In that case a read-only check verifies routing without retrying the write.
 - One guarded `Apply` includes all effects and dependencies of a decision. Allow for encryption, base64 and Protobuf overhead in the 256 KiB document limit. Synchronous indexes also count against the expanded Hitch transaction budget. The adapter never divides an oversized batch. A missing receipt after a lost reply is inconclusive. See [atomic changes](external-specification.md#atomic-changes).
-- For a [Hitch restore](https://github.com/anaregdesign/flashlight/blob/bbc61faee850b33a4a06c9d82eab8014030e469b/docs/operations.md), fence all writers and stop traffic first. Restore in isolation. Follow [the continuity checks](external-specification.md#failures-and-restore) before binding the same issuer with a new history. A snapshot alone cannot prove continuity of subjects, deletions and revocations. Keep the issuer offline if evidence is incomplete.
+- For a [Hitch restore](https://github.com/anaregdesign/flashlight/blob/8db120a125109cfff3e08aeada20010224b73afd/docs/operations.md), fence all writers and stop traffic first. Restore in isolation. Follow [the continuity checks](external-specification.md#failures-and-restore) before binding the same issuer with a new history. A snapshot alone cannot prove continuity of subjects, deletions and revocations. Keep the issuer offline if evidence is incomplete.

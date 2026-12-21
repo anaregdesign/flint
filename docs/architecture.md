@@ -83,7 +83,7 @@ Server and Worker each import Core. The Server commits each business change and 
 | `flashlightstore` | Implement identity persistence through the Flashlight Go SDK. Own document encodings, guarded operations and storage error mapping. |
 | `outbound` | Check resolved destinations for configured SMTP and event destinations. |
 | `smtptls` | Validate uploaded SMTP CA bundles and client identities at save time and before delivery. |
-| `whistle` | Authenticate and validate Push requests. Publish opaque references and reconcile uncertain admissions with LookupPublish through the pinned Whistle v0.3.0 Connect contract. |
+| `whistle` | Authenticate and validate Push requests. Publish opaque references and reconcile uncertain admissions with LookupPublish through the pinned Whistle v0.3.1 Connect contract. |
 | `events` | Deliver signed lifecycle events and back-channel logout to approved RP endpoints. |
 | `mail` | Render mail in the queued language and use the verified TLS mode, trust roots, optional client certificate and SMTP AUTH settings selected for the current execution claim. |
 | `httpserver` | Route protocol endpoints and UI requests, enforce browser and operator boundaries, authorize administrator transactions, select language, serve assets and handle readiness. |
