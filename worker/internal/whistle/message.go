@@ -147,6 +147,12 @@ func (c codec) continuation(h hint) *sdk.Message {
 	}
 }
 
+const assignmentPrefix = "whistle.tick.v1/assignment/"
+
+type assignment struct {
+	Epoch uint64 `json:"assignment_epoch"`
+}
+
 type tick struct {
 	Interval int64 `json:"interval_seconds"`
 	Start    int64 `json:"slot_start_ms"`
@@ -160,6 +166,21 @@ func (c codec) wake(m *sdk.Message) (bool, error) {
 			return false, identity.ErrInvalid
 		}
 		return h.Scope == c.scope, nil
+	}
+	if strings.HasPrefix(m.Id, assignmentPrefix) {
+		var a assignment
+		if json.Unmarshal(m.Data, &a) != nil || a.Epoch == 0 {
+			return false, identity.ErrInvalid
+		}
+		data, _ := json.Marshal(a)
+		expected := &sdk.Message{
+			Topic: topic(reconcile), Id: fmt.Sprintf("%s%d", assignmentPrefix, a.Epoch),
+			Type: "whistle.tick.v1", Source: "whistle", ContentType: "application/json", Data: data,
+		}
+		if !proto.Equal(m, expected) {
+			return false, identity.ErrInvalid
+		}
+		return true, nil
 	}
 	var t tick
 	if json.Unmarshal(m.Data, &t) != nil || t.Interval < 1 || t.Interval > 86400 || t.Start < 0 || t.Start%(1000*t.Interval) != 0 {

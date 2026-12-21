@@ -54,6 +54,7 @@ func runtimeEnv(t *testing.T) map[string]string {
 		return runtimeFile(t, base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32))+"\n")
 	}
 	return map[string]string{
+		"FLINT_WORKER_URL": "https://worker:8443", "FLINT_WAKE_TOKEN_FILE": secret(7), "FLINT_WAKE_CA_FILE": cert,
 		"FLINT_ISSUER": "https://id.example.test:8443", "FLINT_HISTORY": "generation-a",
 		"FLINT_RP_NAME": "Example", "FLINT_LISTEN": ":8443", "FLINT_WEB_DIR": "/web",
 		"FLINT_TLS_CERT_FILE": cert, "FLINT_TLS_KEY_FILE": key,
@@ -166,6 +167,9 @@ func TestRuntimeInvalidSettings(t *testing.T) {
 		"CODE_TTL": {"0s", "1.5m"}, "RECEIPT_TTL": {"59s"},
 		"TLS_CERT_FILE": {"private-missing-file"}, "TLS_KEY_FILE": {"private-missing-file"},
 		"DATA_KEY_FILE":       {"private-missing-file", runtimeFile(t, strings.Repeat("A", 42)), runtimeFile(t, strings.Repeat("A", 43)+"=")},
+		"WORKER_URL":          {"http://private.test", "https://private.test/wake", "https://a:b@private.test"},
+		"WAKE_CA_FILE":        {env["FLINT_OPERATOR_TOKEN_FILE"]},
+		"WAKE_TOKEN_FILE":     {env["FLINT_OPERATOR_TOKEN_FILE"], env["FLINT_DATA_KEY_FILE"], env["FLINT_METRICS_TOKEN_FILE"]},
 		"OPERATOR_TOKEN_FILE": {env["FLINT_DATA_KEY_FILE"], runtimeFile(t, "private!")},
 	} {
 		name = "FLINT_" + name

@@ -148,6 +148,7 @@ func TestPositiveDispatchWindow(t *testing.T) {
 
 type fakeRunner struct {
 	jobs, scans int
+	fresh       int
 	ref         identity.JobRef
 	end         time.Time
 	more        bool
@@ -160,7 +161,10 @@ func (f *fakeRunner) RunJob(ctx context.Context, ref identity.JobRef, _ identity
 	f.end, _ = ctx.Deadline()
 	return f.err
 }
-func (f *fakeRunner) Reconcile(ctx context.Context, _ identity.Publisher) (bool, error) {
+func (f *fakeRunner) ReconcileSince(ctx context.Context, _ identity.Publisher, since time.Time) (bool, error) {
+	if !since.IsZero() {
+		f.fresh++
+	}
 	f.scans++
 	f.end, _ = ctx.Deadline()
 	return f.more, f.err

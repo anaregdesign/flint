@@ -8,10 +8,12 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 (
   cd formal
+  lake env lean -DwarningAsError=true --run WakeOracle.lean > "$tmp/wake.tsv"
   lake env lean -DwarningAsError=true --run OutboxOracle.lean > "$tmp/outbox.tsv"
   lake env lean -DwarningAsError=true --run JobsOracle.lean > "$tmp/jobs.tsv"
   lake env lean -DwarningAsError=true --run ConformanceOracle.lean "$tmp"
 )
+diff -u core/wake/testdata/wake.tsv "$tmp/wake.tsv"
 for name in outbox jobs claims receipts; do
   diff -u "core/identity/testdata/$name.tsv" "$tmp/$name.tsv"
 done
@@ -31,8 +33,13 @@ run_tests() {
   done
 }
 
-run_tests core ./identity TestOutboxOracle TestJobsOracle TestClaimsOracle TestReceiptsOracle \
+run_tests core ./wake TestWakeOracle TestWakeLifecycle
+run_tests core ./identity TestOutboxWake TestSignupWakeIndependentOfDispatcher TestNoWakeOnInterruptedApply TestWakeAfterOldCheckpoint \
+  TestOutboxOracle TestJobsOracle TestClaimsOracle TestReceiptsOracle \
   TestCompetingPushAfterLostClaim TestReconcileAdmissionWindow TestRollbackAfterLookup \
   TestReconcileLateConflictAfterSplit TestEarlyPushOutranksLateConflict
-run_tests worker ./internal/whistle TestWindowsOracle TestPushAfterAdmissionConflict
+run_tests worker ./internal/whistle TestWindowsOracle TestPushAfterAdmissionConflict TestAssignmentTick
+run_tests worker ./cmd/flint-worker TestStartupWakeAndPageExclusion TestWakeOnlyEmptyAuthenticatedPost \
+  TestAssignmentAndStartupResumeThroughFreshCutoff
+run_tests server ./cmd/flint TestWakeDispatcher
 wc -l "$tmp"/*.tsv

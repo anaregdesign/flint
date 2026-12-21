@@ -15,6 +15,7 @@ import (
 	"github.com/anaregdesign/flint/core/flashlightstore"
 	"github.com/anaregdesign/flint/core/identity"
 	"github.com/anaregdesign/flint/core/oidc"
+	"github.com/anaregdesign/flint/core/wake"
 	"github.com/anaregdesign/flint/worker/internal/config"
 	"github.com/anaregdesign/flint/worker/internal/events"
 	"github.com/anaregdesign/flint/worker/internal/mail"
@@ -72,10 +73,14 @@ func run() error {
 		return err
 	}
 	defer broker.Close()
-	h := routes(broker.Handler(s, sender), func(ctx context.Context) bool {
+	signal := wake.New()
+	runner := &reconciler{Service: s, signal: signal, gate: make(chan struct{}, 1)}
+	stopWake := runner.start(ctx, broker)
+	defer stopWake()
+	h := routes(broker.Handler(runner, sender), func(ctx context.Context) bool {
 		return s.Ready(ctx) == nil && protocol.Ready(ctx) == nil
 	})
-	server := &http.Server{Addr: worker.Listen, Handler: h, TLSConfig: worker.TLS, ReadHeaderTimeout: 5 * time.Second,
+	server := &http.Server{Addr: worker.Listen, Handler: wakeHandler(h, worker.WakeToken, signal), TLSConfig: worker.TLS, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 22 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10}
 	done := make(chan error, 1)
 	go func() {

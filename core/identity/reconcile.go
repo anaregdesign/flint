@@ -75,6 +75,12 @@ type scanProgress struct {
 // cutoff is part of the query. An idle checkpoint keeps its last version so
 // even a slow concurrent first page cannot rewind an already finished walk.
 func (s *Service) Reconcile(ctx context.Context, p Publisher) (bool, error) {
+	return s.ReconcileSince(ctx, p, time.Time{})
+}
+
+// ReconcileSince also requests a fresh walk after finishing a checkpoint
+// older than the wake. Keep the same since across all pages of one wake.
+func (s *Service) ReconcileSince(ctx context.Context, p Publisher, since time.Time) (bool, error) {
 	if err := s.Ready(ctx); err != nil {
 		return false, err
 	}
@@ -149,7 +155,7 @@ func (s *Service) Reconcile(ctx context.Context, p Publisher) (bool, error) {
 			return false, err
 		}
 	}
-	return false, first
+	return continuing && walk.Cutoff.Before(since), first
 }
 
 // Cleanup is limited to disposable records discovered through the index.

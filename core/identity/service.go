@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/anaregdesign/flint/core/wake"
 )
 
 const SessionCookie = "__Host-flint-session"
 
 type Service struct {
+	OutboxWake                  *wake.Signal
 	InvitationOnly, LoginAlerts bool
 	SupportURL, ManagementToken string
 	ExternalOIDC                ExternalProvider

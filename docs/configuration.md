@@ -17,7 +17,24 @@ Flint takes **no application arguments**. Set tuning parameters in the process e
 | `FLINT_WHISTLE_CERT_FILE`, `FLINT_WHISTLE_KEY_FILE` | Publisher client PEM chain and key for Publish and LookupPublish. Its one URI SAN must differ from the Document identity. |
 | `FLINT_WHISTLE_CREDENTIAL_DIR` | In bearer mode mount five distinct Push tokens of 32–4096 bytes each as `NAME.push` for `reconcile`, `mail.auth`, `mail.notification`, `events` and `purge`. Omit this directory for authenticated ingress. |
 
-See the [Worker loader](../worker/internal/config/config.go), [shared settings](../core/config/runtime.go) and [Kubernetes Secrets](../deploy/kubernetes/README.md#prepare-the-issuer). A private service can terminate TLS and authenticate the Whistle caller at its ingress. For Cloud Run restrict invocation to Whistle's identity and match the service audience. Do not expose an unauthenticated route to the container. Disable request replay and automatic proxy retries on every Push path. Whistle owns each delivery attempt.
+See the [Worker loader](../worker/internal/config/config.go), [shared settings](../core/config/runtime.go) and [Kubernetes Secrets](../deploy/kubernetes/README.md#prepare-the-issuer). A private service can terminate TLS and authenticate the Whistle caller at its ingress. Restrict the Push paths to Whistle and the wake path to the issuer's Server. Do not expose an unauthenticated route to the container. Disable request replay and automatic proxy retries on every Push path. Whistle owns each delivery attempt.
+
+### Worker wake
+
+[Wake delivery](wake.md) requires these settings on the indicated replicas.
+Keep the Worker private. Route the exact `POST /wake` to one healthy replica
+and preserve its Authorization header even with authenticated Push ingress.
+Use a distinct random token per issuer. Keep it out of logs and unrelated
+workloads. Allow the background consumer to run after the response.
+
+| Environment variable | Requirement |
+| --- | --- |
+| `FLINT_WAKE_TOKEN_FILE` | Server and Worker. Same independent 32 random bytes encoded as unpadded base64url. Keep separate from Push tokens and all other keys. |
+| `FLINT_WORKER_URL` | Server only. Private HTTPS origin of the Worker service, no path, query or trailing slash. |
+| `FLINT_WAKE_CA_FILE` | Server only. PEM trust bundle for the Worker certificate. Its DNS name must match the configured origin. |
+
+A failed hint leaves the committed Outbox intact. The Server never waits
+for the Worker to become healthy. Restart replicas after changing files.
 
 Configure partitions, concurrency, backoff and maximum attempts [per subscription in Whistle](operations.md#configure-whistle). Flint has no retry interval setting. Deploy the [v2 outbox](worker.md#job-and-outbox) with fresh storage and a clean set of topics. Follow the [cutover procedure](operations.md#deploy-the-public-identity-contract) before enabling writers.
 

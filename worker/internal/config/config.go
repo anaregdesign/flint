@@ -17,11 +17,12 @@ import (
 )
 
 type Runtime struct {
-	Base     shared.Runtime
-	Document shared.ClientIdentity
-	Listen   string
-	TLS      *tls.Config
-	Whistle  Whistle
+	WakeToken string
+	Base      shared.Runtime
+	Document  shared.ClientIdentity
+	Listen    string
+	TLS       *tls.Config
+	Whistle   Whistle
 }
 
 type Whistle struct {
@@ -79,7 +80,11 @@ func load(base shared.Runtime, lookup shared.Lookup) (Runtime, error) {
 	if !c.Whistle.TrustedIngress && dir == "" {
 		return Runtime{}, errors.New("FLINT_WHISTLE_CREDENTIAL_DIR is required for Push bearer authentication")
 	}
-	used := make(map[string]bool)
+	c.WakeToken, err = shared.WakeToken(lookup, base.DataKey)
+	if err != nil {
+		return Runtime{}, err
+	}
+	used := map[string]bool{c.WakeToken: true}
 	token := func(file string) (string, error) {
 		raw, err := read(filepath.Join(dir, file), 4098)
 		v := strings.TrimSpace(string(raw))

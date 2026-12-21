@@ -190,10 +190,12 @@ func (t *Tx) Commit() (result error) {
 		return ErrConflict
 	}
 	t.done = true
+	outbox, confirmed := false, false
 	defer func() {
 		if result == nil && !t.deadline.IsZero() && !t.s.Now().Before(t.deadline) {
 			result = ErrLate
 		}
+		t.s.OutboxWake.Commit(confirmed, outbox)
 	}()
 	if len(t.ops) == 0 {
 		return nil
@@ -207,6 +209,9 @@ func (t *Tx) Commit() (result error) {
 			x.Expires = time.Time{}
 		} else {
 			write = true
+			if t.s.OutboxWake != nil && x.Kind == "put" && jobKind(x.Key) != "" {
+				outbox = true
+			}
 		}
 		changes = append(changes, x)
 	}
@@ -230,6 +235,7 @@ func (t *Tx) Commit() (result error) {
 	}
 	err := t.s.Store.Apply(t.ctx, changes)
 	if !write || !errors.Is(err, ErrUnknown) {
+		confirmed = err == nil
 		return err
 	}
 	// Never resubmit an uncertain decision. A missing receipt is inconclusive.
@@ -248,5 +254,6 @@ func (t *Tx) Commit() (result error) {
 		// precondition race. Callers must not retry it as a new operation.
 		return ErrUnavailable
 	}
+	confirmed = true
 	return nil
 }
