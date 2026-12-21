@@ -5,21 +5,26 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"testing"
 	"time"
 
 	"github.com/anaregdesign/flint/core/identity"
 	"github.com/anaregdesign/flint/worker/internal/config"
-	pb "github.com/anaregdesign/flint/worker/internal/pb/whistle/v1"
+	pb "github.com/anaregdesign/whistle/pb/whistle/v1"
 	"google.golang.org/protobuf/proto"
 )
 
-func client(url string) *Client {
-	cfg := config.Whistle{URL: url, Routes: make(map[string]config.Credentials)}
+func testConfig() config.Whistle {
+	cfg := config.Whistle{Routes: make(map[string]string)}
 	for _, name := range []string{"mail.auth", "mail.notification", "events", "purge", "reconcile"} {
-		cfg.Routes[name] = config.Credentials{Push: name + "-push", Publish: name + "-publish"}
+		cfg.Routes[name] = name + "-push"
 	}
-	return New(cfg, make([]byte, 32), "https://issuer.example", "history-one")
+	return cfg
+}
+
+func client() *Client {
+	return &Client{codec: newCodec(make([]byte, 32), "https://issuer.example", "history-one"), config: testConfig()}
 }
 
 func job(kind string) identity.JobRef {
@@ -32,7 +37,7 @@ func job(kind string) identity.JobRef {
 }
 
 func TestImmutableReference(t *testing.T) {
-	c := client("")
+	c := client()
 	for kind, name := range map[string]string{"mail": "mail.notification", "event": "events", "purge": "purge", "termspurge": "purge"} {
 		t.Run(kind, func(t *testing.T) {
 			ref := job(kind)
@@ -41,7 +46,7 @@ func TestImmutableReference(t *testing.T) {
 				ref.Deadline = ref.Deadline.Add(time.Nanosecond)
 			}
 			m, err := c.message(ref)
-			if err != nil || m.Topic != topic(name) || !resource.MatchString(m.Id) || bytes.Contains(m.Data, []byte("@")) || bytes.Contains(m.Data, []byte(ref.History)) {
+			if err != nil || m.Topic != topic(name) || !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$`).MatchString(m.Id) || bytes.Contains(m.Data, []byte("@")) || bytes.Contains(m.Data, []byte(ref.History)) {
 				t.Fatalf("invalid publication: %v, %v", m, err)
 			}
 			fields := `{"key":"` + ref.Key + `","scope":"` + c.scope + `"`
@@ -106,7 +111,7 @@ func TestImmutableReference(t *testing.T) {
 
 // Cover Flint.Push.boundary_examples at the production wire boundary.
 func TestPositiveDispatchWindow(t *testing.T) {
-	c := client("")
+	c := client()
 	for _, tc := range []struct {
 		dueNs, stopNs, firstMs, endMs int64
 	}{
@@ -184,7 +189,7 @@ func (forbiddenBody) Read([]byte) (int, error) { panic("read before authorizatio
 func (forbiddenBody) Close() error             { return nil }
 
 func TestPushAuthenticationBeforeRead(t *testing.T) {
-	c := client("")
+	c := client()
 	h := c.Handler(nil, nil)
 	for _, test := range []struct {
 		want int
@@ -211,7 +216,7 @@ func TestPushAuthenticationBeforeRead(t *testing.T) {
 }
 
 func TestPushOutcomeAndDeadline(t *testing.T) {
-	c := client("")
+	c := client()
 	ref := job("mail")
 	m, err := c.message(ref)
 	if err != nil {
@@ -261,7 +266,7 @@ func TestPushOutcomeAndDeadline(t *testing.T) {
 }
 
 func TestAuthMailRoute(t *testing.T) {
-	c := client("")
+	c := client()
 	f := &fakeRunner{}
 	h := c.Handler(f, nil)
 	ref := job("mail")
@@ -283,7 +288,7 @@ func TestAuthMailRoute(t *testing.T) {
 }
 
 func TestPushRejectsForgedJobsAndSkipsOldHistory(t *testing.T) {
-	c := client("")
+	c := client()
 	h := c.Handler(nil, nil)
 	ref := job("mail")
 	m, _ := c.message(ref)

@@ -16,7 +16,7 @@ func TestWindowsOracle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	c := client("")
+	c := client()
 	seen := map[[2]int64]bool{}
 	lines := bufio.NewScanner(file)
 	for lines.Scan() {

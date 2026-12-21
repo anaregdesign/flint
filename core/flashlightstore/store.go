@@ -3,19 +3,16 @@ package flashlightstore
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"net/http"
-	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/anaregdesign/flashlight/sdk"
+	"github.com/anaregdesign/flashlight/sdks/go"
+	"github.com/anaregdesign/flint/core/config"
 	"github.com/anaregdesign/flint/core/identity"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -40,36 +37,25 @@ var _ identity.Store = (*Store)(nil)
 
 // Open binds all operations, including both index probes, to one database.
 func Open(ctx context.Context, endpoint, database, caFile, certFile, keyFile string) (*Store, error) {
-	if database == "" {
-		return nil, errors.New("Flashlight requires a database")
-	}
-	u, err := url.Parse(endpoint)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil ||
-		(u.Path != "" && u.Path != "/") || strings.ContainsAny(endpoint, "?#") {
-		return nil, errors.New("Flashlight requires an HTTPS origin")
-	}
-	roots := x509.NewCertPool()
-	ca, err := os.ReadFile(caFile)
-	if err != nil || !roots.AppendCertsFromPEM(ca) {
-		return nil, errors.New("invalid Flashlight CA bundle")
-	}
-	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	id, err := config.LoadClientIdentity(caFile, certFile, keyFile)
 	if err != nil {
-		return nil, errors.New("invalid Flashlight client certificate or key")
+		return nil, err
 	}
-	tr := &http.Transport{
-		ForceAttemptHTTP2: true,
-		TLSClientConfig: &tls.Config{
-			MinVersion:   tls.VersionTLS13,
-			RootCAs:      roots,
-			Certificates: []tls.Certificate{cert},
-		},
+	return OpenWithIdentity(ctx, endpoint, database, id)
+}
+
+// OpenWithIdentity uses the exact identity checked against the Worker's
+// publisher certificate. Startup never has to reread a rotating client key.
+func OpenWithIdentity(ctx context.Context, endpoint, database string, id config.ClientIdentity) (*Store, error) {
+	if !config.ValidOrigin(endpoint) || database == "" || id.URI() == "" {
+		return nil, errors.New("invalid Carabiner origin, Flashlight database or client identity")
 	}
+	tr := &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: id.TLS()}
 	httpClient := &http.Client{
 		Transport:     tr,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	client := sdk.NewClient(httpClient, strings.TrimSuffix(endpoint, "/"),
+	client := sdk.NewClient(httpClient, endpoint,
 		connect.WithReadMaxBytes(maxMessage), connect.WithSendMaxBytes(maxMessage))
 	s := &Store{db: client.Database(database), transport: tr}
 	if _, err := s.Expired(ctx, time.Unix(0, 0), 1); err != nil {

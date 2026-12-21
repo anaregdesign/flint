@@ -20,13 +20,21 @@ def check(condition, message):
 binding = re.fullmatch(r"127\.0\.0\.1:([0-9]+)", sys.argv[1]) if len(sys.argv) == 2 else None
 check(binding and 1 <= int(binding[1]) <= 65535 and
       re.fullmatch(r"flint-test-[0-9a-f]{16}", os.getenv("FLINT_TEST_FLASHLIGHT_NETWORK", "")),
-      "Run through scripts/compose-smoke.sh with the private Whistle port")
+      "Run through scripts/compose-smoke.sh with the private Carabiner port")
 fixture = Path(os.environ["WHISTLE_FIXTURE_DIR"])
-check(fixture == Path(os.environ["FLINT_TEST_SECRETS_DIR"]).parent / "whistle",
+check(fixture.parent == Path(os.environ["FLINT_TEST_FLASHLIGHT_TLS_DIR"]).parent,
       "Expected disposable Whistle credentials")
-tls = ssl.create_default_context(cafile=str(fixture / "ca.pem"))
-publisher = (fixture / "credentials/events.publish").read_text().strip()
-operator = (fixture / "coordinator/events.operator").read_text().strip()
+
+
+def client_context(role):
+    tls = ssl.create_default_context(cafile=os.environ["FLINT_CARABINER_CA_FILE"])
+    tls.minimum_version = ssl.TLSVersion.TLSv1_3
+    tls.load_cert_chain(fixture / role / "cert.pem", fixture / role / "key.pem")
+    return tls
+
+
+operator = client_context("operator")
+publisher = client_context("publisher")
 group = "flint.events.worker"
 deadline = time.monotonic() + 30
 
@@ -35,17 +43,16 @@ class Whistle(http.client.HTTPSConnection):
     def connect(self):
         # Dial only loopback while verifying the fixture's DNS identity.
         raw = socket.create_connection(("127.0.0.1", self.port), self.timeout)
-        self.sock = tls.wrap_socket(raw, server_hostname="whistle")
+        self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
 
 
-def call(method, body, token=operator):
+def call(method, body, tls=operator):
     remaining = deadline - time.monotonic()
     check(remaining > 0, f"Timed out in Whistle {method}")
-    conn = Whistle("whistle", int(binding[1]), timeout=min(4, remaining), context=tls)
+    conn = Whistle("carabiner", int(binding[1]), timeout=min(4, remaining), context=tls)
     try:
         conn.request("POST", "/whistle.v1.WhistleService/" + method, json.dumps(body), {
             "Connect-Protocol-Version": "1", "Content-Type": "application/json",
-            "Authorization": "Bearer " + token,
         })
         res = conn.getresponse()
         check(res.status == 200, f"Whistle {method} returned HTTP {res.status}")
@@ -56,23 +63,22 @@ def call(method, body, token=operator):
 
 def check_auth_mail():
     # One initial signup, one with SMTP unavailable, five queued while
-    # Whistle was stopped and one during failover. The 503 must not cause
-    # an extra publication. The disposable topics start at offset zero.
+    # the Whistle worker was stopped and one during failover. The 503 must
+    # not cause an extra publication. The disposable topics start at offset zero.
     expected = 1 + 1 + 5 + 1
     auth = "flint.mail.auth.worker"
-    token = (fixture / "coordinator/mail.auth.operator").read_text().strip()
-    subscription = call("GetSubscription", {"subscription": auth}, token)
+    subscription = call("GetSubscription", {"subscription": auth})
     check(subscription["maxInFlight"] == 4, "Unexpected mail.auth concurrency limit")
     while True:
         rows = [call("GetProgress", {"subscription": auth, "lane": "LANE_NORMAL",
-                                     "partition": partition}, token) for partition in range(4)]
+                                     "partition": partition}) for partition in range(4)]
         check(all(row["partitions"] == 4 for row in rows), "Unexpected mail.auth partition count")
         check(sum(int(row.get("endOffset", 0)) for row in rows) == expected,
               "Expected exactly one mail.auth publication per signup")
         if sum(int(row.get("settledNext", 0)) for row in rows) == expected:
             break
         time.sleep(0.2)
-    check(not call("ListDeadLetters", {"subscription": auth}, token).get("deadLetters"),
+    check(not call("ListDeadLetters", {"subscription": auth}).get("deadLetters"),
           "Unexpected mail.auth dead letter after SMTP recovery")
     print(f"Whistle settled exactly {expected} mail.auth publications across four partitions")
 

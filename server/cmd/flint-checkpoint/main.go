@@ -18,7 +18,7 @@ func main() {
 		log.Fatal(err)
 	}
 	ctx := context.Background()
-	db, err := flashlightstore.Open(ctx, c.FlashlightURL, c.FlashlightDatabase, c.CAFile, c.CertFile, c.KeyFile)
+	db, err := flashlightstore.Open(ctx, c.CarabinerURL, c.FlashlightDatabase, c.CAFile, c.CertFile, c.KeyFile)
 	if err != nil {
 		log.Fatal("cannot open checkpoint database")
 	}

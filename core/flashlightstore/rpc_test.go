@@ -11,7 +11,7 @@ import (
 	"connectrpc.com/connect"
 	pb "github.com/anaregdesign/flashlight/pb/flashlight/v1"
 	pbconnect "github.com/anaregdesign/flashlight/pb/flashlight/v1/flashlightv1connect"
-	"github.com/anaregdesign/flashlight/sdk"
+	"github.com/anaregdesign/flashlight/sdks/go"
 	"github.com/anaregdesign/flint/core/identity"
 )
 

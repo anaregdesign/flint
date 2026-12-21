@@ -20,7 +20,7 @@ func openFlashlight(t *testing.T, endpoint, database string) (*flashlightstore.S
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	s, err := flashlightstore.Open(ctx, endpoint, database, os.Getenv("FLINT_FLASHLIGHT_CA_FILE"),
+	s, err := flashlightstore.Open(ctx, endpoint, database, os.Getenv("FLINT_CARABINER_CA_FILE"),
 		os.Getenv("FLINT_FLASHLIGHT_CERT_FILE"), os.Getenv("FLINT_FLASHLIGHT_KEY_FILE"))
 	if err == nil {
 		t.Cleanup(func() { s.Close() })
@@ -34,12 +34,12 @@ func openFlashlightPair(t *testing.T) (*flashlightstore.Store, *flashlightstore.
 	t.Helper()
 	peer := os.Getenv("FLINT_TEST_FLASHLIGHT_PEER_URL")
 	if peer == "" {
-		t.Skip("run scripts/flashlight-test.sh to start a disposable Flashlight cluster")
+		t.Skip("run scripts/flashlight-test.sh to start the disposable Carabiner fixture")
 	}
-	primary := os.Getenv("FLINT_FLASHLIGHT_URL")
+	primary := os.Getenv("FLINT_CARABINER_URL")
 	if primary == peer || !strings.HasPrefix(primary, "https://127.0.0.1:") ||
 		!strings.HasPrefix(peer, "https://127.0.0.1:") {
-		t.Fatal("expected two different loopback Flashlight endpoints")
+		t.Fatal("expected two different loopback Carabiner endpoints")
 	}
 	database, err := config.LoadFlashlightDatabase()
 	if err != nil {
@@ -90,7 +90,7 @@ func TestFlashlightDatabaseIsolation(t *testing.T) {
 	}
 	first, peer := openFlashlightPair(t)
 	ctx := t.Context()
-	endpoint := os.Getenv("FLINT_FLASHLIGHT_URL")
+	endpoint := os.Getenv("FLINT_CARABINER_URL")
 	other, err := openFlashlight(t, endpoint, otherName)
 	if err != nil {
 		t.Fatal(err)

@@ -25,7 +25,7 @@ import (
 )
 
 // Start at an authenticated session. Each replica has a separate OIDC server
-// and Flashlight connection, and only shares the signing files and database.
+// and Flashlight client connected to a distinct Carabiner replica, and only shares the signing files and database.
 func TestFlashlightOIDC(t *testing.T) {
 	first, second := openFlashlightPair(t)
 	check := func(err error) {

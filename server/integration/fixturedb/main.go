@@ -1,5 +1,5 @@
-// Command fixturedb resolves the database to provision before starting the
-// disposable Flashlight servers. Use Flint's own default and validation.
+// Command fixturedb validates the explicit database name to provision before
+// the disposable Carabiner replicas open their Flashlight registries.
 package main
 
 import (

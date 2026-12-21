@@ -5,7 +5,7 @@ Flint takes **no application arguments**. Set tuning parameters in the process e
 ## Process settings
 
 - **Server** runs `/flint` from the Server image. Only this service needs the Web bundle, public TLS identity, management and monitoring credentials, interactive authentication settings and admission limits.
-- **Checkpoint** runs `/flint-checkpoint` from the same image. Give it the Flashlight URL, optional database name, mTLS files and data key.
+- **Checkpoint** runs `/flint-checkpoint` from the same image. Give it the Carabiner origin and CA, explicit Flashlight database name, Document certificate and key, and data key.
 - **Initializer** runs `/flint-init` offline. Add the issuer, history, client and signing files, ID token TTL, receipt TTL and audit TTL to the checkpoint settings. Set the two restore variables only as described under [recovery](operations.md#backup-and-restore). Both serving roles reject these variables, even if empty.
 - **Worker** runs `/flint-worker` from its own image. Use the same issuer, history, client and signing files, storage settings, data key, ID token and receipt TTLs as the initializer. Provide `FLINT_RP_NAME`, SMTP defaults, `FLINT_NOTIFICATION_TTL` and the same optional `FLINT_INVITATION_ONLY` as the Server. The Worker requires a separate listener and the following transport settings. Keep all administrator and restore credentials off the Worker. Keep Whistle operator credentials outside both services.
 
@@ -14,9 +14,8 @@ Flint takes **no application arguments**. Set tuning parameters in the process e
 | `FLINT_LISTEN` | TCP address and port, e.g. `:8443`. Set it explicitly, including behind an authenticated ingress. |
 | `FLINT_TLS_CERT_FILE`, `FLINT_TLS_KEY_FILE` | TLS certificate chain for the Worker host and matching key. Required together except on literal loopback or with private authenticated ingress. |
 | `FLINT_PUSH_AUTH` | Defaults to `bearer`. Select `ingress` only if an exclusive upstream verifies the sender and there is no direct path to the listener. |
-| `FLINT_WHISTLE_URL` | HTTPS origin of Whistle without a path. HTTP requires a literal loopback IP. |
-| `FLINT_WHISTLE_CA_FILE` | Optional PEM trust roots for this HTTPS origin. Omit for system trust. |
-| `FLINT_WHISTLE_CREDENTIAL_DIR` | Read-only directory. For each of `reconcile`, `mail.auth`, `mail.notification`, `events` and `purge`, provide `NAME.publish` for Publish and LookupPublish. In bearer mode also provide `NAME.push` for the matching Push route. Use distinct Whistle bearer values of 32–4096 bytes, one per file. |
+| `FLINT_WHISTLE_CERT_FILE`, `FLINT_WHISTLE_KEY_FILE` | Publisher client PEM chain and key for Publish and LookupPublish. Its one URI SAN must differ from the Document identity. |
+| `FLINT_WHISTLE_CREDENTIAL_DIR` | In bearer mode mount five distinct Push tokens of 32–4096 bytes each as `NAME.push` for `reconcile`, `mail.auth`, `mail.notification`, `events` and `purge`. Omit this directory for authenticated ingress. |
 
 See the [Worker loader](../worker/internal/config/config.go), [shared settings](../core/config/runtime.go) and [Kubernetes Secrets](../deploy/kubernetes/README.md#prepare-the-issuer). A private service can terminate TLS and authenticate the Whistle caller at its ingress. For Cloud Run restrict invocation to Whistle's identity and match the service audience. Do not expose an unauthenticated route to the container. Disable request replay and automatic proxy retries on every Push path. Whistle owns each delivery attempt.
 
@@ -48,9 +47,9 @@ All entries are required unless marked optional. Values in the [local fixture](.
 | `FLINT_LISTEN` | TCP bind address with port 1–65535, for example `:8443` inside a container. |
 | `FLINT_WEB_DIR` | Built SPA directory, `/web` in the image. Includes the four standard translations of the [registration terms](operations.md#publish-registration-terms). |
 | `FLINT_TLS_CERT_FILE`, `FLINT_TLS_KEY_FILE` | Currently valid PEM certificate chain covering the issuer host and matching private key. |
-| `FLINT_FLASHLIGHT_URL` | Private HTTPS origin for the [Flashlight Document service](flashlight.md#provision-an-issuer). |
-| `FLINT_FLASHLIGHT_DATABASE` | Optional. Only an unset variable defaults to `flint`. Supply one case-sensitive [database name](flashlight.md#provision-an-issuer) matching `^[0-9A-Za-z][0-9A-Za-z._/-]{0,63}$`. Empty or padded values fail startup. All replicas must use the same database. |
-| `FLINT_FLASHLIGHT_CA_FILE`, `FLINT_FLASHLIGHT_CERT_FILE`, `FLINT_FLASHLIGHT_KEY_FILE` | PEM trust bundle, authorized Document client chain and private key for mTLS. |
+| `FLINT_CARABINER_URL`, `FLINT_CARABINER_CA_FILE` | One private HTTPS origin without path, trailing slash, query or fragment and its PEM trust bundle. All roles use this endpoint. For example, `https://carabiner:8080`. |
+| `FLINT_FLASHLIGHT_DATABASE` | Required. Supply one case-sensitive [database name](flashlight.md#provision-an-issuer) matching `^[0-9A-Za-z][0-9A-Za-z._/-]{0,63}$`. Empty or padded values fail startup. All replicas must use the same database. |
+| `FLINT_FLASHLIGHT_CERT_FILE`, `FLINT_FLASHLIGHT_KEY_FILE` | PEM Document client chain with one authorized URI SAN and its matching private key for mTLS. |
 | `FLINT_CLIENTS_FILE`, `FLINT_SIGNING_KEYS_FILE` | Revisioned [client and signing JSON](integration.md). Keep client credentials and signing keys separate. |
 | `FLINT_DATA_KEY_FILE` | 32 random bytes encoded as unpadded base64url. Used for record encryption and to derive private address indexes and account icon seeds. Back up separately. |
 | `FLINT_METRICS_TOKEN_FILE` | Independent 32 random bytes encoded as unpadded base64url for private `GET /metrics`. Reuse of the data or operator secret fails startup. |

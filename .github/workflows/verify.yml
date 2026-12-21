@@ -45,4 +45,6 @@ jobs:
         env:
           GOWORK: "off"
           GOTOOLCHAIN: local
-        run: ../scripts/check-delivery.sh
+        run: |
+          ../scripts/check-delivery.sh
+          ../scripts/check-carabiner.sh

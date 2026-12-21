@@ -26,18 +26,16 @@ def validDatabase (name : String) : Bool :=
     first.isAlphanum && rest.length ≤ 63 &&
       rest.all (fun c => c.isAlphanum || ['.', '_', '/', '-'].contains c)
 
-def databaseName (env : Environment) : String := env.database.getD "flint"
-
 /-- Go time.Duration is a signed 64-bit count of nanoseconds. -/
 def maxSeconds : Nat := (2^63 - 1) / 1000000000
 
 def load (args : List String) (env : Environment) : Option Runtime :=
-  match args, env.idle, env.lifetime with
-  | [], some idle, some lifetime =>
+  match args, env.idle, env.lifetime, env.database with
+  | [], some idle, some lifetime, some db =>
     if 0 < idle ∧ idle ≤ maxSeconds ∧ 0 < lifetime ∧ lifetime ≤ maxSeconds ∧
-        validDatabase (databaseName env) then
-      some ⟨⟨idle, lifetime⟩, databaseName env⟩ else none
-  | _, _, _ => none
+        validDatabase db then
+      some ⟨⟨idle, lifetime⟩, db⟩ else none
+  | _, _, _, _ => none
 
 theorem arguments_rejected (arg : String) (rest : List String) (env : Environment) :
     load (arg :: rest) env = none := by
@@ -50,25 +48,30 @@ theorem load_iff :
       args = [] ∧ env.idle = some limits.idle ∧ env.lifetime = some limits.lifetime ∧
       0 < limits.idle ∧ limits.idle ≤ maxSeconds ∧
       0 < limits.lifetime ∧ limits.lifetime ≤ maxSeconds ∧
-      db = databaseName env ∧ validDatabase db := by
+      env.database = some db ∧ validDatabase db := by
   cases limits
   unfold load
   split <;> simp_all <;> grind
 
 theorem duration_boundaries :
     maxSeconds = 9223372036 ∧
-    (load [] ⟨some 9223372036, some 1, none⟩).isSome ∧
-    (load [] ⟨some 9223372037, some 1, none⟩).isNone ∧
-    (load [] ⟨some 1, some 9223372037, none⟩).isNone := by decide
+    (load [] ⟨some 9223372036, some 1, some "flint"⟩).isSome ∧
+    (load [] ⟨some 9223372037, some 1, some "flint"⟩).isNone ∧
+    (load [] ⟨some 1, some 9223372037, some "flint"⟩).isNone := by decide
 
 theorem invalid_database {raw : String} (present : env.database = some raw)
     (invalid : validDatabase raw = false) : load args env = none := by
   unfold load
-  split <;> simp [databaseName, present, invalid]
+  simp [present]
+  split <;> simp_all
+
+theorem missing_database (absent : env.database = none) : load args env = none := by
+  unfold load
+  simp [absent]
 
 theorem database_examples :
     let selected := fun raw => (load [] ⟨some 1, some 1, raw⟩).map Runtime.database
-    selected none = some "flint" ∧ selected (some "ID.Abs-1/x_y") = some "ID.Abs-1/x_y" ∧
+    selected none = none ∧ selected (some "flint") = some "flint" ∧ selected (some "ID.Abs-1/x_y") = some "ID.Abs-1/x_y" ∧
     selected (some "") = none ∧ selected (some "-id") = none ∧
     selected (some "id ") = none ∧ selected (some "id猫") = none ∧
     validDatabase (String.ofList (List.replicate 64 '0')) ∧

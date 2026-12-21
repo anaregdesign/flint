@@ -2,7 +2,7 @@
 
 This is part of the [external specification](external-specification.md) for
 [Issue #58](https://github.com/anaregdesign/flint/issues/58). The transport
-contract is [Whistle v0.3.1](https://github.com/anaregdesign/whistle/blob/v0.3.1/docs/specification.md).
+contract is [Whistle Go SDK v0.8.0](https://github.com/anaregdesign/whistle/releases/tag/sdks/go/v0.8.0).
 The issuer's authoritative state lives in Flashlight.
 
 ## Roles and deployment
@@ -12,7 +12,11 @@ depends on the other. Ship separate images. Core supplies identity rules,
 guarded changes, the encrypted Store, shared settings validation and OIDC
 policy and signing. The Server owns Web and issuer HTTP routes. Only the
 Worker implements Whistle requests, SMTP and delivery to relying parties.
-Keep Whistle bindings in the Worker and Hitch and Tarp out of every module.
+Use the Remote SDKs through the [Carabiner origin](carabiner.md).
+Use a dedicated mTLS certificate for Publish and LookupPublish. The document
+certificate must have a different URI SAN. Keep the Push authentication
+policy independent. Keep Whistle bindings in the Worker and Hitch and Tarp
+out of every module.
 
 Once a request returns, every replica may disappear. Sessions, challenges,
 limits, reservations, jobs, attempts, audit and recovery progress must

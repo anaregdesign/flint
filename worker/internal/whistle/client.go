@@ -2,66 +2,59 @@ package whistle
 
 import (
 	"context"
-	"crypto/tls"
+	"errors"
 	"net/http"
-	"strings"
 
 	"connectrpc.com/connect"
 	"github.com/anaregdesign/flint/core/identity"
 	"github.com/anaregdesign/flint/worker/internal/config"
-	pb "github.com/anaregdesign/flint/worker/internal/pb/whistle/v1"
-	rpc "github.com/anaregdesign/flint/worker/internal/pb/whistle/v1/whistlev1connect"
+	"github.com/anaregdesign/whistle/sdks/go"
 )
-
-const maxBytes = 512 << 10
 
 type Client struct {
 	codec
-	config  config.Whistle
-	service rpc.WhistleServiceClient
+	config    config.Whistle
+	service   *sdk.Client
+	transport *http.Transport
 }
 
-func New(c config.Whistle, dataKey []byte, issuer, history string) *Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = nil
-	transport.TLSClientConfig = &tls.Config{RootCAs: c.Roots, MinVersion: tls.VersionTLS12}
-	httpClient := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &Client{
-		codec: newCodec(dataKey, issuer, history), config: c,
-		service: rpc.NewWhistleServiceClient(httpClient, c.URL, connect.WithReadMaxBytes(maxBytes), connect.WithSendMaxBytes(maxBytes)),
+func New(c config.Whistle, dataKey []byte, issuer, history string) (*Client, error) {
+	if c.TLS == nil || len(c.TLS.Certificates) != 1 {
+		return nil, errors.New("Whistle requires a publisher certificate")
 	}
-}
-
-func call[Req, Res any](ctx context.Context, c *Client, m *pb.Message, method func(context.Context, *connect.Request[Req]) (*connect.Response[Res], error), input *Req) (*Res, error) {
-	token := c.config.Routes[strings.TrimPrefix(m.Topic, "flint.")].Publish
-	if token == "" {
-		return nil, identity.ErrInvalid
-	}
-	req := connect.NewRequest(input)
-	req.Header().Set("Authorization", "Bearer "+token)
-	res, err := method(ctx, req)
+	tr := &http.Transport{TLSClientConfig: c.TLS, ForceAttemptHTTP2: true}
+	service, err := sdk.NewClient(&http.Client{Transport: tr}, c.URL)
 	if err != nil {
 		return nil, err
 	}
-	return res.Msg, nil
+	return &Client{codec: newCodec(dataKey, issuer, history), config: c, service: service, transport: tr}, nil
 }
 
-func receipt(m *pb.Message, p *pb.PublishResponse) (string, error) {
-	if p.Topic != m.Topic || p.Id != m.Id || !opaqueID.MatchString(p.PublicationId) {
-		return "", identity.ErrInvalid
-	}
-	return p.PublicationId, nil
-}
+func (c *Client) Close() { c.transport.CloseIdleConnections() }
 
-func (c *Client) publish(ctx context.Context, m *pb.Message) (string, error) {
-	res, err := call(ctx, c, m, c.service.Publish, &pb.PublishRequest{Message: m})
-	if err != nil {
-		if connect.CodeOf(err) == connect.CodeAlreadyExists {
-			return "", identity.ErrInvalid
+// With non-nil messages, the pinned SDK returns Connect errors for failed
+// calls and local validation errors for contradictory success receipts.
+// Transport errors must never turn an uncertain outcome into a new Publish.
+func admissionError(err error) error {
+	var rpc *connect.Error
+	if errors.As(err, &rpc) {
+		if rpc.Code() == connect.CodeAlreadyExists {
+			return identity.ErrInvalid
 		}
-		return "", identity.ErrUnavailable
+		return identity.ErrUnavailable
 	}
-	return receipt(m, res)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return identity.ErrUnavailable
+	}
+	return identity.ErrInvalid
+}
+
+func (c *Client) publish(ctx context.Context, m *sdk.Message) (string, error) {
+	res, err := c.service.Publish(ctx, m)
+	if err != nil {
+		return "", admissionError(err)
+	}
+	return res.PublicationId, nil
 }
 
 func (c *Client) Publish(ctx context.Context, ref identity.JobRef) (string, error) {
@@ -77,15 +70,12 @@ func (c *Client) Lookup(ctx context.Context, ref identity.JobRef) (string, error
 	if err != nil {
 		return "", err
 	}
-	res, err := call(ctx, c, m, c.service.LookupPublish, &pb.LookupPublishRequest{Topic: m.Topic, Id: m.Id})
+	res, err := c.service.LookupPublish(ctx, m.Topic, m.Id)
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			return "", nil
 		}
-		return "", identity.ErrUnavailable
+		return "", admissionError(err)
 	}
-	if !res.Duplicate {
-		return "", identity.ErrInvalid
-	}
-	return receipt(m, res)
+	return res.PublicationId, nil
 }

@@ -7,24 +7,10 @@ if [[ ! ${FLINT_TEST_FLASHLIGHT_NETWORK:-} =~ ^flint-test-[0-9a-f]{16}$ || -z ${
 fi
 # Leave an interactive fixture's loopback ports alone. local.sh owns and
 # removes the private directory containing the override, outside the mounts.
-# Only the disposable smoke test makes failed event delivery quick to
-# dead-letter and grants discard on that subscription. Pin before startup.
-WHISTLE_FIXTURE_TOPICS=$(python3 - <<'PY'
-import json, os
-topics = json.loads(os.environ["WHISTLE_FIXTURE_TOPICS"])
-events, = (item for item in topics if item["name"] == "flint.events")
-route, = events["subscriptions"]
-route["retry"] = dict(max_attempts=2, initial_backoff="250ms", max_backoff="250ms")
-route["operators"][0]["discard"] = True
-print(json.dumps(topics))
-PY
-)
 override=$(mktemp "$FLINT_TEST_SECRETS_DIR/../smoke.XXXXXXXX")
 cat > "$override" <<'EOF'
 services:
   flint:
-    ports: !override ["127.0.0.1::8443"]
-  whistle:
     ports: !override ["127.0.0.1::8443"]
   mailpit:
     ports: !override ["127.0.0.1::8025"]
@@ -33,7 +19,7 @@ compose=(docker compose --project-name "$FLINT_TEST_FLASHLIGHT_NETWORK" -f deplo
 "${compose[@]}" config --quiet
 cleanup() {
     if (( $? )); then
-        "${compose[@]}" logs --tail 20 flint-init flint worker whistle >&2
+        "${compose[@]}" logs --tail 20 flint-init flint worker carabiner-worker >&2
     fi
     "${compose[@]}" down --timeout 30 --volumes
 }
@@ -206,18 +192,18 @@ mailpit = published("mailpit", 8025)
 confirmation_link("retry@example.test")
 print("Whistle retried mail.auth after SMTP recovery")
 
-# Make Whistle unavailable during API processing. No issuer replica or
+# Stop Whistle delivery during API processing. No issuer replica or
 # in-process task may be needed to drain the sealed jobs after recovery.
-stop("whistle")
+stop("carabiner-worker")
 batch = [f"queued-{i}@example.test" for i in range(5)]
 for address in batch:
     request_signup(address)
 stop("flint")
 stop("flint-peer")
 begin = time.monotonic()
-start("whistle")
+start("carabiner-worker")
 queued = [confirmation_link(address) for address in batch]
-print(f"Whistle restart to {len(batch)} deliveries with both Servers stopped {time.monotonic()-begin:.2f}s")
+print(f"Carabiner worker restart to {len(batch)} deliveries with both Servers stopped {time.monotonic()-begin:.2f}s")
 
 subprocess.run(["go", "test", "-mod=readonly", "-count=1", "-v", "-run", "^TestIndependentCleanup$", "./integration"],
                cwd="server", check=True)
@@ -268,7 +254,7 @@ if pk["rp"]["name"] != appearance["display_name"]:
 if not options["challenge"] or not pk["challenge"] or pk["rp"]["id"] != "localhost" or pk["user"]["name"] != address:
     sys.exit("Unexpected WebAuthn challenge after failover")
 stop("flint")
-binding = subprocess.check_output([*compose, "port", "whistle", "8443"], text=True).strip()
+binding = os.environ["FLINT_CARABINER_URL"].removeprefix("https://")
 subprocess.run([sys.executable, "scripts/whistle-smoke.py", binding], check=True)
 stop("worker")
 print("Cross-replica link, replay rejection, WebAuthn begin and graceful shutdown passed")

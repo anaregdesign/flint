@@ -31,17 +31,9 @@ jobs:
         with:
           go-version-file: ${{ matrix.module }}/go.mod
           cache: false
-      - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6
+      - name: Verify the published Whistle SDK
         if: matrix.module == 'worker'
-        with:
-          version: "1.72.0"
-          setup_only: true
-      - name: Verify generated files and Whistle v0.3.1 SDK parity
-        if: matrix.module == 'worker'
-        run: |
-          ./generate.sh
-          test -z "$(git status --porcelain -- internal/pb)"
-          ./check-sdk.sh
+        run: ./check-sdk.sh
       - name: Check formatting, dependencies and tests
         run: |
           gofmt -l . | tee "$RUNNER_TEMP/gofmt.txt"
@@ -100,7 +92,7 @@ jobs:
           bun run e2e:integrated --browser=webkit --grep @issuer-origin
 
   integration:
-    name: Check Flashlight and local image
+    name: Check Carabiner and local images
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -114,13 +106,13 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: false
-      - name: Test two Flashlight servers and three Hitch Stores
+      - name: Test two Carabiner replicas and three Hitch Stores
         env:
-          FLINT_TEST_FLASHLIGHT_OTHER_DATABASE: "isolation-test"
+          FLINT_TEST_FLASHLIGHT_OTHER_DATABASE: "local.flint.flashlight.isolation"
         run: scripts/flashlight-test.sh
       - name: Exercise the packaged issuer and test mailbox
         env:
-          FLINT_FLASHLIGHT_DATABASE: "identity/ci"
+          FLINT_FLASHLIGHT_DATABASE: "local.flint.flashlight.ci"
         run: |
           docker build -t ghcr.io/anaregdesign/flint:local .
           docker build -f worker/Dockerfile -t ghcr.io/anaregdesign/flint-worker:local .

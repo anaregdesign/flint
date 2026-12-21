@@ -43,7 +43,7 @@ func run() error {
 	defer stop()
 	setup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	db, err := flashlightstore.Open(setup, c.FlashlightURL, c.FlashlightDatabase, c.CAFile, c.CertFile, c.KeyFile)
+	db, err := flashlightstore.OpenWithIdentity(setup, c.CarabinerURL, c.FlashlightDatabase, worker.Document)
 	if err != nil {
 		return errors.New("Flashlight setup failed")
 	}
@@ -67,7 +67,11 @@ func run() error {
 	}
 	cancel()
 	s.Events = events.New(s, protocol)
-	broker := whistle.New(worker.Whistle, c.DataKey, c.Issuer, c.History)
+	broker, err := whistle.New(worker.Whistle, c.DataKey, c.Issuer, c.History)
+	if err != nil {
+		return err
+	}
+	defer broker.Close()
 	h := routes(broker.Handler(s, sender), func(ctx context.Context) bool {
 		return s.Ready(ctx) == nil && protocol.Ready(ctx) == nil
 	})

@@ -1,63 +1,18 @@
 package whistle
 
 import (
-	"bytes"
 	"context"
 	"crypto/subtle"
 	"errors"
-	"io"
 	"log"
 	"mime"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/anaregdesign/flint/core/identity"
-	pb "github.com/anaregdesign/flint/worker/internal/pb/whistle/v1"
-	"google.golang.org/protobuf/encoding/protojson"
-	"google.golang.org/protobuf/proto"
+	"github.com/anaregdesign/whistle/sdks/go"
 )
-
-var (
-	resource = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$`)
-	opaqueID = regexp.MustCompile(`^[!-~]{1,256}$`)
-)
-
-// Mirror Whistle v0.3.1's public Push envelope checks. check-sdk.sh
-// compares this adapter with the released SDK in a separate process.
-func decodePush(r io.Reader) (*pb.Delivery, error) {
-	if r == nil {
-		return nil, identity.ErrInvalid
-	}
-	raw, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
-	var d pb.Delivery
-	if err != nil || len(raw) > maxBytes || protojson.Unmarshal(raw, &d) != nil {
-		return nil, identity.ErrInvalid
-	}
-	m, o := d.Message, d.Origin
-	if m == nil || !resource.MatchString(m.Id) || !resource.MatchString(m.Topic) || !resource.MatchString(d.Subscription) ||
-		len(m.Data) == 0 || len(m.Data) > 256<<10 || proto.Size(m)-len(m.Data) > 16<<10 ||
-		o == nil || len(o.EventId) != 32 || len(d.TransportEventId) != 32 || d.Partition >= 256 || o.Partition >= 256 ||
-		!opaqueID.MatchString(d.PublicationId) || !opaqueID.MatchString(d.DeliveryId) || d.Attempt < 1 || d.Attempt > 32 ||
-		m.NotBefore < 0 || d.PushDeadline <= m.NotBefore || d.Deadline < d.PushDeadline || m.ExpiresAt != 0 && m.ExpiresAt < d.Deadline {
-		return nil, identity.ErrInvalid
-	}
-	original := bytes.Equal(o.EventId, d.TransportEventId)
-	switch d.Lane {
-	case pb.Lane_LANE_NORMAL:
-		if !original || d.Cycle != 0 || d.Partition != o.Partition || d.Offset != o.Offset {
-			return nil, identity.ErrInvalid
-		}
-	case pb.Lane_LANE_REDRIVE:
-		if original || d.Cycle == 0 {
-			return nil, identity.ErrInvalid
-		}
-	default:
-		return nil, identity.ErrInvalid
-	}
-	return &d, nil
-}
 
 type runner interface {
 	Reconcile(context.Context, identity.Publisher) (bool, error)
@@ -89,8 +44,8 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Ingress mode relies exclusively on authentication before the
 	// request reaches the container. No forwarded header grants access.
-	if !h.config.TrustedIngress && (cred.Push == "" || len(r.Header.Values("Authorization")) != 1 ||
-		subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+cred.Push)) != 1) {
+	if !h.config.TrustedIngress && (cred == "" || len(r.Header.Values("Authorization")) != 1 ||
+		subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+cred)) != 1) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -98,7 +53,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnsupportedMediaType)
 		return
 	}
-	d, err := decodePush(r.Body)
+	d, err := sdk.DecodePush(r.Body)
 	if err != nil || d.Subscription != subscription(name) || d.Message.Topic != topic(name) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -128,7 +83,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	log.Printf("worker push route=%s status=%d elapsed_ms=%d available_ms=%d remaining_ms=%d", name, status, time.Since(start).Milliseconds(), available.Milliseconds(), time.Until(end).Milliseconds())
 }
 
-func (h *handler) process(ctx context.Context, name string, d *pb.Delivery) error {
+func (h *handler) process(ctx context.Context, name string, d *sdk.Delivery) error {
 	if name != reconcile {
 		ref, current, err := h.parseJob(d.Message)
 		if err != nil || !current {

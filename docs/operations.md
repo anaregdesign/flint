@@ -88,9 +88,35 @@ Choose **Verify and save** and verify with a passkey. Saving only commits the se
 
 Each queued message retains its sender, [language](localization.md) and original deadline. Empty sender names follow the service name at enqueue. Review pending deliveries before changing relays. Each new claim uses the current relay and credentials. Check that the relay accepts the original sender. An in-flight delivery may still use the previous settings.
 
+## Move an existing issuer to Carabiner
+
+Flint v0.10.0 preserves the v0.9.0 data and job format.
+The separate v0.8.0 replacement procedure applies only to older issuers.
+Fence writers, drain in-flight attempts and preserve both source Keyspaces,
+backups, issuer history, encryption keys, subscriptions and pending jobs.
+Confirm that the target products support the existing manifests and
+storage versions. If they do not, keep the old deployment and follow the
+products' supported data transfer procedures before cutover. Never run
+initialization against a populated Keyspace or reset the queue.
+
+Set `FLINT_FLASHLIGHT_DATABASE` to the exact existing name, including
+`flint` for a deployment that used the former default. For an existing
+non-scoped name use `CARABINER_KEYSPACE_MODE=existing` on the host.
+Preserve the database and Whistle Topic mappings. Remove both product
+URL and CA settings and configure `FLINT_CARABINER_URL` and
+`FLINT_CARABINER_CA_FILE` on every role. Issue two distinct mTLS
+identities. Replace the Worker’s Publish tokens with its publisher
+certificate and key. Preserve the individual incoming Push credentials.
+
+Before resuming traffic, verify both index probes, an existing account,
+a committed outbox record and lookup of its original publication.
+Restart a Carabiner replica and confirm the same state through its peer.
+Keep the previous endpoints, image pins and credentials available for
+a fenced rollback. Never serve from two independent copies of the data.
+
 ## Configure Whistle
 
-Use the [v0.3.1 configuration guide](https://github.com/anaregdesign/whistle/blob/v0.3.1/docs/configuration.md) and [disposable example](../scripts/local-whistle.sh). Whistle and Flashlight each use a separate three-Store Hitch v0.19.0 cluster in the fixture. Do not reuse the issuer Keyspace. Configure one Push subscription on each source. Give each subscription a private redrive topic with a matching group and partition count.
+Use the [Whistle configuration guide](https://github.com/anaregdesign/whistle/blob/server/v0.10.0/docs/configuration.md) and [disposable example](../scripts/local-whistle.sh). Whistle and Flashlight use dedicated Keyspaces on the same three-Store Hitch cluster in the fixture. Do not reuse the issuer Keyspace. Configure one Push subscription on each source. Give each subscription a private redrive topic with a matching group and partition count.
 
 | Source | Subscription | Worker path | Purpose |
 | --- | --- | --- | --- |
@@ -100,7 +126,7 @@ Use the [v0.3.1 configuration guide](https://github.com/anaregdesign/whistle/blo
 | `flint.events` | `flint.events.worker` | `/push/events` | RP events and back-channel logout |
 | `flint.purge` | `flint.purge.worker` | `/push/purge` | Consent and terms deletion work |
 
-Provision distinct [route credentials](configuration.md#process-settings). Reserve the publish credentials and producer IDs for this issuer's Workers. LookupPublish confirms admission by topic and producer ID. Its response cannot establish that the original payload bytes match. Keep other publishers out of this namespace. Restrict Push access to Whistle and prevent direct access around a trusted ingress. Disable automatic retries and request replay in gateways and proxies. Keep separate Whistle operator credentials outside Flint, including the Worker and browser. Give operators only the permissions needed for their subscriptions. Never grant Discard for purge work.
+Provision distinct [route credentials](configuration.md#process-settings). Reserve the mTLS publisher identity and producer IDs for this issuer's Workers. LookupPublish confirms admission by topic and producer ID. Its response cannot establish that the original payload bytes match. Keep other publishers out of this namespace. Restrict Push access to Whistle and prevent direct access around a trusted ingress. Disable automatic retries and request replay in gateways and proxies. Keep separate Whistle operator credentials outside Flint, including the Worker and browser. Give operators only the permissions needed for their subscriptions. Never grant Discard for purge work.
 
 Set `tick_interval` only on `flint.reconcile`. Keep Whistle available when the Worker scales to zero. The Compose interval of five seconds yields a nominal 17,280 ticks per day per issuer. Thirty seconds yields 2,880 at the cost of longer discovery latency.
 
