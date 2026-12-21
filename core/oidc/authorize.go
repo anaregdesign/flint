@@ -19,7 +19,6 @@ import (
 // A pending transaction is bound to a different cookie from the login session.
 // Visiting an email link in another browser cannot transfer the transaction.
 type flow struct {
-	Format                                                     uint8
 	Generation                                                 identity.ConnectionGeneration
 	Issuer, History, Client, Redirect, Challenge, Nonce, State string
 	Version                                                    uint64
@@ -32,14 +31,14 @@ type flow struct {
 }
 
 type grant struct {
-	Issuer, History, Client, Account, Sector, Subject string
-	Epoch, ClientEpoch                                uint64
-	Scopes, Claims                                    []string
-	Generation                                        identity.ConnectionGeneration
-	Session, Resource, Family                         string
-	ResourceVersion, ClientVersion                    uint64
-	CheckRecovery                                     bool
-	Deadline                                          time.Time
+	Issuer, History, Client, Account, Subject string
+	Epoch, ClientEpoch                        uint64
+	Scopes, Claims                            []string
+	Generation                                identity.ConnectionGeneration
+	Session, Resource, Family                 string
+	ResourceVersion, ClientVersion            uint64
+	CheckRecovery                             bool
+	Deadline                                  time.Time
 }
 
 type codeRecord struct {
@@ -111,7 +110,7 @@ func (f *flow) callback(field, value string) decision {
 
 func (srv *Server) parseAuth(q url.Values, c *client) (flow, string) {
 	now := srv.s.Now().UTC()
-	f := flow{Format: 2, Issuer: srv.s.Issuer, History: srv.s.History, Client: c.ID, Version: c.version, State: q.Get("state"),
+	f := flow{Issuer: srv.s.Issuer, History: srv.s.History, Client: c.ID, Version: c.version, State: q.Get("state"),
 		Redirect: q.Get("redirect_uri"), Challenge: q.Get("code_challenge"), Nonce: q.Get("nonce"),
 		Start: now, Expires: now.Add(srv.s.FlowTTL), Claims: []string{}}
 	if q.Has("request") {
@@ -315,7 +314,7 @@ func (srv *Server) pending(tx *identity.Tx, live registry, handle, browser strin
 		return flow{}, nil, err
 	}
 	c := live[f.Client]
-	if !found || f.Format != 2 || f.Issuer != srv.s.Issuer || f.History != srv.s.History ||
+	if !found || f.Issuer != srv.s.Issuer || f.History != srv.s.History ||
 		!srv.s.Now().Before(f.Expires) || f.Browser != digest(browser) || c == nil || !c.Enabled ||
 		f.Resource != "" && (!c.canTarget(live[f.Resource]) || live[f.Resource].version != f.ResourceVersion) ||
 		c.version != f.Version || !slices.Contains(c.Redirects, f.Redirect) {
@@ -323,6 +322,16 @@ func (srv *Server) pending(tx *identity.Tx, live registry, handle, browser strin
 	}
 	tx.Before(f.Expires)
 	return f, c, nil
+}
+
+// Only project an exact registered callback already validated by the registry.
+// Its path and query stay off unauthenticated and connection-list views.
+func redirectOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func (srv *Server) requester(w http.ResponseWriter, r *http.Request) {
@@ -334,19 +343,26 @@ func (srv *Server) requester(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	srv.decide(w, r, false, func(tx *identity.Tx, live registry) (decision, error) {
-		_, c, err := srv.pending(tx, live, handle, browser)
+		f, c, err := srv.pending(tx, live, handle, browser)
 		if err != nil {
 			return decision{}, err
 		}
-		return decision{value: map[string]string{"client_id": c.ID, "client_name": c.Name}}, nil
+		origin := redirectOrigin(f.Redirect)
+		if origin == "" {
+			return decision{}, identity.ErrInvalid
+		}
+		return decision{value: map[string]any{
+			"client_id": c.ID, "client_name": c.Name, "self_service": c.selfOwner != "",
+			"redirect_origin": origin,
+		}}, nil
 	})
 }
 
 func (srv *Server) resume(w http.ResponseWriter, r *http.Request)  { srv.interact(w, r, false) }
 func (srv *Server) consent(w http.ResponseWriter, r *http.Request) { srv.interact(w, r, true) }
 
-// Only omission retains the original approve-all behavior. An explicitly
-// empty list authorizes the identifier alone. Never treat null as approval.
+// Omission approves all requested claims. An empty list authorizes only
+// the subject. Never treat null as approval.
 type selectedClaims []string
 
 func (selected *selectedClaims) UnmarshalJSON(data []byte) error {
@@ -403,7 +419,10 @@ func (srv *Server) interact(w http.ResponseWriter, r *http.Request, consent bool
 			if connection.Generation() != f.Generation {
 				return decision{}, identity.ErrInvalid
 			}
-			view := map[string]any{"client_id": c.ID, "client_name": c.Name, "email": a.Email, "claims": f.Claims, "scopes": f.Scopes}
+			view := map[string]any{
+				"client_id": c.ID, "client_name": c.Name, "self_service": c.selfOwner != "",
+				"redirect_uri": f.Redirect, "email": a.Email, "claims": f.Claims, "scopes": f.Scopes,
+			}
 			need, err := tx.NeedsTerms(sess.AccountID)
 			if err != nil {
 				return decision{}, err
@@ -472,7 +491,7 @@ func (srv *Server) complete(tx *identity.Tx, f *flow, c *client, sess *identity.
 		d.cookie = clear
 		return d, nil
 	}
-	sub, err := tx.Subject(sess.AccountID, c.sector, true)
+	sub, err := tx.Subject(sess.AccountID, true)
 	if err != nil {
 		return decision{}, err
 	}
@@ -481,7 +500,7 @@ func (srv *Server) complete(tx *identity.Tx, f *flow, c *client, sess *identity.
 		return decision{}, err
 	}
 	g := grant{
-		Issuer: f.Issuer, History: f.History, Client: c.ID, Account: sess.AccountID, Sector: c.sector, Subject: sub,
+		Issuer: f.Issuer, History: f.History, Client: c.ID, Account: sess.AccountID, Subject: sub,
 		Epoch: sess.Epoch, ClientEpoch: c.epoch, Scopes: f.Scopes, Claims: f.Claims, Generation: connection.Generation(),
 		Resource: f.Resource, ResourceVersion: f.ResourceVersion, ClientVersion: c.version,
 		Session: sess.ID, Deadline: sess.AuthTime.Add(sess.Lifetime), CheckRecovery: c.CheckRecovery,
@@ -551,6 +570,10 @@ func (srv *Server) consents(w http.ResponseWriter, r *http.Request) {
 			}
 			if connection.Connected {
 				item := map[string]any{"client_id": id, "client_name": live[id].Name, "claims": connection.Claims}
+				if c := live[id]; c.selfOwner != "" {
+					item["self_service"] = true
+					item["redirect_origin"] = redirectOrigin(c.Redirects[0])
+				}
 				if u := live[id].ManagementURI; u != "" {
 					item["management_uri"] = u
 				}

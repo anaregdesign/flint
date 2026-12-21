@@ -1,35 +1,28 @@
 package oidc
 
 import (
-	"context"
-	"net"
-	"net/http"
-	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 
 	"github.com/anaregdesign/flint/core/identity"
-	"github.com/anaregdesign/flint/core/outbound"
 )
 
 // ClientRegistration is the editable portion of a client. The API never
 // accepts a stored digest, a caller-supplied Basic secret or a private JWK.
 type ClientRegistration struct {
 	ClientOptions
-	ClientName              string         `json:"client_name"`
-	RedirectURIs            []string       `json:"redirect_uris"`
-	SectorOwner             string         `json:"sector_owner"`
-	SectorIdentifierURI     optionalString `json:"sector_identifier_uri,omitempty"`
-	Scopes                  []string       `json:"scopes"`
-	Claims                  []string       `json:"claims"`
-	FirstParty              bool           `json:"first_party"`
-	TokenEndpointAuthMethod string         `json:"token_endpoint_auth_method"`
-	JWKS                    *keySet        `json:"jwks,omitempty"`
-	Approved                bool           `json:"approved"`
+	ClientName              string   `json:"client_name"`
+	RedirectURIs            []string `json:"redirect_uris"`
+	Owner                   string   `json:"owner"`
+	Scopes                  []string `json:"scopes"`
+	Claims                  []string `json:"claims"`
+	FirstParty              bool     `json:"first_party"`
+	TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
+	JWKS                    *keySet  `json:"jwks,omitempty"`
+	Approved                bool     `json:"approved"`
 }
 
 type ClientCommand struct {
@@ -45,11 +38,10 @@ type ClientView struct {
 	ClientID                string   `json:"client_id"`
 	Version                 string   `json:"version"`
 	Enabled                 bool     `json:"enabled"`
-	Sector                  string   `json:"sector"`
+	SelfService             bool     `json:"self_service,omitempty"`
 	ClientName              string   `json:"client_name"`
 	RedirectURIs            []string `json:"redirect_uris"`
-	SectorOwner             string   `json:"sector_owner"`
-	SectorIdentifierURI     string   `json:"sector_identifier_uri,omitempty"`
+	Owner                   string   `json:"owner,omitempty"`
 	Scopes                  []string `json:"scopes"`
 	Claims                  []string `json:"claims"`
 	FirstParty              bool     `json:"first_party"`
@@ -77,9 +69,9 @@ type ClientResult struct {
 func (c *client) view() ClientView {
 	v := ClientView{
 		ClientOptions: c.ClientOptions,
-		ClientID:      c.ID, Version: strconv.FormatUint(c.version, 10), Enabled: c.Enabled, Sector: c.sector,
-		ClientName: c.Name, RedirectURIs: slices.Clone(c.Redirects), SectorOwner: c.Owner,
-		SectorIdentifierURI: string(c.SectorURI), Scopes: slices.Clone(c.scopes), Claims: append([]string{}, c.Claims...),
+		ClientID:      c.ID, Version: strconv.FormatUint(c.version, 10), Enabled: c.Enabled, SelfService: c.selfOwner != "",
+		ClientName: c.Name, RedirectURIs: slices.Clone(c.Redirects), Owner: c.Owner,
+		Scopes: slices.Clone(c.scopes), Claims: append([]string{}, c.Claims...),
 		FirstParty: c.FirstParty, TokenEndpointAuthMethod: c.AuthMethod,
 	}
 	v.PostLogoutRedirectURIs = slices.Clone(c.PostLogoutRedirectURIs)
@@ -112,7 +104,7 @@ func (srv *Server) AdminClients(tx *identity.Tx) (ClientOverview, error) {
 // AdminClient stages a change after the caller has verified and consumed the
 // administrator's proof in tx. Audit and commit the same tx before disclosing
 // the result. On any error, including an uncertain commit, discard the result.
-func (srv *Server) AdminClient(ctx context.Context, tx *identity.Tx, cmd ClientCommand) (ClientResult, error) {
+func (srv *Server) AdminClient(tx *identity.Tx, cmd ClientCommand) (ClientResult, error) {
 	p, live, err := srv.current(tx)
 	if err != nil {
 		return ClientResult{}, err
@@ -128,46 +120,55 @@ func (srv *Server) AdminClient(ctx context.Context, tx *identity.Tx, cmd ClientC
 	if (cmd.Action == "create" || cmd.Action == "edit") != (cmd.Registration != nil) {
 		return ClientResult{}, identity.ErrInvalid
 	}
-	row := p.Clients[cmd.ClientID]
-	var next client
-	var secret string
-	if old != nil {
-		next = *old
+	if old != nil && old.selfOwner != "" {
+		switch cmd.Action {
+		case "enable":
+			if err := tx.RequireActiveAccount(old.selfOwner); err != nil {
+				return ClientResult{}, err
+			}
+		case "disable", "revoke":
+		default:
+			return ClientResult{}, identity.ErrInvalid
+		}
 	}
-	switch cmd.Action {
-	case "create", "edit":
-		r := cmd.Registration
-		if !r.Approved || !subset(r.Scopes, scopeNames) || strings.IndexFunc(r.ClientName, unicode.IsControl) >= 0 {
+	if cmd.Registration == nil {
+		return p.action(tx, *old, cmd.Action)
+	}
+
+	var secret string
+	r := cmd.Registration
+	if !r.Approved || !subset(r.Scopes, scopeNames) || strings.IndexFunc(r.ClientName, unicode.IsControl) >= 0 {
+		return ClientResult{}, identity.ErrInvalid
+	}
+	next := client{ClientOptions: r.ClientOptions, ID: cmd.ClientID, Name: r.ClientName, Redirects: r.RedirectURIs, Owner: r.Owner,
+		Scope: strings.Join(r.Scopes, " "), Claims: r.Claims, FirstParty: r.FirstParty, AuthMethod: r.TokenEndpointAuthMethod,
+		Enabled: old == nil || old.Enabled}
+	if next.AuthMethod == secretBasic {
+		if r.JWKS != nil {
 			return ClientResult{}, identity.ErrInvalid
 		}
-		next = client{ClientOptions: r.ClientOptions, ID: cmd.ClientID, Name: r.ClientName, Redirects: r.RedirectURIs, Owner: r.SectorOwner, SectorURI: r.SectorIdentifierURI,
-			Scope: strings.Join(r.Scopes, " "), Claims: r.Claims, FirstParty: r.FirstParty, AuthMethod: r.TokenEndpointAuthMethod,
-			Enabled: old == nil || old.Enabled}
-		if next.AuthMethod == secretBasic {
-			if r.JWKS != nil {
-				return ClientResult{}, identity.ErrInvalid
-			}
-			if old != nil && old.AuthMethod == secretBasic {
-				next.SecretHash = old.SecretHash
-			} else {
-				secret = identity.Random()
-				next.SecretHash = digest(secret)
-			}
-		} else if r.JWKS != nil {
-			next.JWKS = *r.JWKS
+		if old != nil && old.AuthMethod == secretBasic {
+			next.SecretHash = old.SecretHash
+		} else {
+			secret = identity.Random()
+			next.SecretHash = digest(secret)
 		}
-		if !next.valid() || old != nil && (next.sector != old.sector || next.Owner != old.Owner || (next.AuthMethod == publicNative) != (old.AuthMethod == publicNative)) {
-			return ClientResult{}, identity.ErrInvalid
-		}
-		if next.ResourceClientID != "" && !next.canTarget(live[next.ResourceClientID]) {
-			return ClientResult{}, identity.ErrInvalid
-		}
-		for _, member := range live {
-			if member.sector == next.sector && member.Owner != next.Owner {
-				return ClientResult{}, identity.ErrInvalid
-			}
-		}
-		row.Owner, row.Sector, row.Public = next.Owner, next.sector, next.AuthMethod == publicNative
+	} else if r.JWKS != nil {
+		next.JWKS = *r.JWKS
+	}
+	if !next.valid() || old != nil && (next.Owner != old.Owner || (next.AuthMethod == publicNative) != (old.AuthMethod == publicNative)) {
+		return ClientResult{}, identity.ErrInvalid
+	}
+	if next.ResourceClientID != "" && !next.canTarget(live[next.ResourceClientID]) {
+		return ClientResult{}, identity.ErrInvalid
+	}
+	return p.saveClient(tx, next, secret, false)
+}
+
+// Both management interfaces check authority and version before this transition.
+func (p *policy) action(tx *identity.Tx, next client, action string) (ClientResult, error) {
+	var secret string
+	switch action {
 	case "disable":
 		if !next.Enabled {
 			return ClientResult{}, identity.ErrInvalid
@@ -189,33 +190,26 @@ func (srv *Server) AdminClient(ctx context.Context, tx *identity.Tx, cmd ClientC
 	default:
 		return ClientResult{}, identity.ErrInvalid
 	}
-	if cmd.Registration != nil || cmd.Action == "enable" {
-		if next.checkManifest(ctx, publicManifestTransport) != nil {
-			return ClientResult{}, identity.ErrInvalid
-		}
-	}
-	if !row.advance(cmd.Action == "revoke" || cmd.Action == "disable") {
+	revoke := action == "revoke" || action == "disable" || action == "rotate" && next.selfOwner != ""
+	return p.saveClient(tx, next, secret, revoke)
+}
+
+func (p *policy) saveClient(tx *identity.Tx, next client, secret string, revoke bool) (ClientResult, error) {
+	row := p.Clients[next.ID]
+	row.Owner, row.SelfOwner, row.Public = next.Owner, next.selfOwner, next.AuthMethod == publicNative
+	if !row.advance(revoke) {
 		return ClientResult{}, identity.ErrInvalid
 	}
 	next.version, next.epoch = row.Version, row.Epoch
 	row.Managed = &next
 	p.Clients[next.ID] = row
+	if next.selfOwner != "" && row.Version == 1 {
+		if err := p.checkCapacity(next.selfOwner); err != nil {
+			return ClientResult{}, err
+		}
+	}
 	if err := tx.Put(policyKey, p, time.Time{}); err != nil {
 		return ClientResult{}, err
 	}
 	return ClientResult{Client: next.view(), ClientSecret: secret}, nil
-}
-
-// Admin-supplied URLs use a direct dial. The socket hook checks the exact
-// destination after resolution, including each alternative address. TLS
-// verifies the original host. No proxy, redirects or pooled connections.
-var publicManifestTransport = &http.Transport{
-	DisableKeepAlives: true,
-	DialContext: (&net.Dialer{ControlContext: func(_ context.Context, _, address string, _ syscall.RawConn) error {
-		dest, err := netip.ParseAddrPort(address)
-		if err != nil || !outbound.Public(dest.Addr()) {
-			return identity.ErrInvalid
-		}
-		return nil
-	}}).DialContext,
 }

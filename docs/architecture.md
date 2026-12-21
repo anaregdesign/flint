@@ -74,11 +74,11 @@ each module. The Go RP client is published from core/client.
 | --- | --- |
 | `config` | Read the environment, validate values and reject arguments without logging input. |
 | `identity` | Own account and credential rules, profiles, subject reservations, sessions, withdrawal, recovery, enrollment grants and issuer settings such as registration terms. Keep HTTP and SDK types outside this package. |
-| `oidc` | Manage approved clients, sectors and consent. Validate protocol requests, implement Discovery, authorization, token exchange, UserInfo, JWT signing and JWKS publication. Delegate identity decisions to `identity`. |
+| `oidc` | Manage operator and account-owned clients, credentials and consent. Validate protocol requests, implement Discovery, authorization, token exchange, UserInfo, JWT signing and JWKS publication. Delegate identity decisions to `identity`. |
 | `externaloidc` | Discover the configured provider, exchange a code and verify fresh external credentials for an explicit binding. |
 | `webauthn` | Validate registration and assertion evidence for passkeys. |
 | `flashlightstore` | Implement identity persistence through the Flashlight Go SDK. Own document encodings, guarded operations and storage error mapping. |
-| `outbound` | Check resolved destinations for administrator-supplied SMTP hosts and sector manifests. |
+| `outbound` | Check resolved destinations for configured SMTP and event destinations. |
 | `smtptls` | Validate uploaded SMTP CA bundles and client identities at save time and before delivery. |
 | `whistle` | Validate Push requests and publish opaque references through the pinned Whistle v0.3.0 Connect contract. |
 | `events` | Deliver signed lifecycle events and back-channel logout to approved RP endpoints. |
@@ -130,7 +130,7 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 
 - Publish the local service on loopback and use a certificate for `localhost` trusted by the development browser and OIDC clients. Port `8443` is illustrative. Keep the chosen port consistent across the issuer, origin and Discovery URL. Local work requires no public DNS or production credentials.
 - Use development-only signing keys, client registrations, test accounts, passkeys and a separate Flashlight database and endpoint. Keep the Flint session cookie host-only. Run only trusted services on the same host because [cookies are shared across ports](https://www.rfc-editor.org/rfc/rfc6265.html#section-8.5).
-- Register each client's exact redirect URI. To test [different pairwise sectors](external-specification.md#sector-registration), use distinct callback hosts under your control. Changing only the port on `localhost` leaves the default sector unchanged.
+- Register each client's exact redirect URI. Use distinct callback hosts under your control. Test [public identity](external-specification.md#public-identity) by comparing validated subjects after approving each client. Verify that a new client cannot silently obtain the identifier.
 - Before [production enrollment](external-specification.md#operations-and-release-acceptance), confirm the final hostname, DNS and TLS, then fix the issuer URL and RP ID. Keep production enrollment independent of local accounts and credentials. Clients identify users by `(iss, sub)` and passkeys are scoped to their RP ID.
 
 ## Tests and proof ownership
@@ -138,7 +138,7 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 | Lean modules | Implementation checks |
 | --- | --- |
 | `Startup` | Test database selection, environment parsing and diagnostics in `config`, then check process startup in `cmd/flint`. |
-| `Account`, `Identity`, `UserData` | Exercise lifecycle, pairwise subjects, minimal storage and claim disclosure in `identity`. |
+| `Account`, `Identity`, `UserData` | Exercise lifecycle, public subjects, minimal storage and claim disclosure in `identity`. |
 | `Login` | Check discoverable assertions, account selection and session preservation after failure in `identity`, `httpserver` and Playwright. |
 | `UserInfo` | Check token lookup, current registration, per-client consent and replay revocation across `identity`, `oidc` and `flashlightstore`. |
 | `SharedIssuer`, `Admission` | Test the deployment marker and shared mail limits in `identity`. The server-side application example under `examples/relyingparty` owns local membership and freshness checks. The issuer never imports it in production. |
@@ -148,7 +148,7 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 | `Exchange` | Test grant binding, single use, replay and uncertain outcomes across `identity`, `oidc` and `flashlightstore`. |
 | `Flow` | Run cross-replica scenarios against a real Flashlight backend under `server/integration`. Drive browser flows with Playwright in `web/e2e`. |
 | `Administration`, `AdminStorage` | Exercise first activation, concurrent administrator changes, session invalidation, encrypted pagination, audit and retry in `identity` and `httpserver`. |
-| `ClientAdmin` | Check live registration, sector continuity, one-time secrets and revocation in `oidc` and across replicas. |
+| `ClientAdmin`, `Developer` | Check live registration, immutable application ownership, one-time secrets and revocation in `oidc` and across replicas. |
 | `Localization` | Check negotiation in `httpserver`, queue retention in `identity`, MIME messages in `mail` and browser switching in Playwright. |
 | `Terms` | Check concurrent publication and reset in `identity`, public and administrator responses in `httpserver`, and translation fallback in Playwright. |
 

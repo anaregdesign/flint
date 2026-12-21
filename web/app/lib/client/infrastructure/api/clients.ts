@@ -14,8 +14,7 @@ function client(value: unknown) {
     refresh: row.allow_refresh === true, recovery: row.check_recovery === true,
     id: text(row.client_id), name: text(row.client_name), version: text(row.version),
     enabled: row.enabled === true, firstParty: row.first_party === true,
-    sector: text(row.sector), owner: text(row.sector_owner), method,
-    manifest: row.sector_identifier_uri ? text(row.sector_identifier_uri) : undefined,
+    selfService: row.self_service === true, owner: row.self_service === true ? undefined : text(row.owner), method,
     redirects: list(row.redirect_uris).map(text), scopes: list(row.scopes).map(text),
     claims: list(row.claims).map(text), jwks: row.jwks ? object(row.jwks) : undefined,
   };
@@ -35,7 +34,15 @@ export async function inventory(signal: AbortSignal) {
   };
 }
 
-export async function updateClient(signal: AbortSignal, body: object) {
-  const data = await api("admin/clients", signal, body);
+export async function ownedClients(signal: AbortSignal) {
+  const data = await api("clients", signal);
+  const issuer = text(data.issuer);
+  const clients = list(data.clients).map(client);
+  if (issuer !== window.location.origin || clients.some(c => !c.selfService)) throw new RequestError(502);
+  return { issuer, clients };
+}
+
+export async function updateClient(path: "admin/clients" | "clients", signal: AbortSignal, body: object) {
+  const data = await api(path, signal, body);
   return { id: text(object(data.client).client_id), secret: data.client_secret ? text(data.client_secret) : undefined };
 }

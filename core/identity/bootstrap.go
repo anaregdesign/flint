@@ -1,43 +1,29 @@
 package identity
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"time"
 )
 
-// Older binaries see no history after upgrade, including while the offline
-// job is incomplete. Attempt distinguishes concurrent initializers even
-// between a successful Apply and its subsequent version read.
+// A distinct marker prevents either generation from binding the other's
+// database. Attempt distinguishes concurrent offline initializers.
 type deployment struct {
-	Issuer, HistoryV4 string
-	Ready             bool
-	Attempt           string `json:",omitempty"`
-	HistoryV3         string `json:",omitempty"`
-	HistoryV2         string `json:",omitempty"`
-	History           string `json:",omitempty"`
+	Issuer, PublicHistory string
+	Ready                 bool
+	Attempt               string `json:",omitempty"`
 }
 
-func (d deployment) current() (string, error) {
-	var history string
-	for _, h := range []string{d.HistoryV4, d.HistoryV3, d.HistoryV2, d.History} {
-		if h == "" {
-			continue
-		}
-		if history != "" {
-			return "", ErrUnavailable
-		}
-		history = h
+func (d *deployment) UnmarshalJSON(b []byte) error {
+	type marker deployment
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if dec.Decode((*marker)(d)) != nil || d.PublicHistory == "" || d.Ready == (d.Attempt != "") {
+		return ErrUnavailable
 	}
-	if d.HistoryV4 == "" {
-		if history == "" || d.Ready || d.Attempt != "" {
-			return "", ErrUnavailable
-		}
-	} else if d.Ready == (d.Attempt != "") {
-		// Exactly one phase is valid: ready, or a pending attempt.
-		return "", ErrUnavailable
-	}
-	return history, nil
+	return nil
 }
 
 func reservedHistory(tx *Tx, history string) error {
@@ -51,7 +37,7 @@ func reservedHistory(tx *Tx, history string) error {
 	return nil
 }
 
-// BeginBootstrap fences the previous deployment before any migration. A
+// BeginBootstrap fences the previous deployment before reconciliation. A
 // restart after an interrupted restore uses the new history and no previous
 // history. The operator must already have fenced other clusters and verified
 // any supplied restore evidence.
@@ -66,8 +52,8 @@ func (s *Service) BeginBootstrap(ctx context.Context, previous string) error {
 		return err
 	}
 	if found {
-		history, err := old.current()
-		if err != nil || old.Issuer != s.Issuer || history != cmp.Or(previous, s.History) {
+		history := old.PublicHistory
+		if old.Issuer != s.Issuer || history != cmp.Or(previous, s.History) {
 			return ErrUnavailable
 		}
 		if err := reservedHistory(tx, history); err != nil {
@@ -81,7 +67,7 @@ func (s *Service) BeginBootstrap(ctx context.Context, previous string) error {
 			return err
 		}
 	}
-	target := deployment{Issuer: s.Issuer, HistoryV4: s.History, Attempt: Random()}
+	target := deployment{Issuer: s.Issuer, PublicHistory: s.History, Attempt: Random()}
 	if err := tx.Put("deployment", target, time.Time{}); err != nil {
 		return err
 	}
@@ -108,10 +94,10 @@ func (s *Service) Initializing() bool {
 }
 
 // FinishBootstrap guards the census, reconciled policy and history again in
-// the Apply publishing the fully converted format. A newer initializer wins
+// the Apply publishing the checked deployment. A newer initializer wins
 // by replacing the pinned deployment version.
 func (s *Service) FinishBootstrap(ctx context.Context) error {
-	if !s.Initializing() || !s.migrated || s.ClientIDsTx == nil {
+	if !s.Initializing() || !s.jobsChecked || s.ClientIDsTx == nil {
 		return ErrUnavailable
 	}
 	tx := s.Begin(ctx)
@@ -124,19 +110,19 @@ func (s *Service) FinishBootstrap(ctx context.Context) error {
 	if _, err := s.ClientIDsTx(tx); err != nil {
 		return err
 	}
-	if err := tx.Put("deployment", deployment{Issuer: s.Issuer, HistoryV4: s.History, Ready: true}, time.Time{}); err != nil {
+	if err := tx.Put("deployment", deployment{Issuer: s.Issuer, PublicHistory: s.History, Ready: true}, time.Time{}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	s.initializing, s.migrated = false, false
+	s.initializing, s.jobsChecked = false, false
 	s.bound = time.Time{}
 	return s.OpenReplica(ctx)
 }
 
 // OpenReplica validates existing state using only check operations. An
-// uninitialized database, a legacy writer or an interrupted migration always
+// uninitialized database, a prior format or an interrupted initialization always
 // requires an operator. OIDC policy is validated separately before serving.
 func (s *Service) OpenReplica(ctx context.Context) error {
 	if !s.bound.IsZero() || s.History == "" || s.Issuer == "" {
@@ -147,7 +133,7 @@ func (s *Service) OpenReplica(ctx context.Context) error {
 	if _, err := tx.Get("deployment", &d); err != nil {
 		return err
 	}
-	if d != (deployment{Issuer: s.Issuer, HistoryV4: s.History, Ready: true}) {
+	if d != (deployment{Issuer: s.Issuer, PublicHistory: s.History, Ready: true}) {
 		return ErrUnavailable
 	}
 	if err := reservedHistory(tx, s.History); err != nil {

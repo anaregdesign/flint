@@ -87,7 +87,7 @@ func browserProvider(t *testing.T, s *identity.Service) *oidc.Server {
 	clients := write("clients.json", map[string]any{
 		"revision": 1, "clients": []map[string]any{{
 			"client_id": "journal", "client_name": "Field notes", "enabled": true,
-			"redirect_uris": []string{"https://journal.localhost:48572/callback"}, "sector_owner": "journal",
+			"redirect_uris": []string{"https://journal.localhost:48572/callback"}, "owner": "journal",
 			"scope": "openid email profile", "claims": []string{"email", "nickname"},
 			"token_endpoint_auth_method": "client_secret_basic",
 			"client_secret_sha256":       identity.Digest([]byte("browser-fixture")),
@@ -98,7 +98,7 @@ func browserProvider(t *testing.T, s *identity.Service) *oidc.Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MigrateJobs(t.Context()); err != nil {
+	if err := s.ReconcileJobs(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.FinishBootstrap(t.Context()); err != nil {
@@ -115,7 +115,6 @@ func TestBrowserServer(t *testing.T) {
 	}
 	s := service(t)
 	provider := browserProvider(t, s)
-	s.ClientIDsTx = provider.ClientIDsTx
 	app, err := httpserver.New(s, provider, "../../../web/build/client", "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -138,10 +137,12 @@ func TestBrowserServer(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"grant": result.Grant, "email": email})
 	})
-	mux.HandleFunc("GET journal.localhost/callback", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusOK)
-	})
+	for _, host := range []string{"journal.localhost", "reports.localhost"} {
+		mux.HandleFunc("GET "+host+"/callback", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+		})
+	}
 	mux.HandleFunc("GET /__mail/{purpose}", func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != "localhost:48572" {
 			http.NotFound(w, r)

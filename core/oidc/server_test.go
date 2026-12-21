@@ -8,13 +8,11 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -178,7 +176,11 @@ func (f *fixture) code(id, scope string) string {
 	f.t.Helper()
 	q := f.params(id)
 	q.Set("scope", scope)
-	u := location(f.t, f.do("GET", "/authorize?"+q.Encode(), "first", nil))
+	w := f.do("GET", "/authorize?"+q.Encode(), "first", nil)
+	u := location(f.t, w)
+	if u.Path == "/consent" {
+		u = f.acceptConsent(w, "first")
+	}
 	if u.Query().Get("code") == "" || u.Query().Get("state") != q.Get("state") {
 		f.t.Fatalf("unexpected redirect %s", u)
 	}
@@ -212,7 +214,7 @@ func (f *fixture) info(token string) *httptest.ResponseRecorder {
 func TestAuthorizationAndReplay(t *testing.T) {
 	f := setup(t)
 	meta := data(t, f.do("GET", "/.well-known/openid-configuration", "", nil), 200)
-	if meta["issuer"] != issuer || meta["jwks_uri"] != issuer+"/jwks" || meta["subject_types_supported"].([]any)[0] != "pairwise" {
+	if meta["issuer"] != issuer || meta["jwks_uri"] != issuer+"/jwks" || len(meta["subject_types_supported"].([]any)) != 1 || meta["subject_types_supported"].([]any)[0] != "public" {
 		t.Fatal(meta)
 	}
 	var keys keySet
@@ -238,8 +240,10 @@ func TestAuthorizationAndReplay(t *testing.T) {
 	for _, id := range []string{"social", "partner"} {
 		resp := data(t, f.redeem(id, f.code(id, "openid"), verifier, ""), 200)
 		got := data(t, f.info(resp["access_token"].(string)), 200)
-		if len(got) != 1 || (got["sub"] == sub) != (id == "social") {
-			t.Fatalf("pairwise subject for %s: %v", id, got)
+		idToken := parseAssertion(resp["id_token"].(string))
+		if len(got) != 1 || got["sub"] != sub || idToken == nil ||
+			jwtString(idToken.payload["sub"]) != sub || jwtString(idToken.payload["aud"]) != id {
+			t.Fatalf("incorrect public subject or audience for %s: %v", id, got)
 		}
 	}
 	data(t, f.redeem("blog", identity.Random(), verifier, ""), 400)
@@ -282,7 +286,8 @@ func TestInteractivePromptsAndConsent(t *testing.T) {
 		t.Fatal(d)
 	}
 	view := data(t, f.do("GET", "/api/consent?flow="+handle, "next", nil, cookie), 200)
-	if view["client_id"] != "social" || view["email"] != "test@example.org" || len(view["claims"].([]any)) != 3 {
+	if view["client_id"] != "social" || view["redirect_uri"] != q.Get("redirect_uri") || view["self_service"] != false ||
+		view["email"] != "test@example.org" || len(view["claims"].([]any)) != 3 {
 		t.Fatal(view)
 	}
 	body["allow"] = true
@@ -302,6 +307,43 @@ func TestInteractivePromptsAndConsent(t *testing.T) {
 	must(t, f.s.Withdraw(t.Context(), "next", "social"))
 	if len(data(t, f.info(raw), 200)) != 1 {
 		t.Fatal("withdrawal was ignored")
+	}
+}
+
+func TestPublicSubjectAcrossConcurrentFirstApprovals(t *testing.T) {
+	f := setup(t)
+	replica := *f
+	replica.handler = replica.open()
+	type request struct {
+		server   *fixture
+		client   string
+		handle   string
+		cookie   *http.Cookie
+		response *httptest.ResponseRecorder
+	}
+	requests := []*request{{server: f, client: "blog"}, {server: &replica, client: "partner"}}
+	for _, r := range requests {
+		q := r.server.params(r.client)
+		q.Set("scope", "openid")
+		r.handle, r.cookie = r.server.consentPrompt(q)
+	}
+	var wg sync.WaitGroup
+	for _, r := range requests {
+		wg.Go(func() {
+			r.response = r.server.do("POST", "/api/consent", "first", map[string]any{"flow": r.handle, "allow": true}, r.cookie)
+		})
+	}
+	wg.Wait()
+	var subject string
+	for _, r := range requests {
+		callback, err := url.Parse(data(t, r.response, 200)["redirect"].(string))
+		must(t, err)
+		token := f.token(r.client, callback.Query().Get("code"))
+		sub := data(t, f.info(token), 200)["sub"].(string)
+		if sub == "" || subject != "" && subject != sub {
+			t.Fatal("concurrent approvals did not agree on one public subject")
+		}
+		subject = sub
 	}
 }
 
@@ -370,11 +412,9 @@ func TestClientRevisionsAndKeyRotation(t *testing.T) {
 	data(t, f.info(access), 401)
 	f.doc.Revision++
 	f.doc.Clients[0].Redirects = []string{"https://new.example/cb"}
-	writeJSON(t, f.clients, f.doc)
-	if _, err := New(f.s, f.clients, f.keys); !errors.Is(err, errPolicy) {
-		t.Fatal("disabled remap", err)
-	}
-	f.doc.Clients[0].Redirects = []string{"https://group.example/blog?local=1"}
+	f.handler = f.open()
+	data(t, f.info(access), 401)
+	data(t, f.do("GET", "/authorize?"+f.params("blog").Encode(), "first", nil), 400)
 	f.setKeys(2, "two", f.clientKey, nil)
 	writeJSON(t, f.clients, f.doc)
 	if _, err := New(f.s, f.clients, f.keys); !errors.Is(err, errPolicy) {
@@ -396,45 +436,30 @@ func TestClientRevisionsAndKeyRotation(t *testing.T) {
 	data(t, f.do("GET", "/jwks", "", nil), 503)
 }
 
-func TestSectorManifestAndInvalidInputs(t *testing.T) {
-	var response string
-	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if response == "redirect" {
-			http.Redirect(w, r, "/other", 302)
-			return
-		}
-		io.WriteString(w, response)
-	}))
-	defer host.Close()
+func TestMultipleRedirectHostsAndInvalidInputs(t *testing.T) {
 	f := setup(t)
-	c := *f.doc.Clients[0]
-	c.SectorURI = optionalString(host.URL)
+	f.doc.Revision++
+	c := f.doc.Clients[0]
 	c.Redirects = []string{"https://Blog.example/cb", "https://social.example/cb"}
-	if !c.valid() {
-		t.Fatal("valid client")
-	}
-	for _, invalid := range []string{"redirect", "null", `["https://Blog.example/cb"]`, `["https://Blog.example/cb","https://social.example/cb",null]`} {
-		response = invalid
-		if c.checkManifest(t.Context(), host.Client().Transport) == nil {
-			t.Fatal("invalid manifest", invalid)
+	f.handler = f.open()
+	for _, redirect := range c.Redirects {
+		q := f.params("blog")
+		q.Set("redirect_uri", redirect)
+		handle, cookie := f.consentPrompt(q)
+		view := data(t, f.do("GET", "/api/consent?flow="+handle, "first", nil, cookie), 200)
+		if view["redirect_uri"] != redirect {
+			t.Fatal("prompt changed the registered redirect")
 		}
-	}
-	response = `["https://Blog.example/cb","https://social.example/cb","https://extra.example/"]`
-	must(t, c.checkManifest(t.Context(), host.Client().Transport))
-	if slices.Contains(c.Redirects, "https://extra.example/") {
-		t.Fatal("extra redirect allowed")
-	}
-	c.SectorURI = ""
-	c.sector = ""
-	if c.valid() {
-		t.Fatal("multiple hosts without manifest")
 	}
 	q := f.params("blog")
-	q.Set("redirect_uri", "https://malicious.example/cb")
+	q.Set("redirect_uri", "https://blog.example/cb")
 	if w := f.do("GET", "/authorize?"+q.Encode(), "first", nil); w.Code != 400 || w.Header().Get("Location") != "" {
 		t.Fatal("redirected to untrusted URI")
 	}
-	for name, value := range map[string]string{"prompt": "none login", "code_challenge_method": "plain", "max_age": "-1", "scope": "openid offline_access"} {
+	for name, value := range map[string]string{
+		"prompt": "none login", "code_challenge_method": "plain", "max_age": "-1", "scope": "openid offline_access",
+		"sector_identifier_uri": "https://other.example/manifest", "subject_type": "public",
+	} {
 		q = f.params("blog")
 		q.Set(name, value)
 		if u := location(t, f.do("GET", "/authorize?"+q.Encode(), "first", nil)); u.Query().Get("error") == "" {
@@ -445,6 +470,7 @@ func TestSectorManifestAndInvalidInputs(t *testing.T) {
 
 func TestSessionAndGrantDeadlines(t *testing.T) {
 	f := setup(t)
+	f.token("blog", f.code("blog", "openid"))
 	q := f.params("blog")
 	q.Set("prompt", "none")
 	q.Set("max_age", "5")
@@ -526,9 +552,9 @@ func TestAuthorityAndSubjectHistory(t *testing.T) {
 	data(t, f.info(access), 401)
 	data(t, f.redeem("blog", pending, verifier, ""), 400)
 	tx = f.s.Begin(t.Context())
-	reused, err := tx.Subject("a", "group.example", true)
+	reused, err := tx.Subject("a", true)
 	must(t, err)
-	recreated, err := tx.Subject("new-account", "group.example", true)
+	recreated, err := tx.Subject("new-account", true)
 	must(t, err)
 	if reused != sub || recreated == sub {
 		t.Fatal("subject reservation changed")
@@ -540,7 +566,7 @@ func TestAuthorityAndSubjectHistory(t *testing.T) {
 	must(t, err)
 	must(t, tx.Delete(k))
 	must(t, tx.Commit())
-	if _, err = f.s.Begin(t.Context()).Subject("a", "group.example", true); !errors.Is(err, identity.ErrUnavailable) {
+	if _, err = f.s.Begin(t.Context()).Subject("a", true); !errors.Is(err, identity.ErrUnavailable) {
 		t.Fatal("broken reservation was silently repaired")
 	}
 }
@@ -550,14 +576,13 @@ func TestRegistrationFilePreflight(t *testing.T) {
 	must(t, ValidateFiles(f.clients, f.keys))
 	c := *f.doc.Clients[0]
 	for _, change := range []func(*client){
-		func(c *client) { c.SubjectType = "public" },
+		func(c *client) { c.SubjectType = "pairwise" },
 		func(c *client) { c.Redirects = []string{"https://other.example/path#fragment"} },
 		func(c *client) { c.Redirects = []string{"https://example.org/callback?code=replaced"} },
 		func(c *client) { c.Claims = []string{"phone_number"} },
 		func(c *client) { c.Scope = "openid" },
-		func(c *client) { c.Owner = "new-owner" },
+		func(c *client) { c.Owner = "" },
 		func(c *client) { c.SecretHash = "plaintext" },
-		func(c *client) { c.SectorURI = "http://example.org/sector" },
 	} {
 		copy := c
 		change(&copy)
@@ -568,7 +593,7 @@ func TestRegistrationFilePreflight(t *testing.T) {
 		}
 	}
 	f.doc.Clients[0] = &c
-	c.SectorURI = "https://group.example/sector"
+	c.SubjectType = "public"
 	writeJSON(t, f.clients, f.doc)
 	must(t, ValidateFiles(f.clients, f.keys))
 	for _, raw := range []string{`{"flow":"a","allow":true,"Allow":false}`, `{"flow":"x","allow":true}{}`} {
@@ -585,7 +610,7 @@ func TestReplicaRequiresAlreadyReconciledPolicy(t *testing.T) {
 		t.Fatal("replica served an initializing issuer")
 	}
 	must(t, f.s.InitAdminCount(ctx))
-	must(t, f.s.MigrateJobs(ctx))
+	must(t, f.s.ReconcileJobs(ctx))
 	must(t, f.s.FinishBootstrap(ctx))
 	before, err := f.s.Store.Get(ctx, policyKey)
 	must(t, err)

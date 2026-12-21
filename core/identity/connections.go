@@ -1,12 +1,11 @@
 package identity
 
 import (
-	"encoding/json"
 	"math"
 	"slices"
 )
 
-// Connection uses the original consent key. A disconnected record must
+// Connection is keyed by account and client. A disconnected record must
 // survive so a new grant cannot revive a previously issued token.
 type Connection struct {
 	Connected                          bool
@@ -15,7 +14,7 @@ type Connection struct {
 }
 
 // ConnectionGeneration is the snapshot on paused consent, codes and tokens.
-// Zero is reserved for records issued before connections were tracked.
+// Neither counter may be zero.
 type ConnectionGeneration struct {
 	Grant, Consent uint64
 }
@@ -25,7 +24,7 @@ func (c Connection) Generation() ConnectionGeneration {
 }
 
 func (c Connection) NeedsApproval(claims []string) bool {
-	if !c.Connected && c.GrantGeneration > 1 {
+	if !c.Connected {
 		return true
 	}
 	for _, claim := range claims {
@@ -37,25 +36,18 @@ func (c Connection) NeedsApproval(claims []string) bool {
 }
 
 func (t *Tx) Connection(account, client string) (Connection, error) {
-	var raw json.RawMessage
-	found, err := t.Get(Key("consent", account, client), &raw)
+	var c Connection
+	found, err := t.Get(Key("consent", account, client), &c)
 	if err != nil {
 		return Connection{}, err
 	}
 	if !found {
 		return Connection{GrantGeneration: 1, ConsentGeneration: 1}, nil
 	}
-	// A legacy array recorded approval before exchange. It provides no
-	// evidence of a connection and cannot authorize automatic reuse.
-	if len(raw) > 0 && raw[0] == '[' {
-		return Connection{GrantGeneration: 2, ConsentGeneration: 1}, nil
-	}
-	var c Connection
-	if json.Unmarshal(raw, &c) != nil || c.GrantGeneration == 0 || c.ConsentGeneration == 0 ||
+	if c.GrantGeneration == 0 || c.ConsentGeneration == 0 ||
 		!c.Connected && (len(c.Claims) != 0 || c.GrantGeneration == 1) {
 		return Connection{}, ErrUnavailable
 	}
-	c.Claims = WithoutRetiredClaim(c.Claims)
 	if c.Claims == nil {
 		c.Claims = []string{}
 	}

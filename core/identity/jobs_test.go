@@ -237,27 +237,37 @@ func (r *racingReceiver) Deliver(ctx context.Context, n identity.Notice, uri str
 	return err
 }
 
-func TestJobMigrationFencesHistoryAndPreservesPurge(t *testing.T) {
+func TestJobReconciliationFencesHistoryAndPreservesPurge(t *testing.T) {
 	f := newLifecycle(t)
-	if f.s.MigrateJobs(f.ctx) == nil {
-		t.Fatal("running replica migrated")
+	if f.s.ReconcileJobs(f.ctx) == nil {
+		t.Fatal("serving replica reconciled the queue")
 	}
 	db := teststore.New()
 	init := f.service(db, "current", f.s.PrivacyKey)
 	f.ok(init.BeginBootstrap(f.ctx, ""))
 	tx := init.Begin(f.ctx)
-	mail := identity.Key("mail", "legacy")
+	mail := identity.Key("mail", "pending")
 	expired := identity.Key("mail", "expired")
 	purge := identity.Key("purge", "deleted")
 	terms := identity.Key("termspurge", "deleted")
 	when := f.now.Add(time.Minute)
-	f.ok(tx.Create(mail, identity.Message{Account: "owner", History: init.History, Deadline: when.Add(time.Hour)}, when))
-	f.ok(tx.Create(expired, identity.Message{Account: "owner", History: init.History, Deadline: f.now}, f.now))
-	f.ok(tx.Create(purge, map[string]string{"Account": "deleted", "Cursor": "kept"}, f.now))
-	f.ok(tx.Create(terms, map[string]string{"Account": "deleted", "Version": "term-1"}, f.now))
+	job := identity.Job{Generation: 1, JobHistory: init.History, DueAt: when}
+	type delivery struct {
+		identity.Job
+		identity.Message
+	}
+	f.ok(tx.Create(mail, delivery{job, identity.Message{Account: "owner", History: init.History, Deadline: when.Add(time.Hour)}}, when))
+	job.DueAt = f.now
+	f.ok(tx.Create(expired, delivery{job, identity.Message{Account: "owner", History: init.History, Deadline: f.now}}, f.now))
+	type cleanup struct {
+		identity.Job
+		Account, Cursor, Version string
+	}
+	f.ok(tx.Create(purge, cleanup{job, "deleted", "kept", ""}, f.now))
+	f.ok(tx.Create(terms, cleanup{job, "deleted", "", "term-1"}, f.now))
 	f.ok(tx.Create(identity.AccountRef("deleted"), identity.Account{ID: "deleted", Status: "active"}, time.Time{}))
 	f.ok(tx.Commit())
-	if init.MigrateJobs(f.ctx) == nil {
+	if init.ReconcileJobs(f.ctx) == nil {
 		t.Fatal("purge accepted a live account")
 	}
 	tx = init.Begin(f.ctx)
@@ -265,14 +275,14 @@ func TestJobMigrationFencesHistoryAndPreservesPurge(t *testing.T) {
 	f.ok(err)
 	f.ok(tx.Put(identity.AccountRef("deleted"), identity.Account{ID: "deleted"}, time.Time{}))
 	f.ok(tx.Commit())
-	f.ok(init.MigrateJobs(f.ctx))
+	f.ok(init.ReconcileJobs(f.ctx))
 	first, err := db.Get(f.ctx, mail)
 	f.ok(err)
-	f.ok(init.MigrateJobs(f.ctx))
+	f.ok(init.ReconcileJobs(f.ctx))
 	second, err := db.Get(f.ctx, mail)
 	f.ok(err)
 	if first.Version.IsZero() || !first.Version.Equal(second.Version) {
-		t.Fatal("conversion repeated")
+		t.Fatal("reconciliation rewrote a current job")
 	}
 	var out identity.Job
 	_, err = init.Begin(f.ctx).Get(mail, &out)
@@ -282,7 +292,7 @@ func TestJobMigrationFencesHistoryAndPreservesPurge(t *testing.T) {
 	}
 	restored := f.service(db, "new", f.s.PrivacyKey)
 	f.ok(restored.BeginBootstrap(f.ctx, "current"))
-	f.ok(restored.MigrateJobs(f.ctx))
+	f.ok(restored.ReconcileJobs(f.ctx))
 	for _, key := range []string{mail, expired} {
 		if ok, err := restored.Begin(f.ctx).Get(key, nil); err != nil || ok {
 			t.Fatal("prior notification survived restore", err)
@@ -297,5 +307,26 @@ func TestJobMigrationFencesHistoryAndPreservesPurge(t *testing.T) {
 		if err != nil || !ok || row.JobHistory != "new" || key == purge && row.Cursor != "kept" || key == terms && row.Version != "term-1" {
 			t.Fatal("missed purge progress", key, row, err)
 		}
+	}
+}
+
+func TestReconcileRejectsUnversionedJob(t *testing.T) {
+	f := newLifecycle(t)
+	db := teststore.New()
+	init := f.service(db, "current", f.s.PrivacyKey)
+	f.ok(init.BeginBootstrap(f.ctx, ""))
+	tx := init.Begin(f.ctx)
+	key := identity.Key("mail", "unversioned")
+	f.ok(tx.Create(key, identity.Message{Account: "owner", History: init.History, Deadline: f.now.Add(time.Hour)}, f.now))
+	f.ok(tx.Commit())
+	before, err := db.Get(f.ctx, key)
+	f.ok(err)
+	if !errors.Is(init.ReconcileJobs(f.ctx), identity.ErrUnavailable) {
+		t.Fatal("accepted a job without a current outbox binding")
+	}
+	after, err := db.Get(f.ctx, key)
+	f.ok(err)
+	if !before.Version.Equal(after.Version) {
+		t.Fatal("rewrote an unsupported job")
 	}
 }

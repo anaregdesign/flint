@@ -61,7 +61,9 @@ main{max-width:26rem;margin:12vh auto;padding:1rem;overflow-wrap:anywhere}
 button{font:inherit;padding:.6rem 1.2rem;border:none;border-radius:.5rem;background:#3056ba;color:white;cursor:pointer}
 button:disabled{opacity:.6}a{margin-inline-start:1rem}
 </style>
-<main><h1><bdi>{{.Name}}</bdi></h1><p>{{.Question}}</p>
+<main>
+{{if .Origin}}<p><strong>{{.Warning}}</strong><br><bdi dir="ltr">{{.Origin}}</bdi></p>{{end}}
+<h1><bdi>{{.Name}}</bdi></h1><p>{{.Question}}</p>
 <form method="post" action="/end_session">
 <input type="hidden" name="confirm" value="{{.Handle}}"><button type="submit" disabled>{{.Button}}</button>
 <a href="/account">{{.Cancel}}</a></form><p role="alert" hidden>{{.Failed}}</p></main>
@@ -88,21 +90,29 @@ button.disabled = false;
 
 type logoutView struct {
 	Language, Name, Handle, Question, Button, Cancel, Nonce, Failed string
+	Origin, Warning                                                 string
 }
 
 func (srv *Server) logoutView(r *http.Request, c *client, handle string) logoutView {
 	v := logoutView{Language: identity.Language(r.Context()), Name: c.Name, Handle: handle, Nonce: identity.Random()}
+	if c.selfOwner != "" {
+		v.Origin = redirectOrigin(c.Redirects[0])
+	}
 	switch v.Language {
 	case "ja":
+		v.Warning = "未確認のアプリです。登録されたログイン先を確認してください。"
 		v.Failed = "ログアウトを確認できませんでした。アカウントで状態を確認してください。"
 		v.Question, v.Button, v.Cancel = "このブラウザの共通 ID からログアウトし、このログインで各サービスに発行したトークンを無効にしますか？", "ログアウト", "キャンセル"
 	case "es":
+		v.Warning = "Aplicación no verificada. Comprueba el destino de inicio de sesión registrado."
 		v.Failed = "No se pudo confirmar el cierre de sesión. Revisa tu cuenta."
 		v.Question, v.Button, v.Cancel = "¿Cerrar la sesión de este navegador y revocar los tokens emitidos durante esta sesión?", "Cerrar sesión", "Cancelar"
 	case "fr":
+		v.Warning = "Application non vérifiée. Vérifiez la destination de connexion enregistrée."
 		v.Failed = "La déconnexion n’a pas pu être confirmée. Vérifiez votre compte."
 		v.Question, v.Button, v.Cancel = "Se déconnecter sur ce navigateur et révoquer les jetons émis pendant cette session ?", "Se déconnecter", "Annuler"
 	default:
+		v.Warning = "Unverified app. Check its registered sign-in destination."
 		v.Failed = "Could not confirm sign-out. Check your account."
 		v.Question, v.Button, v.Cancel = "Sign out of this browser and revoke tokens issued during this sign-in?", "Sign out", "Cancel"
 	}
@@ -121,7 +131,7 @@ func (srv *Server) checkHint(tx *identity.Tx, raw string, c *client, session *id
 		if j.Kid != jwtString(a.header["kid"]) || rsa.VerifyPKCS1v15(j.rsaKey(), crypto.SHA256, a.hash[:], a.signature) != nil {
 			continue
 		}
-		sub, err := tx.Subject(session.AccountID, c.sector, false)
+		sub, err := tx.Subject(session.AccountID, false)
 		if err != nil {
 			return err
 		}

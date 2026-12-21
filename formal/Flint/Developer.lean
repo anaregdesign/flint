@@ -52,6 +52,18 @@ theorem stale_account (changed : db (.account w.account) ≠ some w.accountVersi
   apply Option.eq_none_iff_forall_not_mem.mpr
   exact fun _ ok => changed (atomic_write ok).1
 
+/-- A quota decision and a concurrent registration use the same policy
+version. Even a fresh proof cannot overwrite the first winner. -/
+theorem competing_registration (ok : commit db stamp b (ops w) = some next)
+    (other : Write) (same : other.policyVersion = w.policyVersion)
+    (fresh : w.policyVersion < stamp) (t : Nat) (budget : Apply.Budget) :
+    commit next t budget (ops other) = none := by
+  apply Option.eq_none_iff_forall_not_mem.mpr
+  intro later again
+  have advanced := (atomic_write ok).2.2.2.2.1
+  have observed := (atomic_write again).2.1
+  simp [same, advanced, Nat.ne_of_gt fresh] at observed
+
 /-- Resolve the owner exclusively from the authenticated, passkey-bound request. -/
 def issue (r : Administration.Request) (p : Option Administration.Proof)
     (existing : Option Client) (uri : String) (validated : Bool)

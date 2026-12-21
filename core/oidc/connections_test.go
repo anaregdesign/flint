@@ -21,14 +21,23 @@ func (f *fixture) consentPrompt(q url.Values) (string, *http.Cookie) {
 	return u.Query().Get("flow"), w.Result().Cookies()[0]
 }
 
-func (f *fixture) approveCode(q url.Values) string {
+func (f *fixture) acceptConsent(w *httptest.ResponseRecorder, session string) *url.URL {
 	f.t.Helper()
-	handle, cookie := f.consentPrompt(q)
-	answer := f.do("POST", "/api/consent", "first", map[string]any{
-		"flow": handle, "allow": true,
-	}, cookie)
+	prompt := location(f.t, w)
+	if prompt.Path != "/consent" || prompt.Query().Get("flow") == "" {
+		f.t.Fatalf("expected consent prompt, got %s", prompt)
+	}
+	answer := f.do("POST", "/api/consent", session, map[string]any{
+		"flow": prompt.Query().Get("flow"), "allow": true,
+	}, w.Result().Cookies()[0])
 	u, err := url.Parse(data(f.t, answer, 200)["redirect"].(string))
 	must(f.t, err)
+	return u
+}
+
+func (f *fixture) approveCode(q url.Values) string {
+	f.t.Helper()
+	u := f.acceptConsent(f.do("GET", "/authorize?"+q.Encode(), "first", nil), "first")
 	if u.Query().Get("code") == "" || u.Query().Get("state") != q.Get("state") {
 		f.t.Fatalf("unexpected approval redirect %s", u)
 	}
@@ -78,7 +87,8 @@ func TestRequesterBoundToBrowserAndClient(t *testing.T) {
 	data(t, f.do("GET", path+"&client_id=other", "", nil, cookie), 400)
 	for range 2 {
 		view := data(t, f.do("GET", path, "", nil, cookie), 200)
-		if len(view) != 2 || view["client_id"] != "blog" || view["client_name"] != "app-blog" {
+		if len(view) != 4 || view["redirect_origin"] != "https://group.example" || view["self_service"] != false ||
+			view["client_id"] != "blog" || view["client_name"] != "app-blog" {
 			t.Fatal("unexpected requester view", view)
 		}
 	}
@@ -89,6 +99,75 @@ func TestRequesterBoundToBrowserAndClient(t *testing.T) {
 	data(t, f.do("GET", path, "", nil, cookie), 200)
 	f.change(f.admin(), ClientCommand{Action: "disable", ClientID: "blog", Version: "1"})
 	data(t, f.do("GET", path, "", nil, cookie), 400)
+}
+
+func TestSelfServiceRequesterAndConsent(t *testing.T) {
+	f := setup(t)
+	const redirect = "https://reader.example:9443/private/callback"
+	cmd := createOwned()
+	cmd.Registration.RedirectURIs = []string{redirect}
+	created := f.own(f.admin(), "a", cmd)
+	app := created.Client
+	q := f.params("blog")
+	q.Set("client_id", app.ClientID)
+	q.Set("redirect_uri", redirect)
+	q.Set("scope", "openid")
+	w := f.do("GET", "/authorize?"+q.Encode(), "", nil)
+	path := "/api/flow?flow=" + location(t, w).Query().Get("flow")
+	view := data(t, f.do("GET", path, "", nil, w.Result().Cookies()[0]), 200)
+	if len(view) != 4 || view["self_service"] != true || view["redirect_origin"] != "https://reader.example:9443" ||
+		view["client_name"] != app.ClientName || view["client_id"] != app.ClientID {
+		t.Fatal("incorrect public requester metadata")
+	}
+	handle, cookie := f.consentPrompt(q)
+	view = data(t, f.do("GET", "/api/consent?flow="+handle, "first", nil, cookie), 200)
+	if len(view) != 7 || view["self_service"] != true || view["redirect_uri"] != redirect ||
+		view["client_name"] != app.ClientName || view["client_id"] != app.ClientID ||
+		view["email"] != "test@example.org" || len(view["claims"].([]any)) != 0 || len(view["scopes"].([]any)) != 1 {
+		t.Fatal("incorrect authenticated consent metadata")
+	}
+	data(t, f.exchangeBasic(app, created.ClientSecret, f.approveCode(q)), 200)
+	list := data(t, f.do("GET", "/api/consents", "first", nil), 200)["clients"].([]any)
+	if len(list) != 1 {
+		t.Fatal("connection missing")
+	}
+	item := list[0].(map[string]any)
+	if len(item) != 5 || item["self_service"] != true || item["redirect_origin"] != "https://reader.example:9443" ||
+		item["client_name"] != app.ClientName || item["client_id"] != app.ClientID || len(item["claims"].([]any)) != 0 {
+		t.Fatal("incorrect connected application metadata")
+	}
+}
+
+func TestPublicSubjectRequiresPerClientConsent(t *testing.T) {
+	f := setup(t)
+	var subject string
+	for _, client := range []string{"blog", "social", "partner"} {
+		q := f.params(client)
+		q.Set("scope", "openid")
+		q.Set("prompt", "none")
+		silent := func() url.Values {
+			return location(t, f.do("GET", "/authorize?"+q.Encode(), "first", nil)).Query()
+		}
+		if reply := silent(); reply.Get("error") != "consent_required" || reply.Has("code") {
+			t.Fatal("unconnected application obtained silent access", client)
+		}
+		q.Del("prompt")
+		code := f.approveCode(q)
+		q.Set("prompt", "none")
+		if reply := silent(); reply.Get("error") != "consent_required" || reply.Has("code") {
+			t.Fatal("approval without exchange granted silent access", client)
+		}
+		token := f.token(client, code)
+		info := data(t, f.info(token), 200)
+		sub, _ := info["sub"].(string)
+		if len(info) != 1 || sub == "" || subject != "" && subject != sub {
+			t.Fatal("incorrect common subject", client, info)
+		}
+		subject = sub
+		if reply := silent(); reply.Get("code") == "" || reply.Has("error") {
+			t.Fatal("approved application could not reuse session", client)
+		}
+	}
 }
 
 func TestFirstPartyWithdrawalStopsStaleConsentCodeAndToken(t *testing.T) {
@@ -236,7 +315,8 @@ func TestIndependentApprovalsAndAccountIsolation(t *testing.T) {
 		t.Fatal("second account inherited another user's approval")
 	}
 	q.Set("scope", "openid")
-	u = location(t, replica.do("GET", "/authorize?"+q.Encode(), "other", nil))
+	q.Del("prompt")
+	u = replica.acceptConsent(replica.do("GET", "/authorize?"+q.Encode(), "other", nil), "other")
 	token := replica.token("blog", u.Query().Get("code"))
 	data(t, f.do("POST", "/api/disconnect", "first", map[string]string{"client_id": "blog", "proof": f.proof("first")}), 200)
 	data(t, f.info(token), 200)
@@ -245,53 +325,31 @@ func TestIndependentApprovalsAndAccountIsolation(t *testing.T) {
 	}
 }
 
-func TestLegacyConnectionAndUnversionedAuthority(t *testing.T) {
-	f := setup(t)
-	q := f.params("blog")
-	token := f.token("blog", f.approveCode(q))
-	code := f.code("blog", "openid")
-	w := f.do("GET", "/authorize?"+q.Encode(), "", nil)
-	handle := location(t, w).Query().Get("flow")
-
-	tx := f.s.Begin(t.Context())
-	var pending flow
-	var authorization codeRecord
-	var oldToken tokenRecord
-	withoutGeneration := func(key string, record any, change func(), expiry *time.Time) {
-		t.Helper()
-		ok, err := tx.Get(key, record)
-		must(t, err)
-		if !ok {
-			t.Fatal("missing pre-upgrade record")
-		}
-		change()
-		must(t, tx.Put(key, record, *expiry))
+func TestMissingGrantAuthorityRejected(t *testing.T) {
+	for name, damage := range map[string]func(*grant){
+		"generation": func(g *grant) { g.Generation = identity.ConnectionGeneration{} },
+		"session":    func(g *grant) { g.Session = "" },
+		"subject":    func(g *grant) { g.Subject = identity.Random() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			token := f.token("blog", f.approveCode(f.params("blog")))
+			code := f.code("blog", "openid")
+			tx := f.s.Begin(t.Context())
+			var pending codeRecord
+			var issued tokenRecord
+			codeKey, tokenKey := identity.Key("code", code), identity.Key("token", token)
+			_, err := tx.Get(codeKey, &pending)
+			must(t, err)
+			_, err = tx.Get(tokenKey, &issued)
+			must(t, err)
+			damage(&pending.Grant)
+			damage(&issued.Grant)
+			must(t, tx.Put(codeKey, pending, pending.Expires))
+			must(t, tx.Put(tokenKey, issued, issued.Expires))
+			must(t, tx.Commit())
+			data(t, f.info(token), 401)
+			data(t, f.redeem("blog", code, verifier, ""), 400)
+		})
 	}
-	withoutGeneration(identity.Key("flow", handle), &pending, func() { pending.Format = 0 }, &pending.Expires)
-	withoutGeneration(identity.Key("code", code), &authorization, func() { authorization.Grant.Generation = identity.ConnectionGeneration{} }, &authorization.Expires)
-	withoutGeneration(identity.Key("token", token), &oldToken, func() { oldToken.Grant.Generation = identity.ConnectionGeneration{} }, &oldToken.Expires)
-	key := identity.Key("consent", "a", "blog")
-	_, err := tx.Get(key, nil)
-	must(t, err)
-	must(t, tx.Put(key, []string{"email", "email_verified", "preferred_username"}, time.Time{}))
-	must(t, tx.Commit())
-
-	data(t, f.do("GET", "/api/flow?flow="+handle, "", nil, w.Result().Cookies()[0]), 400)
-	data(t, f.info(token), 401)
-	data(t, f.redeem("blog", code, verifier, ""), 400)
-	if len(f.connections("first")) != 0 {
-		t.Fatal("inferred a connection from an old permission list")
-	}
-	q.Set("scope", "openid")
-	q.Set("prompt", "none")
-	if location(t, f.do("GET", "/authorize?"+q.Encode(), "first", nil)).Query().Get("error") != "consent_required" {
-		t.Fatal("accepted legacy permissions")
-	}
-	q.Del("prompt")
-	token2 := f.token("blog", f.approveCode(q))
-	info := data(t, f.info(token2), 200)
-	if len(info) != 1 || info["sub"] != oldToken.Grant.Subject || len(f.connections("first")) != 1 {
-		t.Fatal("upgrade changed the subject or retained a legacy permission")
-	}
-	data(t, f.info(token), 401)
 }

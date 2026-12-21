@@ -160,7 +160,7 @@ func (t *Tx) serviceAccess(id string) ([]ServiceAccess, error) {
 	if _, err := t.Get(Key("linkstate", id), nil); err != nil {
 		return nil, err
 	}
-	clients, err := t.centerClients()
+	clients, err := t.clientIDs()
 	if err != nil {
 		return nil, err
 	}
@@ -185,12 +185,9 @@ func (t *Tx) serviceAccess(id string) ([]ServiceAccess, error) {
 	return out, nil
 }
 
-func (t *Tx) centerClients() ([]string, error) {
+func (t *Tx) clientIDs() ([]string, error) {
 	if t.s.ClientIDsTx != nil {
 		return t.s.ClientIDsTx(t)
-	}
-	if t.s.ClientIDs != nil {
-		return t.s.ClientIDs(), nil
 	}
 	return nil, ErrUnavailable
 }
@@ -230,7 +227,6 @@ func (t *Tx) Export(raw, proof string) (PersonalData, error) {
 	if _, err = t.Get(Key("profile", a.ID), &data.Profile); err != nil {
 		return data, err
 	}
-	delete(data.Profile, RetiredUsername)
 	if _, err = t.Get(Key("avatar", a.ID), &data.Avatar); err != nil {
 		return data, err
 	}

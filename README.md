@@ -1,12 +1,18 @@
 # Flint
 
-Flint is a self-hosted OpenID Connect Provider for server-side Web applications and native clients. A blog and a social network can share sign-in and a pairwise subject within one approved sector. Clients in other sectors see independent identifiers. Each issuer controls its own accounts, passkeys and keys.
+Flint is a self-hosted OpenID Connect Provider for server-side Web applications and native clients. All clients of an issuer receive the same opaque public subject for an account. Each app needs its own user approval, even for identifier-only sign-in. Each issuer controls its own accounts, passkeys and keys.
 
 The Go server and React Router UI run together on one HTTPS origin. Flint keeps issuer state and pending jobs in Flashlight. A separate [Worker](docs/worker.md) receives HTTP Push from [Whistle v0.3.0](https://github.com/anaregdesign/whistle/releases/tag/v0.3.0) for mail, RP notifications and cleanup. The initial implementation is for local development. [Production enrollment](docs/operations.md#before-launch) has separate acceptance checks. `id.anareg.design` is a provisional choice for Anareg.
 
 For [shared sign-in](docs/shared-issuer.md), start each application with its own client and `scope=openid`. Sign-in leaves membership, publication rights and public names to the application. Users can [review connected apps](docs/connections.md), withdraw claim sharing, disconnect one service and [manage sessions and lost passkeys](docs/self-service.md). The [Go application example](core/examples/relyingparty/) illustrates the revalidation needed for revocation to reach local sessions.
 
 The [Go and TypeScript SDKs](docs/clients.md) cover sign-in, linking existing members and logout. The [account center](docs/account-center.md) includes service links, acceptance history, a personal download and deletion requests. Use [access options](docs/access-options.md) for invitations, recovery codes and external OIDC. See [OAuth](docs/oauth.md) for API access and [operations](docs/platform.md) for lifecycle delivery, staff permissions and restore checks.
+
+## Add sign-in to your service
+
+Sign in and open **Account → Developers** (`/account/clients`). [Register your Web app](docs/integration.md#register-a-client) with a name and an exact HTTPS callback on a host you control. Verify with your passkey. Copy the client ID and one-time secret into your server's secret manager. Use the issuer's Discovery document, `client_secret_basic`, Authorization Code with PKCE S256 and `scope=openid`. The page also lets you rotate the secret, revoke grants and disable sign-in.
+
+This is a breaking change. Use a [fresh deployment](docs/operations.md#deploy-the-public-identity-contract). Older databases, registrations and credentials are incompatible.
 
 ## Try it locally
 
@@ -43,11 +49,11 @@ docker buildx imagetools inspect ghcr.io/anaregdesign/flint:v0.8.0
 docker buildx imagetools inspect ghcr.io/anaregdesign/flint-worker:v0.8.0
 ```
 
-Read the [v0.8.0 upgrade notes](docs/operations.md#upgrade-to-v080) before updating an existing issuer. Use the index digest from the inspection output for a [Kubernetes deployment](deploy/kubernetes/README.md). The disposable Compose fixture uses a separate `:local` image. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.
+The v0.8.0 images above predate public subjects and self-service registration. Build this checkout for the new behavior. Use the index digest from the inspection output for a [Kubernetes deployment](deploy/kubernetes/README.md). The disposable Compose fixture uses a separate `:local` image. See the [release procedure](docs/operations.md#publish-a-container-image) for tag rules and verification.
 
 ## Guides
 
-- [Connect a client](docs/integration.md) explains sectors, client authentication, PKCE, UserInfo and key rotation.
+- [Connect a client](docs/integration.md) explains shared identity, client authentication, PKCE, UserInfo and key rotation.
 - [Administration](docs/administration.md) covers roles, [client management](docs/client-administration.md), [audit and delivery](docs/admin-storage.md) and [language selection](docs/localization.md).
 - [Configure Flint](docs/configuration.md) lists the environment variables. Flint takes no arguments.
 - [Provision Flashlight](docs/flashlight.md) and [operate Flint](docs/operations.md) cover storage, account administration and recovery.

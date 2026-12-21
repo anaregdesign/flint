@@ -6,14 +6,13 @@ import (
 	"time"
 )
 
-// MigrateJobs runs offline after fencing all old writers. Each row's
-// conversion and audit entry commit together. A restart can therefore scan
-// again without replacing an existing publication, retry or in-flight lease.
-func (s *Service) MigrateJobs(ctx context.Context) error {
+// ReconcileJobs validates the durable queue under the offline deployment
+// guard. Restore retires old deliveries and retains deletion progress.
+func (s *Service) ReconcileJobs(ctx context.Context) error {
 	if !s.Initializing() {
 		return ErrUnavailable
 	}
-	s.migrated = false
+	s.jobsChecked = false
 	pager, ok := s.Store.(keyPager)
 	if !ok {
 		return ErrUnavailable
@@ -38,7 +37,7 @@ func (s *Service) MigrateJobs(ctx context.Context) error {
 			kind, _, _ := strings.Cut(key, "-")
 			switch kind {
 			case "mail", "event", "purge", "termspurge":
-				if err := s.migrateJob(ctx, key); err != nil {
+				if err := s.reconcileJob(ctx, key); err != nil {
 					return err
 				}
 			}
@@ -52,11 +51,11 @@ func (s *Service) MigrateJobs(ctx context.Context) error {
 	if err := s.Begin(ctx).Commit(); err != nil {
 		return err
 	}
-	s.migrated = true
+	s.jobsChecked = true
 	return nil
 }
 
-func (s *Service) migrateJob(ctx context.Context, key string) error {
+func (s *Service) reconcileJob(ctx context.Context, key string) error {
 	tx := s.Begin(ctx)
 	r, err := tx.jobRecord(key)
 	if err != nil {
@@ -79,36 +78,25 @@ func (s *Service) migrateJob(ctx context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	if r.Generation != 0 {
-		if !r.valid(r.JobHistory) || r.JobHistory == "" || history != "" && history != r.JobHistory {
-			return ErrUnavailable
-		}
-		if r.JobHistory == s.History {
-			return nil
-		}
+	if !r.valid(r.JobHistory) || r.JobHistory == "" || history != "" && history != r.JobHistory {
+		return ErrUnavailable
 	}
-	now := s.Now()
-	// A restore invalidates all previous notifications. Deletion work,
-	// including its committed cursor, continues under the new history.
-	if history != "" && (history != s.History || !now.Before(r.deadline)) {
+	if r.JobHistory == s.History {
+		return nil
+	}
+	// Only deletion work crosses the restore boundary.
+	if history != "" {
 		if err := tx.Audit("operator", key, "job-discard"); err != nil {
 			return err
 		}
 		return tx.removeJob(key)
 	}
-	due := tx.ops[key].Expires
-	if history == "" {
-		due = now
-	}
-	action := "job-convert"
-	if r.Lease != "" || due.After(now) {
-		action = "job-retry"
-	}
-	*r.Job = s.newJob(due)
+	now := s.Now()
+	*r.Job = s.newJob(now)
 	if err := tx.Put(key, r.body, now); err != nil {
 		return err
 	}
-	if err := tx.Audit("operator", key, action); err != nil {
+	if err := tx.Audit("operator", key, "job-restore"); err != nil {
 		return err
 	}
 	return tx.Commit()

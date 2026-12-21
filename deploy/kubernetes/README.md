@@ -59,7 +59,7 @@ kubectl --namespace "$NAMESPACE" apply --dry-run=server \
 
 For an existing issuer, pause Push reservations, drain in-flight attempts
 and stop **all** writers including any old Server and Worker replicas.
-Follow the [upgrade or restore procedure](../../docs/operations.md) before
+Follow the [initialization or restore procedure](../../docs/operations.md) before
 running the Job. Reconcile restore evidence in isolation and set the previous
 history and optional checkpoint only on the Job.
 

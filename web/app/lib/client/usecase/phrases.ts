@@ -26,7 +26,7 @@ export const phrases = {
   "Account identifier only": "アカウント識別子のみ",
   "Disconnect": "連携を解除",
   "This stops sign-in access for this app. To reconnect, sign in there and approve the connection. Check other sign-in options with the app before continuing.": "このアプリへのログイン用の連携を解除します。再連携するにはアプリからログインし、連携を許可してください。解除前にほかのログイン方法をアプリでご確認ください。",
-  "This list may omit apps you disconnected or used before the upgrade. Each app keeps its own membership records.": "以前に連携を解除したアプリや更新前に利用したアプリは表示されない場合があります。会員情報は各アプリで管理しています。",
+  "Disconnected apps are no longer listed. Each app keeps its own membership records.": "連携を解除したアプリは表示されません。会員情報は各アプリで管理しています。",
   "Passkeys can sync across devices. Keep a backup with a different provider. We’ll email you when a passkey is added or removed.": "パスキーは端末間で同期される場合があります。予備のパスキーは別の保存先に登録してください。追加や削除の際にはメールでお知らせします。",
   "Email recovery is off. If you lose every passkey, contact the operator for independent verification.": "メールでの復旧は無効です。すべてのパスキーを紛失した場合は、運営者に連絡して別の方法で本人確認を受けてください。",
   "Turn on email recovery": "メールでの復旧を有効にする",

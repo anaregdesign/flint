@@ -28,6 +28,7 @@ export default function Account({ loaderData }: Route.ComponentProps) {
           <NavLink to="passkeys">{t("Passkeys")}</NavLink>
           <NavLink to="sessions">{t("Sessions")}</NavLink>
           <NavLink to="apps">{t("Apps")}</NavLink>
+          <NavLink to="clients">{t("Developers")}</NavLink>
         </nav>
         <Outlet context={loaderData} key={loaderData.id} />
       </main>

@@ -28,16 +28,11 @@ export function Registration({ client }: { client?: Client }) {
       <label>{t("HTTPS callback URLs, one per line")}
         <textarea name="redirects" required spellCheck="false" defaultValue={client?.redirects.join("\n")} />
       </label>
-      <div className="admin-fields">
-        <label>{t("Sector owner")}
-          <input name="owner" required readOnly={!!client} defaultValue={client?.owner}
-            maxLength={128} pattern="[a-zA-Z0-9._~\-]+" spellCheck="false" />
-        </label>
-        <label>{t("Sector manifest URL (optional)")}
-          <input name="manifest" type="url" pattern="https://.+" defaultValue={client?.manifest} />
-        </label>
-      </div>
-      <small>{t("A manifest is required for multiple callback hosts. The sector and owner cannot change after approval.")}</small>
+      <label>{t("Owner")}
+        <input name="owner" required readOnly={!!client} defaultValue={client?.owner}
+          maxLength={128} pattern="[a-zA-Z0-9._~\-]+" spellCheck="false" />
+      </label>
+      <small>{t("API access requires the same verified owner on both clients. The owner cannot change.")}</small>
       <fieldset className="stack">
         <legend>{t("Scopes")} / {t("Claims")}</legend>
         <div className="admin-checks">
@@ -74,7 +69,7 @@ export function Registration({ client }: { client?: Client }) {
       </label>}
       <div className="admin-checks">
         <label><input type="checkbox" required name="approved" />
-          {t("I verified control of the sector and callbacks, ownership and requested permissions.")}
+          {t("I verified control of the callbacks, ownership and requested permissions.")}
         </label>
       </div>
       <p>{t("Verify with your own passkey to confirm this change.")}</p>

@@ -58,7 +58,8 @@ func newLifecycle(t *testing.T) *lifecycle {
 
 func (f *lifecycle) service(db identity.Store, history string, privacyKey []byte) *identity.Service {
 	return &identity.Service{
-		Store: db, History: history, DefaultDisplayName: "Example ID", Issuer: "https://id.example", Now: func() time.Time { return f.now },
+		DisableOwnedClientsTx: func(*identity.Tx, string) error { return nil },
+		Store:                 db, History: history, DefaultDisplayName: "Example ID", Issuer: "https://id.example", Now: func() time.Time { return f.now },
 		PrivacyKey: privacyKey, Auth: testAuthenticator{}, MaxKeys: 4, Idle: time.Hour, Lifetime: 4 * time.Hour,
 		LinkTTL: 10 * time.Minute, GrantTTL: 5 * time.Minute, ChallengeTTL: time.Minute, ProofTTL: time.Minute,
 		AuditTTL: time.Hour, ReceiptTTL: time.Hour, NotificationTTL: time.Hour, RetryInterval: time.Minute,
@@ -261,7 +262,7 @@ func TestRecoveryRaceAndRevocation(t *testing.T) {
 	id := f.signup(address, "old")
 	sid := f.login(id, "old")
 	tx := f.s.Begin(f.ctx)
-	oldSubject, err := tx.Subject(id, "blog", true)
+	oldSubject, err := tx.Subject(id, true)
 	f.ok(err)
 	f.ok(tx.Commit())
 	m := f.request("recovery", address)
@@ -312,7 +313,7 @@ func TestRecoveryRaceAndRevocation(t *testing.T) {
 	newSession := f.login(id, win.key)
 	self, err := f.s.Self(f.ctx, newSession)
 	f.ok(err)
-	newSubject, err := f.s.Begin(f.ctx).Subject(id, "blog", false)
+	newSubject, err := f.s.Begin(f.ctx).Subject(id, false)
 	f.ok(err)
 	if self.ID != id || self.Profile["nickname"] != "Mika" || oldSubject != newSubject {
 		t.Fatal("recovery changed identity")
@@ -407,14 +408,14 @@ func TestSuspensionDeletionAndReregistration(t *testing.T) {
 	// tombstoning as live authority or transfer to the next account.
 	ids := make([]string, 23)
 	tx := f.s.Begin(f.ctx)
-	original, err := tx.Subject(id, "blog", true)
+	original, err := tx.Subject(id, true)
 	f.ok(err)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("app-%02d", i)
 		f.ok(tx.Create(identity.Key("consent", id, ids[i]), []string{"email"}, time.Time{}))
 	}
 	f.ok(tx.Commit())
-	f.s.ClientIDs = func() []string { return ids }
+	f.s.ClientIDsTx = func(*identity.Tx) ([]string, error) { return ids, nil }
 	f.operator("delete", id)
 	_, err = f.s.Self(f.ctx, sid)
 	f.rejected(err)
@@ -446,9 +447,9 @@ func TestSuspensionDeletionAndReregistration(t *testing.T) {
 	_, err = f.finish("", f.begin("signup", "", g, ""), m.Account, "new")
 	f.ok(err)
 	tx = f.s.Begin(f.ctx)
-	newSub, err := tx.Subject(m.Account, "blog", true)
+	newSub, err := tx.Subject(m.Account, true)
 	f.ok(err)
-	kept, err := tx.Subject(id, "blog", false)
+	kept, err := tx.Subject(id, false)
 	f.ok(err)
 	f.ok(tx.Commit())
 	if id == m.Account || newSub == original || kept != original {
@@ -476,30 +477,6 @@ func TestSparseProfile(t *testing.T) {
 	f.ok(f.s.EditProfile(f.ctx, sid, map[string]string{"nickname": ""}))
 	if f.exists(k) {
 		t.Fatal("empty profile retained")
-	}
-}
-
-func TestLegacyUsernameRemovedOnAccountRead(t *testing.T) {
-	f := newLifecycle(t)
-	id := f.signup(address, "key")
-	sid := f.login(id, "key")
-	k := identity.Key("profile", id)
-	for _, fields := range []map[string]string{
-		{"preferred_username": "old"},
-		{"preferred_username": "old", "locale": "pt-BR"},
-	} {
-		tx := f.s.Begin(f.ctx)
-		f.ok(tx.Create(k, fields, time.Time{}))
-		f.ok(tx.Commit())
-		self, err := f.s.Self(f.ctx, sid)
-		f.ok(err)
-		var stored map[string]string
-		found, err := f.s.Begin(f.ctx).Get(k, &stored)
-		f.ok(err)
-		if found != (fields["locale"] != "") || len(self.Profile) != len(fields)-1 || len(stored) != len(self.Profile) ||
-			self.Profile["locale"] != fields["locale"] || stored["locale"] != fields["locale"] {
-			t.Fatal("legacy profile not retired correctly")
-		}
 	}
 }
 

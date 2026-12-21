@@ -23,16 +23,16 @@ run_cmd do
     throwError "Review the changed specification against the proofs before updating reviewedSpec."
   for (name, expected) in [
       ("administration", "5cf0301b994f482c3bbc289e3cdf95c39e3a1d23"),
-      ("admin-storage", "f2d9118a1544a2d448ff2cdba2f3b74b3cdcb4a9"),
-      ("client-administration", "d5e11692fdca519a7319ce80edc0b79df54b5faf"),
+      ("admin-storage", "8bb6b02f314de595fa769d9bde8d537230d37cd2"),
+      ("client-administration", "a9666fcffacf49376453492a56f5b6c88ee5d80d"),
       ("localization", "c9ede7b837e9793b05aa68a42433500398dc2638"),
-      ("connections", "1ce93575964bbda1e9d3ee87ce094dbd4de8cf3c"),
-      ("self-service", "eaa9d35240ab13e54fb41db902634a11ea36bb3a"),
+      ("connections", "58fb7b7dadf69940bc740ae5c030e8ac5defbed3"),
+      ("self-service", "4925b7dc7790f586bf370b694028e2073ac88010"),
       ("shared-issuer", "b9af5f678b5c928b0267b9eacf306949b95fb532"),
-      ("browser-journeys", "ff7f3aefc99ddecda13a0c42766e0cabad5e9699"),
-      ("account-center", "cc8a6166c67764fe895b0a1a00d40a74ec40705b"),
+      ("browser-journeys", "c35ae7f41c6cf26627b4bcc856ddf750fe9c0c32"),
+      ("account-center", "b6180a7346a0ea6d59b4a1595b8c036a12af1730"),
       ("access-options", "75766e923289bb11365727af30fb82b96ed09720"),
-      ("oauth", "9a76629e1bd0b845d40b288327d835c1d4450b08"),
+      ("oauth", "cd468be74cc102abd382119ccad1b4a6b152f254"),
       ("worker", "fe311dd5e52b7cdb173512d4cfb80762a79057ca"),
       ("platform", "db11a04fe5265e611e9089b3907252a26893fd01")] do
     let actual ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/" ++ name ++ ".md"]}

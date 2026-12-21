@@ -41,7 +41,7 @@ func TestFencedRestoreWithPostCutReconciliation(t *testing.T) {
 		sealed, err := identity.SealStore(store, dataKey)
 		f.ok(err)
 		s := f.service(sealed, history, privacyKey)
-		s.ClientIDs = func() []string { return []string{"blog", "social"} }
+		s.ClientIDsTx = func(*identity.Tx) ([]string, error) { return []string{"blog", "social"}, nil }
 		return s
 	}
 	log := &restoreLog{Store: teststore.New()}
@@ -53,15 +53,15 @@ func TestFencedRestoreWithPostCutReconciliation(t *testing.T) {
 	deleted := f.signup(retired, "retired")
 	f.ok(f.s.EditProfile(f.ctx, f.login(deleted, "retired"), map[string]string{"nickname": "discard"}))
 
-	subject := func(id, sector string, allocate bool) string {
+	subject := func(id string, allocate bool) string {
 		tx := f.s.Begin(f.ctx)
-		sub, err := tx.Subject(id, sector, allocate)
+		sub, err := tx.Subject(id, allocate)
 		f.ok(err)
 		f.ok(tx.Commit())
 		return sub
 	}
-	blog := subject(owner, "blog", true)
-	former := subject(deleted, "blog", true)
+	original := subject(owner, true)
+	former := subject(deleted, true)
 	tx := f.s.Begin(f.ctx)
 	generation, err := tx.Connection(owner, "blog")
 	f.ok(err)
@@ -83,7 +83,8 @@ func TestFencedRestoreWithPostCutReconciliation(t *testing.T) {
 		Action: "lock-recovery", Proof: f.proof(old, owner, "primary"),
 	}))
 	f.delivered("recovery-locked")
-	postCut := subject(owner, "social", true)
+	later := f.signup("later@example.org", "later")
+	postCut := subject(later, true)
 	f.ok(f.s.Withdraw(f.ctx, old, "blog"))
 	f.ok(f.s.ChangeSecurity(f.ctx, old, identity.SecurityChange{
 		Action: "lost-key", ID: "primary", Proof: f.proof(old, owner, "backup"),
@@ -103,7 +104,7 @@ func TestFencedRestoreWithPostCutReconciliation(t *testing.T) {
 	}
 	_, err = prior.Account(cut, deleted, 0)
 	f.ok(err)
-	_, err = cut.Subject(owner, "social", false)
+	_, err = cut.Subject(later, false)
 	f.rejected(err)
 	stale := prior.Begin(f.ctx)
 	f.ok(stale.Create("stale-writer", true, time.Time{}))
@@ -122,7 +123,7 @@ func TestFencedRestoreWithPostCutReconciliation(t *testing.T) {
 	self, err := f.s.Self(f.ctx, f.login(owner, "backup"))
 	f.ok(err)
 	if self.ID != owner || !self.RecoveryLocked || len(self.Passkeys) != 1 ||
-		subject(owner, "blog", false) != blog || subject(owner, "social", false) != postCut {
+		subject(owner, false) != original || subject(later, false) != postCut {
 		t.Fatal("identity, recovery lock or post-cut allocation rolled back")
 	}
 	check := f.s.Begin(f.ctx)
@@ -148,7 +149,7 @@ func TestFencedRestoreWithPostCutReconciliation(t *testing.T) {
 	}
 	_, err = f.finish("", f.begin("signup", "", grant, ""), signup.Account, "fresh")
 	f.ok(err)
-	if signup.Account == deleted || subject(deleted, "blog", false) != former || subject(signup.Account, "blog", true) == former {
+	if signup.Account == deleted || subject(deleted, false) != former || subject(signup.Account, true) == former {
 		t.Fatal("deleted identity was reused")
 	}
 }

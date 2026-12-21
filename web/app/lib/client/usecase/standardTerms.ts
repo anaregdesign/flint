@@ -1,6 +1,6 @@
 import type { Language } from "../infrastructure/browser/language";
 
-// Edition 2. Review all translations against the same Japanese clauses.
+// Edition 3. Review all translations against the same Japanese clauses.
 // These are plain text, including the current issuer name when copied for editing.
 const standard = {
   ja: (service: string) => `1. 本規約とサービスの内容
@@ -15,7 +15,7 @@ const standard = {
 不正利用の防止と問題の調査のため、短時間の繰り返し操作を制限し、アカウントの変更や管理操作の記録を確認します。
 
 4. 連携アプリへの情報提供
-連携アプリにはアカウントを識別するための識別子を渡します。同じ運営主体のアプリが識別子を共有する場合があります。許可された範囲で、メールアドレスと確認状態、ニックネーム、画像の URL、言語、タイムゾーンを提供する場合があります。これらの情報の提供には、自社運営を含む各アプリについて個別に同意を求めます。アカウント画面で同意の撤回や連携の解除ができます。各アプリからの退会には別の手続きが必要です。すでに提供した情報の取り扱いは各アプリにご確認ください。
+連携を許可したすべてのアプリに、本サービスのアカウントごとに共通の ID を渡します。運営者が異なるアプリ同士でも、この ID を照合して同じアカウントだと判断できます。許可された範囲で、メールアドレスと確認状態、ニックネーム、画像の URL、言語、タイムゾーンを提供する場合があります。これらの情報の提供には、自社運営を含む各アプリについて個別に同意を求めます。アカウント画面で同意の撤回や連携の解除ができます。各アプリからの退会には別の手続きが必要です。すでに提供した情報の取り扱いは各アプリにご確認ください。
 
 5. 禁止行為と利用制限
 なりすまし、不正アクセス、他人の権利を侵害する行為、サービスを妨害する行為を禁止します。運営者は、規約違反や不正利用のおそれがある場合、調査やアカウントの利用制限を行うことがあります。
@@ -41,7 +41,7 @@ To save you time, the service uses the language and time zone available from you
 To prevent misuse and investigate problems, the operator limits repeated requests over short periods and reviews records of account changes and administrative actions.
 
 4. Sharing with connected apps
-Connected apps receive an identifier for your account. Apps under common management may share an identifier. Within their permissions, apps may also receive your email address and its verification status, nickname, picture URL, language and time zone. Each app, including those run by the operator, needs separate consent to receive these details. You can withdraw consent or disconnect an app in your account. Leaving the app is a separate step. Contact the app about information it already received.
+Every app you connect to this service receives the same account ID. Even apps run by different organizations can match this ID to recognize the same account. Within their permissions, apps may also receive your email address and its verification status, nickname, picture URL, language and time zone. Each app, including those run by the operator, needs separate consent to receive these details. You can withdraw consent or disconnect an app in your account. Leaving the app is a separate step. Contact the app about information it already received.
 
 5. Prohibited conduct and restrictions
 Do not impersonate others, access accounts without permission, violate others’ rights or interfere with the service. The operator may investigate and restrict access if it suspects misuse or a breach of these terms.
@@ -67,7 +67,7 @@ Para ahorrarle tiempo, al registrarse se usan el idioma y la zona horaria dispon
 Para evitar abusos e investigar problemas, el responsable limita las solicitudes repetidas en intervalos cortos y revisa los registros de cambios de cuenta y operaciones administrativas.
 
 4. Datos compartidos con aplicaciones conectadas
-Las aplicaciones conectadas reciben un identificador de cuenta. Las que tienen una gestión común pueden compartir identificador. Según sus permisos, también pueden recibir su correo y su estado de verificación, apodo, URL de imagen, idioma y zona horaria. Cada aplicación, incluidas las del responsable del servicio, necesita su consentimiento por separado para recibir estos datos. Puede retirar su consentimiento o desvincular una aplicación desde su cuenta. La baja en la aplicación se tramita por separado. Consulte a cada aplicación sobre los datos que ya recibió.
+Todas las aplicaciones que conecta a este servicio reciben el mismo identificador de cuenta. Incluso las aplicaciones de distintas organizaciones pueden compararlo para reconocer la misma cuenta. Según sus permisos, también pueden recibir su correo y su estado de verificación, apodo, URL de imagen, idioma y zona horaria. Cada aplicación, incluidas las del responsable del servicio, necesita su consentimiento por separado para recibir estos datos. Puede retirar su consentimiento o desvincular una aplicación desde su cuenta. La baja en la aplicación se tramita por separado. Consulte a cada aplicación sobre los datos que ya recibió.
 
 5. Conductas prohibidas y restricciones
 Se prohíbe suplantar identidades, acceder sin autorización, vulnerar derechos de otras personas o interferir con el servicio. El responsable puede investigar y restringir el acceso si sospecha un abuso o incumplimiento de estas condiciones.
@@ -93,7 +93,7 @@ Pour vous faire gagner du temps, le service initialise votre profil avec la lang
 Pour prévenir les abus et analyser les incidents, l’exploitant limite les demandes répétées sur de courtes périodes et consulte les journaux des modifications de comptes et des opérations administratives.
 
 4. Informations transmises aux applications liées
-Les applications liées reçoivent un identifiant de compte. Des applications sous gestion commune peuvent partager un même identifiant. Selon leurs autorisations, elles peuvent aussi recevoir votre adresse et son état de vérification, votre pseudonyme, l’URL de votre image, votre langue et votre fuseau horaire. Votre consentement est demandé séparément pour chaque application qui reçoit ces données, y compris celles de l’exploitant. Vous pouvez retirer votre consentement ou dissocier une application depuis votre compte. La désinscription de l’application se fait séparément. Contactez chaque application au sujet des données déjà reçues.
+Toutes les applications que vous associez à ce service reçoivent le même identifiant de compte. Même les applications de différents organismes peuvent le comparer pour reconnaître le même compte. Selon leurs autorisations, elles peuvent aussi recevoir votre adresse et son état de vérification, votre pseudonyme, l’URL de votre image, votre langue et votre fuseau horaire. Votre consentement est demandé séparément pour chaque application qui reçoit ces données, y compris celles de l’exploitant. Vous pouvez retirer votre consentement ou dissocier une application depuis votre compte. La désinscription de l’application se fait séparément. Contactez chaque application au sujet des données déjà reçues.
 
 5. Interdictions et restrictions
 Il est interdit d’usurper une identité, d’accéder au service sans autorisation, de porter atteinte aux droits d’autrui ou de perturber le service. En cas de soupçon d’abus ou de manquement à ces conditions, l’exploitant peut enquêter et restreindre l’accès.

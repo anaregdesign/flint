@@ -9,50 +9,12 @@ Use the [disposable Compose deployment](../deploy/compose/README.md) for develop
 3. Restrict `/operator` and `/metrics` to a private management network. Keep the original HTTPS host. Use `Authorization: Bearer <operator-token>` for account administration and a separate `Authorization: Bearer <metrics-token>` for `GET /metrics`. Both reject browser Origin headers. Give the collector only the metrics credential. The HTTP counter includes probes.
 4. Disable logging of query strings, fragments, authorization headers, cookies, payloads and credentials at all intermediaries. Protect backups and give operators individual identities and access logs outside Flint. Coordinate policy changes and [signing key rotations](integration.md) with a readiness check on each replica. Drain before SIGTERM. Allow at least 30 seconds for shutdown.
 
-## Upgrading an existing issuer
+## Deploy the public identity contract
 
-When [changing the storage deployment](flashlight.md#changing-the-storage-deployment), verify database registration, the Hitch connection mode and the matching Keyspace grants first. Verify `FLINT_FLASHLIGHT_DATABASE` on all Flint replicas before enabling writes.
-
-Before first startup, stop old replicas and workers. Reconcile existing administrators, including suspended or deleted accounts, and verify current client files and ownership. Follow the [roster migration](admin-storage.md#upgrade-and-restore) and [client registry migration](integration.md#upgrade-from-a-file-only-registry). Use the offline initializer for the first startup. Allow time for a paginated scan of all account records before starting health checks. Keep traffic fenced throughout the census and job conversion. Preserve the resulting marker, client policy and revocation epochs in backups. Never mix old and new writers or downgrade in place.
-
-### Upgrade to v0.8.0
-
-1. From v0.7.0 preserve the database, issuer, keys, history, registrations and independent restore evidence. Review earlier version steps if needed. Stop traffic, drain writers and reconcile outstanding SMTP and RP effects with providers. Pause transport reservations and wait for live attempts before maintenance. A lost acknowledgement can cause a repeat. Take a fenced backup and checkpoint. Never run mixed writers.
-2. Provision a fresh Whistle v0.3.0 Keyspace and the four routes below. Upgrade Server and Worker together. Move SMTP delivery credentials to Worker. The RP Go import moves to `github.com/anaregdesign/flint/core/client`.
-3. Run `/flint-init` offline with the target files. It fences older markers, checks or creates the administrator census, reconciles file policy, converts old queue rows and seals HistoryV4. Review the migration audit actions `job-convert`, `job-retry` and `job-discard`. Old in-flight notifications may need a retry at the old scheduled time. A new history discards previous notifications and preserves outstanding deletion work. An interrupted scan can resume against the same target while fenced. An ambiguous completion needs inspection before proceeding.
-4. Verify both readiness probes, discovery, account and client inventories, a test signup, SMTP, RP delivery and cleanup before enabling traffic. Restart individual replicas freely with matching files. File revision changes require a new fenced initialization. Use a corrected build or an isolated reconciled restore for recovery. Never downgrade the converted database.
-
-### Upgrade to v0.7.0
-
-1. Check the [v0.6.0 prerequisites](#upgrade-to-v060) for older installations. Drain applications and all issuer writers and workers. Back up the data, configuration, keys and independent evidence of permanent allocations and security changes. Preserve the issuer, database, history, client registrations and key material. Leave the two restore variables unset on a normal upgrade.
-2. Upgrade the server and Web bundle together. Check mail capacity and [optional configuration](configuration.md#optional-features). Verify each registered service's owner and endpoints. Review any existing custom publication as users will need to accept it at their next authorization. Existing connections subscribe to lifecycle delivery on the next code exchange.
-3. Start one isolated replica. The marker advances to HistoryV3 and the client registry to registry-v3. Verify readiness, terms, sign-in, revalidation, subject continuity and the expected client inventory. Never mix versions or downgrade in place. Use a compatible corrected build or follow [restore](#backup-and-restore).
-4. Discard earlier application sessions and restart pending sign-ins. Older codes and access tokens lack the new origin binding. Existing issuer sessions keep their deadlines. Check every replica before opening traffic. Test claimed links and live external providers separately before enabling them.
-
-### Upgrade to v0.6.0
-
-Schedule downtime. The first successful bind upgrades the deployment marker. **Do not mix versions or downgrade in place.**
-
-1. Complete [earlier migrations](#upgrade-to-v051) if needed. Drain the applications, issuer and mail workers. Stop all old processes. Preserve the database and independent evidence of security changes and permanent allocations. Keep the same issuer, history, database, indexes, data key, signing keys and registrations. Leave `FLINT_PREVIOUS_HISTORY` unset for an ordinary upgrade.
-2. Provision a fresh `FLINT_METRICS_TOKEN_FILE` and switch collectors to it. Set `FLINT_SIGNUP_PAUSED`, `FLINT_SEND_LIMIT`, `FLINT_RECOVERY_RESERVE` and `FLINT_SEND_COOLDOWN` on every replica. Review [mail capacity](configuration.md#mail-admission) and any custom registration terms for the new consent and recovery rules. Upgrade the browser bundle and every participating [application](integration.md#application-sessions).
-3. Start one isolated replica. Check readiness and the [deployment marker](shared-issuer.md#upgrade-fence). Stop on any inconsistency. Use a compatible corrected build if needed. Restoring a snapshot requires [independent reconciliation and a new history](#backup-and-restore).
-4. Discard previous application sessions and restart pending OIDC requests. Old codes and UserInfo tokens are rejected. Existing Flint sessions retain their deadlines. Subjects remain stable. Legacy approvals require [new confirmation](connections.md#upgrade-from-v051), including for first-party apps. An empty list of connections after migration does not establish that the account has never signed in elsewhere.
-5. Check separate operator and collector credentials, sign-in with an existing key, reconnect, claim withdrawal and application revalidation. Start the remaining replicas with the same settings and verify each one before reopening traffic. Keep earlier applications and assets out of service.
-
-### Upgrade to v0.5.1
-
-If upgrading from before v0.5.0, review the [sign-in changes](#upgrade-to-v050) first. Deploy Flashlight Server v0.11.0 with the [existing database and indexes](flashlight.md#provision-an-issuer), then update Flint and verify readiness on each replica. From Flint v0.5.0 with Flashlight v0.10.0, keep the same Keyspace, data key, history and configuration. This SDK update preserves the wire protocol and stored records. No data migration or reinitialization is required.
-
-### Upgrade to v0.5.0
-
-1. Back up the issuer and keys. If upgrading from before v0.3.0, review the [registry migration](#upgrade-to-v030) first. Deploy the matching server and Web assets together. Start interrupted sign-ins in a fresh tab. Request a new link if enrollment was interrupted after consuming the confirmation link.
-2. Check any custom sign-in UI. Send only `{"mode":"login"}` to `POST /api/passkeys/begin`. Supplying `email`, even an empty string, returns HTTP 400. Old email-bound challenges fail at completion. On successful login, `POST /api/passkeys/finish` sets the session cookie and returns `{}`. The Web UI removes the old `flint.loginEmails` key when the sign-in page opens and local storage is accessible.
-3. Review the [registration terms](#publish-registration-terms) and [profile defaults](integration.md#profile-claims-after-registration) before opening signup. Existing accounts keep their saved preferences, including empty values. No profile backfill is required. Check the gateway’s [image policy](architecture.md#web-application-and-image) if external picture previews are in use.
-4. Verify readiness, direct sign-in and OIDC account selection. Open signup in each display language and check the published text. Existing SMTP settings remain in effect. Review the [relay rules](#change-mail-settings) before changing providers.
-
-### Upgrade to v0.3.0
-
-Back up the issuer, configuration and encryption keys. Drain older replicas before starting the new version. The first startup upgrades the OIDC registry to `registry-v2` and prevents previous OIDC readers from using the upgraded policy. Keep pinned file baselines unchanged and check [retired claims](client-administration.md#retiring-preferred_username). Clients must tolerate an absent `preferred_username`. Restart interrupted authorization flows. Verify readiness before routing traffic. Rolling back the image alone cannot reverse this migration. Follow the restore procedure with a compatible backup and a new history if rollback is necessary.
+1. For a replacement, provision a fresh database, issuer URL, history and keys. Keep the previous deployment and backups isolated. Do not run this build against a v0.8.0 or earlier database. The initializer and replicas reject previous formats. No data conversion is available. Never associate replacement accounts by email.
+2. Review registration terms in all supported languages. Explain that all connected clients can match users by public ID. Have applications register again, discard stale sessions and verify the new issuer and audience. Use independently authenticated account linking when needed.
+3. Configure the current [client file](integration.md#operator-managed-clients), [Whistle routes](#configure-whistle) and deployment settings. Run `/flint-init` offline. Only publish traffic after both readiness checks pass. Check Discovery for the single public subject type. Test self-service registration, explicit first approval, secret rotation and application revocation from separate replicas. Review issuer limits before opening registration.
+4. For subsequent file revision changes within the same format, stop writers and drain in-flight deliveries before reinitializing. The initializer checks the roster, reconciles client and signing policy and validates jobs. A [restore](#backup-and-restore) with a fresh history discards old notifications and preserves deletion work. An interrupted initialization can resume under the same target while fenced. Do not downgrade or run mixed versions.
 
 ## Account administration
 
@@ -86,7 +48,7 @@ The dashboard combines [rolling counts](admin-storage.md#bounded-discovery) from
 
 1. Open **Administration → Appearance** at `/admin/appearance`. Enter a [display name](configuration.md#display-name-validation) and choose a theme. Check the sign-in preview in any supported language. **Discard changes** restores the values you loaded.
 2. Choose **Verify and save** and verify your passkey. The issuer stores both settings together in Flashlight. All replicas use the saved settings without a restart. If another administrator saved first, reload the page, review the current settings and reapply any changes you still want.
-3. Open a fresh sign-in page to check the result. The new name also appears in new passkey registration prompts. Existing passkeys keep working. The issuer URL, RP ID, client names, accounts and pairwise subjects stay the same.
+3. Open a fresh sign-in page to check the result. The new name also appears in new passkey registration prompts. Existing passkeys keep working. The issuer URL, RP ID, client names, accounts and public subjects stay the same.
 
 ### Publish registration terms
 
@@ -184,4 +146,4 @@ Publishing an image leaves running issuers unchanged. Each installation needs it
 
 ## Before launch
 
-Confirm the final issuer, RP ID, trusted DNS, TLS, approved sectors, SMTP, service name, administrator verification procedure and client key custody. [Review the registration terms](#publish-registration-terms) for your deployment before inviting users. Set lifetimes, send limits, clock tolerances, retention and recovery objectives. Exercise the [release scenarios](external-specification.md#operations-and-release-acceptance) with the actual gateway, backup mechanism, supported browsers and physical authenticators. Qualify database failover separately. See [implementation coverage](verification.md#implementation-checks) for the local evidence and its limits.
+Confirm the final issuer, RP ID, trusted DNS, TLS, approved client owners and callbacks, SMTP, service name, administrator verification procedure and client key custody. [Review the registration terms](#publish-registration-terms) for your deployment before inviting users. Set lifetimes, send limits, clock tolerances, retention and recovery objectives. Exercise the [release scenarios](external-specification.md#operations-and-release-acceptance) with the actual gateway, backup mechanism, supported browsers and physical authenticators. Qualify database failover separately. See [implementation coverage](verification.md#implementation-checks) for the local evidence and its limits.

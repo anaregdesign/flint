@@ -2,21 +2,16 @@ package oidc
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
-
-	"github.com/anaregdesign/flint/core/identity"
 )
 
 const (
@@ -33,8 +28,7 @@ var (
 	errClients = errors.New("invalid OIDC client registry")
 )
 
-// A supplied field must be a nonempty string. In particular, invalid sector
-// evidence must never silently fall back to the default redirect host.
+// A supplied subject type must be a nonempty string.
 type optionalString string
 
 func (s *optionalString) UnmarshalJSON(raw []byte) error {
@@ -52,8 +46,7 @@ type client struct {
 	Name        string         `json:"client_name"`
 	Redirects   []string       `json:"redirect_uris"`
 	SubjectType optionalString `json:"subject_type,omitempty"`
-	SectorURI   optionalString `json:"sector_identifier_uri,omitempty"`
-	Owner       string         `json:"sector_owner"`
+	Owner       string         `json:"owner,omitempty"`
 	Scope       string         `json:"scope"`
 	Claims      []string       `json:"claims"`
 	FirstParty  bool           `json:"first_party"`
@@ -61,7 +54,7 @@ type client struct {
 	SecretHash  string         `json:"client_secret_sha256,omitempty"`
 	JWKS        keySet         `json:"jwks,omitempty"`
 	Enabled     bool           `json:"enabled"`
-	sector      string
+	selfOwner   string         // projected from the guarded approval, never supplied by file or API
 	scopes      []string
 	version     uint64
 	epoch       uint64
@@ -129,26 +122,13 @@ func readClients(path string) (clientFile, error) {
 		return f, errClients
 	}
 	seen := map[string]bool{}
-	owners := map[string]string{}
 	for _, c := range f.Clients {
-		if c == nil || !c.validFileEntry() || seen[c.ID] || owners[c.sector] != "" && owners[c.sector] != c.Owner {
+		if c == nil || !c.valid() || seen[c.ID] {
 			return f, errClients
 		}
 		seen[c.ID] = true
-		owners[c.sector] = c.Owner
 	}
 	return f, nil
-}
-
-// A Web-managed registration must keep its exact file baseline. Validate
-// effective claims, then let reconcile check the original fingerprint before
-// accepting a legacy file entry. Admin writes always use valid directly.
-func (c *client) validFileEntry() bool {
-	original := c.Claims
-	c.Claims = identity.WithoutRetiredClaim(original)
-	valid := c.valid() && (len(original) == len(c.Claims) || slices.Contains(c.scopes, "profile"))
-	c.Claims = original
-	return valid
 }
 
 func claimScope(claim string) string {
@@ -173,8 +153,11 @@ func subset(values, allowed []string) bool {
 
 func (c *client) valid() bool {
 	c.scopes = strings.Split(c.Scope, " ")
-	if !c.validOptions() || !identifier.MatchString(c.ID) || strings.TrimSpace(c.Name) == "" || !identifier.MatchString(c.Owner) ||
-		c.SubjectType != "" && c.SubjectType != "pairwise" || len(c.Redirects) == 0 ||
+	if c.selfOwner == "" && !identifier.MatchString(c.Owner) {
+		return false
+	}
+	if !c.validOptions() || !identifier.MatchString(c.ID) || strings.TrimSpace(c.Name) == "" ||
+		c.SubjectType != "" && c.SubjectType != "public" || len(c.Redirects) == 0 ||
 		!slices.Contains(c.scopes, "openid") || !subset(c.scopes, scopeNames) || !subset(c.Claims, claimNames) {
 		return false
 	}
@@ -183,22 +166,9 @@ func (c *client) valid() bool {
 			return false
 		}
 	}
-	if c.SectorURI != "" {
-		c.sector = approvedHost(string(c.SectorURI), false)
-		if c.sector == "" {
-			return false
-		}
-	}
 	for _, target := range c.Redirects {
-		host := approvedHost(target, true)
-		if host == "" {
+		if approvedHost(target, true) == "" {
 			return false
-		}
-		if c.SectorURI == "" {
-			if c.sector != "" && c.sector != host {
-				return false
-			}
-			c.sector = host
 		}
 	}
 	switch c.AuthMethod {
@@ -226,7 +196,6 @@ func (c *client) valid() bool {
 }
 
 // ClientOptions are optional for file and administrator registrations alike.
-// Keep zero values omitted to preserve existing file fingerprints.
 type ClientOptions struct {
 	ManagementURI          string   `json:"management_uri,omitempty"`
 	SupportURI             string   `json:"support_uri,omitempty"`
@@ -279,8 +248,7 @@ func (c *client) permits(scopes []string) bool {
 }
 
 // Operators register HTTPS URLs using ASCII DNS names (A-labels for IDNs).
-// Compare only canonical hosts for sector selection. The original redirect,
-// including its path, query, case and explicit port, remains byte-exact.
+// Registration retains the exact redirect, including path, query, case and port.
 func approvedHost(raw string, callback bool) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || strings.ContainsAny(raw, "#\\ \r\n\t") ||
@@ -312,41 +280,4 @@ func approvedHost(raw string, callback bool) string {
 		}
 	}
 	return host
-}
-
-// Fetch only the exact sector URI. The caller supplies a restricted dialer
-// for Web registration. Never follow redirects or merge extra URIs.
-func (c *client) checkManifest(ctx context.Context, transport http.RoundTripper) error {
-	if c.SectorURI == "" {
-		return nil
-	}
-	fetch := http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, string(c.SectorURI), nil)
-	if err != nil {
-		return errClients
-	}
-	resp, err := fetch.Do(req)
-	if err != nil {
-		return errClients
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16+1))
-	var entries []any
-	if err != nil || resp.StatusCode != http.StatusOK || len(raw) > 1<<16 || json.Unmarshal(raw, &entries) != nil {
-		return errClients
-	}
-	covered := map[string]bool{}
-	for _, value := range entries {
-		s, ok := value.(string)
-		if !ok {
-			return errClients
-		}
-		covered[s] = true
-	}
-	for _, uri := range c.Redirects {
-		if !covered[uri] {
-			return errClients
-		}
-	}
-	return nil
 }

@@ -64,7 +64,7 @@ All entries are required unless marked optional. Values in the [local fixture](.
 
 ### Optional features
 
-Omit unused variables on all replicas. Boolean switches default to false and accept only `true` or `false`. No other new settings are required on upgrade from v0.6.0.
+Omit unused variables on all replicas. Boolean switches default to false and accept only `true` or `false`.
 
 | Environment variable | Purpose |
 | --- | --- |

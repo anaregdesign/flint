@@ -348,8 +348,7 @@ func (s *Service) AdminDashboard(tx *Tx, f AdminFilter) (Dashboard, string, erro
 	})
 }
 
-// InitAdminCount runs only during offline initialization. For an old
-// database all pre-upgrade writers must be fenced during this one-time census.
+// InitAdminCount runs once offline with all writers fenced.
 // New writers require the marker before changing the roster. Racing starters
 // may publish it only once, guarded by its absence and the deployment version.
 func (s *Service) InitAdminCount(ctx context.Context) error {

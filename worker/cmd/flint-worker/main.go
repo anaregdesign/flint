@@ -66,7 +66,6 @@ func run() error {
 		return errors.New("OIDC registration or signing policy check failed")
 	}
 	cancel()
-	s.ClientIDsTx = protocol.ClientIDsTx
 	s.Events = events.New(s, protocol)
 	broker := whistle.New(worker.Whistle, c.DataKey, c.Issuer, c.History)
 	h := routes(broker.Handler(s, sender), func(ctx context.Context) bool {

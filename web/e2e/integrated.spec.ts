@@ -44,31 +44,32 @@ async function openMail(page: Page, purpose: "signup" | "recovery" | "email") {
   await expect(page).toHaveURL(`/verify-email?purpose=${purpose}`);
 }
 
-// The test process is the confidential app. Browser code never receives the
-// client secret, PKCE verifier, ID token or access token.
-const callback = "https://journal.localhost:48572/callback";
+// The test process acts as each confidential app during the OIDC exchange.
+const journal = { id: "journal", callback: "https://journal.localhost:48572/callback" };
 
-async function startAuthorization(page: Page, scope: string, prompt: string) {
+async function startAuthorization(page: Page, scope: string, prompt: string, app = journal) {
   const state = randomBytes(24).toString("base64url");
   const nonce = randomBytes(24).toString("base64url");
   const verifier = randomBytes(32).toString("base64url");
   const query = new URLSearchParams({
-    client_id: "journal", response_type: "code", redirect_uri: callback, scope, state, nonce, prompt,
+    client_id: app.id, response_type: "code", redirect_uri: app.callback, scope, state, nonce, prompt,
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
   });
   await page.goto("/authorize?" + query);
-  return { state, nonce, verifier };
+  return { state, nonce, verifier, app };
 }
 
-async function redeem(page: Page, request: APIRequestContext, flow: Awaited<ReturnType<typeof startAuthorization>>) {
+async function redeem(page: Page, request: APIRequestContext, flow: Awaited<ReturnType<typeof startAuthorization>>,
+  secret = "browser-fixture") {
+  const { id, callback } = flow.app;
   await page.waitForURL(callback + "?**");
   const params = new URL(page.url()).searchParams;
   expect(params.get("state")).toBe(flow.state);
   const code = params.get("code");
   if (!code) throw new Error("Missing authorization code");
   const response = await request.post("/token", {
-    headers: { Authorization: "Basic " + Buffer.from("journal:browser-fixture").toString("base64") },
+    headers: { Authorization: "Basic " + Buffer.from(id + ":" + secret).toString("base64") },
     form: { grant_type: "authorization_code", code, redirect_uri: callback, code_verifier: flow.verifier },
   });
   expect(response.status()).toBe(200);
@@ -79,7 +80,7 @@ async function redeem(page: Page, request: APIRequestContext, flow: Awaited<Retu
   expect(JSON.parse(Buffer.from(header, "base64url").toString())).toMatchObject({ alg: "RS256", kid: keys[0].kid });
   expect(verify("RSA-SHA256", Buffer.from(header + "." + payload), key, Buffer.from(signature, "base64url"))).toBe(true);
   const claims = JSON.parse(Buffer.from(payload, "base64url").toString());
-  expect(claims).toMatchObject({ iss: new URL(response.url()).origin, aud: "journal", nonce: flow.nonce });
+  expect(claims).toMatchObject({ iss: new URL(response.url()).origin, aud: id, nonce: flow.nonce });
   expect(claims.exp).toBeGreaterThan(Date.now() / 1000);
   expect(claims.email).toBeUndefined();
   expect(claims.sub).toBeTruthy();
@@ -359,6 +360,93 @@ test("WebAuthn, OIDC consent, account edits, recovery, SSO and logout", async ({
   expect(csp).toEqual([]);
 });
 
+test("a developer can issue and rotate credentials, sign in with a shared ID and revoke grants", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  await authenticator(page);
+  const click = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await page.goto("/signup");
+  await page.getByLabel("Email address").fill("developer-" + randomBytes(8).toString("hex") + "@example.org");
+  await click("Send confirmation link");
+  await expect(page.getByRole("heading", { name: "Check your inbox" })).toBeVisible();
+  await openMail(page, "signup");
+  await click("Confirm email");
+  await click("Create passkey");
+  await page.getByRole("link", { name: "Continue to sign in" }).click();
+  await click("Sign in with a passkey");
+  await page.getByRole("link", { name: "Developers" }).click();
+  await page.setViewportSize({ width: 320, height: 680 });
+  const callback = "https://reports.localhost:48572/callback";
+  await page.getByLabel("Client name").fill("Reports");
+  await page.getByLabel("HTTPS callback URL").fill(callback);
+  await page.getByRole("checkbox").check();
+  await click("Verify and register");
+
+  const modal = page.getByRole("dialog", { name: "Client secret" });
+  async function saveSecret() {
+    await expect(modal).toBeVisible();
+    expect(await modal.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth)).toBe(true);
+    const secret = await modal.locator("pre").innerText();
+    expect(secret.length).toBeGreaterThan(32);
+    const leaked = await page.evaluate(value => [location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)]
+      .some(entry => entry.includes(value)), secret);
+    expect(leaked).toBe(false);
+    await click("I saved the secret");
+    await expect(page.locator("pre")).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByText("Reports", { exact: true })).toBeVisible();
+    await expect(page.locator("pre")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    return secret;
+  }
+  const app = { id: await modal.locator("code").innerText(), callback };
+  const secret = await saveSecret();
+  const inventory = await page.request.get("/api/clients");
+  expect(inventory.headers()["cache-control"]).toBe("no-store");
+  expect((await inventory.text()).includes(secret)).toBe(false);
+  expect((await inventory.json()).clients).toMatchObject([{
+    client_id: app.id, client_name: "Reports", self_service: true, scopes: ["openid"], enabled: true,
+  }]);
+
+  await startAuthorization(page, "openid", "none", app);
+  await expect(page).toHaveURL(/error=consent_required/);
+  const flow = await startAuthorization(page, "openid", "login", app);
+  await expect(page.getByText(/Unverified app/)).toBeVisible();
+  await click("Sign in with a passkey");
+  await expect(page.getByRole("heading")).toContainText("Reports");
+  await expect(page.getByText(/Unverified app/)).toBeVisible();
+  await expect(page.getByText("https://reports.localhost:48572", { exact: true })).toBeVisible();
+  await expect(page.getByText(/receives the same ID/)).toBeVisible();
+  await click("Allow and continue");
+  const issued = await redeem(page, request, flow, secret);
+  expect(await (await issued.info()).json()).toEqual({ sub: issued.sub });
+
+  const other = await startAuthorization(page, "openid", "consent");
+  await click("Allow and continue");
+  const peer = await redeem(page, request, other);
+  expect(peer.sub).toBe(issued.sub);
+
+  await page.goto("/account/apps");
+  await expect(page.getByText(/Unverified app/)).toContainText("https://reports.localhost:48572");
+  await page.goto("/account/clients");
+  await click("Rotate secret");
+  await click("Verify and continue");
+  const replacement = await saveSecret();
+  expect(replacement !== secret).toBe(true);
+  expect((await issued.info()).status()).toBe(401);
+  const next = await redeem(page, request, await startAuthorization(page, "openid", "none", app), replacement);
+  expect(next.sub).toBe(issued.sub);
+  await page.goto("/account/clients");
+  await click("Revoke authorizations");
+  await click("Verify and continue");
+  await expect(page.getByRole("status")).toBeVisible();
+  expect((await next.info()).status()).toBe(401);
+  await click("Disable client");
+  await click("Verify and continue");
+  await expect(page.getByText("Disabled", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Enable client|Rotate secret/ })).toHaveCount(0);
+  expect((await peer.info()).status()).toBe(200);
+});
+
 test.describe("administrator", () => {
   test.use({ locale: "ja-JP", timezoneId: "Asia/Tokyo" });
 
@@ -430,7 +518,7 @@ test.describe("administrator", () => {
       await page.setViewportSize({ width: 320, height: 680 });
       const userPath = new URL(page.url()).pathname;
       for (const path of [userPath, "/admin", "/admin/users", "/admin/administrators", "/admin/audit",
-        "/admin/appearance", "/admin/system", "/admin/mail", "/admin/smtp", "/admin/terms", "/admin/clients", "/admin/sectors", "/admin/keys"]) {
+        "/admin/appearance", "/admin/system", "/admin/mail", "/admin/smtp", "/admin/terms", "/admin/clients", "/admin/keys"]) {
         await page.goto(path);
         await expect(page.locator("html")).toHaveAttribute("lang", "ja");
         await expect(page.locator(".admin h1")).toBeVisible();
@@ -450,7 +538,7 @@ test.describe("administrator", () => {
       await create.getByLabel("Client ID", { exact: true }).fill("notes-test");
       await create.getByLabel("Client name", { exact: true }).fill("Notes test");
       await create.getByLabel("HTTPS callback URLs, one per line").fill("https://notes.localhost:48572/callback");
-      await create.getByLabel("Sector owner").fill("notes");
+      await create.getByLabel("Owner", { exact: true }).fill("notes");
       await create.getByText("Service settings").click();
       await create.getByLabel("Support URL").fill("https://notes.localhost:48572/help");
       await create.getByLabel("Allow rotating refresh tokens").check();
@@ -486,7 +574,7 @@ test.describe("administrator", () => {
       expect((await page.getByRole("dialog").locator("pre").textContent()) !== firstSecret).toBe(true);
       await click("I saved the secret");
       await expect(page.locator("pre")).toHaveCount(0);
-      await page.goto("/admin/sectors");
+      await page.reload();
       await expect(page.getByText("Updated test", { exact: true })).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("lang", "en");
       expect(proofs).toBe(9);

@@ -1,6 +1,6 @@
 import { ClientEntry } from "~/components/administration/ClientEntry";
 import { Registration } from "~/components/administration/Registration";
-import { ClientSecret } from "~/components/administration/ClientSecret";
+import { ClientSecret } from "~/components/shared/ClientSecret";
 import { Notice } from "~/components/shared/Notice";
 import { inventory } from "~/lib/client/infrastructure/api/clients";
 import { readAdmin } from "~/lib/client/usecase/administration";

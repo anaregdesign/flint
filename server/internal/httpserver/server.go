@@ -55,6 +55,8 @@ func New(s *identity.Service, protocol Protocol, webDir, operator, collector str
 	}
 	h.registerAdmin(mux)
 	h.registerSelf(mux)
+	mux.HandleFunc("GET /api/clients", h.ownClients)
+	mux.HandleFunc("POST /api/clients", h.ownClients)
 	h.registerAccess(mux)
 	h.registerCenter(mux)
 	h.registerPlatform(mux)
@@ -153,7 +155,7 @@ func spa(mux *http.ServeMux, dir string) error {
 		w.Header().Set("Content-Security-Policy", rules)
 		_, _ = w.Write(data)
 	}
-	for _, route := range []string{"/{$}", "/login", "/signup", "/recovery", "/verify-email", "/consent", "/account", "/account/profile", "/account/passkeys", "/account/sessions", "/account/apps", "/logout", "/setup", "/admin", "/admin/users", "/admin/users/{id}", "/admin/clients", "/admin/sectors", "/admin/administrators", "/admin/audit", "/admin/system", "/admin/appearance", "/admin/mail", "/admin/smtp", "/admin/terms", "/admin/keys"} {
+	for _, route := range []string{"/{$}", "/login", "/signup", "/recovery", "/verify-email", "/consent", "/account", "/account/profile", "/account/passkeys", "/account/sessions", "/account/apps", "/account/clients", "/logout", "/setup", "/admin", "/admin/users", "/admin/users/{id}", "/admin/clients", "/admin/administrators", "/admin/audit", "/admin/system", "/admin/appearance", "/admin/mail", "/admin/smtp", "/admin/terms", "/admin/keys"} {
 		mux.HandleFunc("GET "+route, page)
 	}
 	file := func(w http.ResponseWriter, r *http.Request) {

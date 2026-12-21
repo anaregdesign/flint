@@ -18,10 +18,12 @@ test.beforeEach(async ({ page }) => {
         "/api/account": account,
         "/api/appearance": { display_name: "Anareg ID", theme: "night", version: "initial" },
         "/api/terms": { default_language: "", texts: {} },
+        "/api/clients": { issuer: origin, clients: [] },
         "/api/consents": { clients: [client] },
-        "/api/flow": { client_id: client.client_id, client_name: client.client_name },
+        "/api/flow": { client_id: client.client_id, client_name: client.client_name,
+          redirect_origin: "https://journal.example", self_service: false },
         "/api/security": { sessions: [], next: "" },
-        "/api/consent": { ...client, scopes: ["openid", "email", "profile"], email: account.email },
+        "/api/consent": { ...client, redirect_uri: "https://journal.example/finish", self_service: false, scopes: ["openid", "email", "profile"], email: account.email },
       };
       const json = fixtures[pathname];
       return route.fulfill({ status: json ? 200 : 404, json: json ?? {} });
@@ -48,7 +50,7 @@ test("sign-in, keyboard help and narrow deep links", async ({ page }, testInfo) 
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(page.getByRole("button", { name: "Help" })).toBeFocused();
   await page.setViewportSize({ width: 320, height: 650 });
-  for (const path of ["/login", "/signup", "/recovery", "/verify-email", "/account", "/account/apps",
+  for (const path of ["/login", "/signup", "/recovery", "/verify-email", "/account", "/account/apps", "/account/clients",
     "/account/profile", "/account/passkeys", "/account/sessions", "/consent?flow=f", "/logout"]) {
     await page.goto(path);
     await expect(page.locator("h1")).toBeVisible();
@@ -359,6 +361,9 @@ for (const allow of [true, false]) {
     await page.route("https://journal.example/**", (route) => route.fulfill({ body: "Back at app" }));
     await page.goto("/consent?flow=f&redirect=https://unrelated.example/");
     await expect(page.getByRole("heading")).toContainText(client.client_name);
+    await expect(page.getByText("https://journal.example", { exact: true })).toBeVisible();
+    await expect(page.getByText(/receives the same ID/)).toBeVisible();
+    await expect(page.getByText(/unrelated.example/)).toHaveCount(0);
     await expect(page.getByText("Email address")).toBeVisible();
     await expect(page.getByText(account.email)).toBeVisible();
     await page.getByRole("button", { name: allow ? "Allow and continue" : "Deny access" }).click();
@@ -948,7 +953,7 @@ test("account center accepts the displayed terms, links to service help and subm
   });
   await page.route("**/api/support", route => route.fulfill({ json: { support_url: "https://support.example/contact" } }));
   await page.route("**/api/consent?flow=f", route => route.fulfill({ json: {
-    ...client, scopes: ["openid", "email", "profile", "api", "offline_access"], email: account.email,
+    ...client, redirect_uri: "https://journal.example/finish", self_service: false, scopes: ["openid", "email", "profile", "api", "offline_access"], email: account.email,
     terms_required: true, terms_account: account.id, resource: "files",
   } }));
   await page.route(origin + "/api/consent", async route => {
@@ -1058,4 +1063,62 @@ test("terms history remains available after a reset and renders the originally a
   await expect(page.getByText("規約 v1")).toBeVisible();
   await expect(page.getByText("Other translation")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Earlier edition" })).toHaveCount(0);
+});
+
+test("developer registration preserves unsaved values across languages and rejects invalid details before reauthentication", async ({ page }, testInfo) => {
+  let proofs = 0;
+  page.on("request", request => { if (request.url().endsWith("/api/passkeys/begin")) proofs++; });
+  await page.goto("/account");
+  await page.getByRole("link", { name: "Developers" }).click();
+  await expect(page.getByText("Authorization Code + PKCE (S256)")).toBeVisible();
+  const form = page.locator("form").filter({ has: page.locator("input[name=callback]") });
+  const name = form.locator("input[name=name]");
+  const callback = form.locator("input[name=callback]");
+  await name.fill("実験用アプリ");
+  await callback.fill("https://app.example/callback");
+  await form.getByRole("checkbox").check();
+  await page.screenshot({ path: testInfo.outputPath("developers.png"), fullPage: true });
+  await page.setViewportSize({ width: 320, height: 680 });
+  for (const [lang, title] of [["ja", "開発者向けアプリ管理"], ["fr", "Applications pour développeurs"],
+    ["es", "Aplicaciones para desarrolladores"], ["en", "Applications for developers"]]) {
+    await page.locator("select[data-language]").selectOption(lang);
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(name).toHaveValue("実験用アプリ");
+    await expect(callback).toHaveValue("https://app.example/callback");
+    await fits(page);
+    if (lang === "ja") await page.screenshot({ path: testInfo.outputPath("developers-ja.png"), fullPage: true });
+  }
+  await name.fill("あ".repeat(27));
+  await form.getByRole("button").click();
+  await expect(page.getByRole("alert")).toContainText("80 UTF-8 bytes");
+  await name.fill("Example");
+  await callback.fill(origin + "/callback");
+  await form.getByRole("button").click();
+  await expect(page.getByRole("alert")).toContainText("different domain");
+  expect(proofs).toBe(0);
+});
+
+test("self-service registration limits include disabled clients and administrators cannot edit or rotate credentials", async ({ page }) => {
+  const clients = Array.from({ length: 5 }, (_, i) => ({
+    client_id: "reports-" + i, client_name: "Reports " + i, version: "1", enabled: i !== 0,
+    self_service: true, token_endpoint_auth_method: "client_secret_basic",
+    redirect_uris: ["https://reports.example/callback"], scopes: ["openid"], claims: [],
+  }));
+  await page.route("**/api/account", route => route.fulfill({ json: { ...account, admin: true } }));
+  await page.route("**/api/clients", route => route.fulfill({ json: { issuer: origin, clients } }));
+  await page.route("**/api/admin/clients", route => route.fulfill({ json: { clients, keys: [] } }));
+  await page.goto("/account/clients");
+  await expect(page.getByRole("article")).toHaveCount(5);
+  await expect(page.getByText("New client")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Rotate secret" })).toHaveCount(4);
+  await expect(page.getByRole("button", { name: "Enable client" })).toHaveCount(0);
+
+  await page.goto("/admin/clients");
+  await page.getByText("Reports 0", { exact: true }).click();
+  await page.getByText("Reports 1", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Enable client" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Disable client" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Revoke authorizations" })).toHaveCount(2);
+  await expect(page.getByRole("button", { name: "Rotate secret" })).toHaveCount(0);
+  await expect(page.getByText("Edit registration")).toHaveCount(0);
 });

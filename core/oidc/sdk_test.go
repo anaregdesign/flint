@@ -38,7 +38,7 @@ func TestGoClientLifecycle(t *testing.T) {
 	client, err := rp.New(ctx, issuer, "blog", secret, callback, issuerTransport{f.handler})
 	must(t, err)
 	start, transaction := client.Start(false)
-	redirect := location(t, f.do("GET", start, "sdk", nil))
+	redirect := f.acceptConsent(f.do("GET", start, "sdk", nil), "sdk")
 	session, err := transaction.Complete(ctx, redirect)
 	must(t, err)
 	if _, err := transaction.Complete(ctx, redirect); err == nil {

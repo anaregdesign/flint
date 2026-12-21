@@ -235,7 +235,7 @@ func TestCenterCaseAndExport(t *testing.T) {
 
 func TestCenterAcceptedEditions(t *testing.T) {
 	f := newLifecycle(t)
-	f.s.ClientIDs = func() []string { return nil }
+	f.s.ClientIDsTx = emptyPolicy
 	actor, sid := f.administrator()
 	id := f.signup(address, "ordinary")
 	user := f.login(id, "ordinary")

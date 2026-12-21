@@ -22,7 +22,7 @@ func (a *Admin) Resolve(ref string) (string, error) {
 	return row.ID, nil
 }
 
-// Map both current and retained legacy audit events before filtering, even
+// Map account references in audit events before filtering, even
 // when the account has since been deleted. Non-account targets keep their IDs.
 func (e AuditEvent) browserView() AuditEvent {
 	switch e.Actor {
@@ -113,10 +113,7 @@ func (a *Admin) Consents(id, cursor string) ([]AdminConsent, string, error) {
 		return nil, "", err
 	}
 	s := a.tx.s
-	if s.ClientIDsTx == nil {
-		return nil, "", ErrUnavailable
-	}
-	ids, err := s.ClientIDsTx(a.tx)
+	ids, err := a.tx.clientIDs()
 	if err != nil {
 		return nil, "", err
 	}

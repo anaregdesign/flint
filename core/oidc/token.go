@@ -191,7 +191,7 @@ func (srv *Server) issue(tx *identity.Tx, live registry, c *client, q url.Values
 	g := code.Grant
 	now := srv.s.Now().UTC().Truncate(time.Second)
 	if !now.Before(code.Expires) || g.History != srv.s.History || g.Issuer != srv.s.Issuer ||
-		g.Client != c.ID || code.Version != c.version || g.ClientEpoch != c.epoch || g.Sector != c.sector ||
+		g.Client != c.ID || code.Version != c.version || g.ClientEpoch != c.epoch ||
 		code.Redirect != uri || !slices.Contains(c.Redirects, uri) || code.Challenge != challenge ||
 		!c.permits(g.Scopes) || !subset(g.Claims, c.Claims) || !srv.binding(g, q) ||
 		(g.Resource != "" || slices.Contains(g.Scopes, "offline_access")) && !code.Confirmed {
@@ -260,7 +260,7 @@ func (srv *Server) issue(tx *identity.Tx, live registry, c *client, q url.Values
 }
 
 func (g grant) checkSubject(tx *identity.Tx) error {
-	sub, err := tx.Subject(g.Account, g.Sector, false)
+	sub, err := tx.Subject(g.Account, false)
 	if err != nil {
 		return err
 	}

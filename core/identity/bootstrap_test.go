@@ -21,7 +21,7 @@ func bootstrap(ctx context.Context, s *identity.Service, previous string) error 
 	if err := s.InitAdminCount(ctx); err != nil {
 		return err
 	}
-	if err := s.MigrateJobs(ctx); err != nil {
+	if err := s.ReconcileJobs(ctx); err != nil {
 		return err
 	}
 	if s.ClientIDsTx == nil {
@@ -74,9 +74,9 @@ func TestReadOnlyReplicasAndInterruptedInitialization(t *testing.T) {
 	check(init.InitAdminCount(ctx))
 	init.ClientIDsTx = emptyPolicy
 	if init.FinishBootstrap(ctx) == nil {
-		t.Fatal("published before migrating jobs")
+		t.Fatal("published before checking jobs")
 	}
-	check(init.MigrateJobs(ctx))
+	check(init.ReconcileJobs(ctx))
 	init.ClientIDsTx = nil
 	if init.FinishBootstrap(ctx) == nil {
 		t.Fatal("published without verifying policy")
@@ -92,7 +92,7 @@ func TestReadOnlyReplicasAndInterruptedInitialization(t *testing.T) {
 	peer := service()
 	check(peer.OpenReplica(ctx))
 	check(peer.Ready(ctx))
-	if peer.InitAdminCount(ctx) == nil || peer.MigrateJobs(ctx) == nil || peer.BeginBootstrap(ctx, "") == nil || writes != db.writes {
+	if peer.InitAdminCount(ctx) == nil || peer.ReconcileJobs(ctx) == nil || peer.BeginBootstrap(ctx, "") == nil || writes != db.writes {
 		t.Fatal("a serving process performed offline changes")
 	}
 	stale := peer.Begin(ctx)
