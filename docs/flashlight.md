@@ -69,11 +69,11 @@ Stop writers before changing storage versions. [Hitch Store v0.17.0 beta](https:
 
 Verify the target and its existing records before admitting traffic. Selecting a different database does not migrate data. Follow the [restore procedure](operations.md#backup-and-restore) for a restored copy.
 
-## Upgrade for administration
+## Administrator inventory
 
 Retain this catalog. Account, session and mail discovery use `List` with an empty field mask. Audit discovery uses the existing synchronous index. Flint fetches and decrypts only candidates for the selected view. A filtered page may have no results and still have a continuation. See the [bounded read and upgrade contract](admin-storage.md).
 
-Fence legacy writers and reconcile the administrator roster before starting the upgraded issuer. During offline initialization, `/flint-init` counts preexisting administrators in pages before creating the durable `admin-state` guard. A suspended administrator closes setup. A missing or interrupted census cannot open the service. Never erase this marker to repeat setup.
+Fence all writers during offline initialization. During offline initialization, `/flint-init` counts preexisting administrators in pages before creating the durable `admin-state` guard. A suspended administrator closes setup. A missing or interrupted census cannot open the service. Never erase this marker to repeat setup.
 
 ## Data and recovery
 

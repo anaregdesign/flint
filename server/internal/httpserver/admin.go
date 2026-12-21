@@ -20,8 +20,10 @@ import (
 // The OIDC service uses the caller's authorized Tx. In particular, no secret
 // or updated registration can escape before proof, policy and audit commit.
 type clientManager interface {
+	OwnClients(*identity.Tx, string) ([]oidc.ClientView, error)
+	OwnClient(*identity.Tx, string, oidc.OwnClientCommand) (oidc.ClientResult, error)
 	AdminClients(*identity.Tx) (oidc.ClientOverview, error)
-	AdminClient(context.Context, *identity.Tx, oidc.ClientCommand) (oidc.ClientResult, error)
+	AdminClient(*identity.Tx, oidc.ClientCommand) (oidc.ClientResult, error)
 }
 type adminRead struct {
 	View, Account, Email, Status, Actor, Target, Action, Cursor string
@@ -194,7 +196,7 @@ func (h *server) admin(w http.ResponseWriter, r *http.Request) {
 		case clients && h.clients == nil:
 			err = identity.ErrUnavailable
 		case clients && write:
-			result, err = h.clients.AdminClient(ctx, tx, client)
+			result, err = h.clients.AdminClient(tx, client)
 			if err == nil {
 				target = client.ClientID
 				err = tx.Audit(actor, target, action)

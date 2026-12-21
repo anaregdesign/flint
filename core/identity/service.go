@@ -22,14 +22,14 @@ type Service struct {
 	SendCooldown               time.Duration
 	DefaultSMTP                SMTPTransport
 	ClientIDsTx                func(*Tx) ([]string, error)
+	DisableOwnedClientsTx      func(*Tx, string) error
 	OnDelivery                 func(success bool)
 	OnLogin                    func(success bool)
 	OnLimited                  func()
 
 	PrivacyKey                                                       []byte
 	bound                                                            time.Time
-	initializing, migrated                                           bool
-	ClientIDs                                                        func() []string
+	initializing, jobsChecked                                        bool
 	Store                                                            Store
 	Issuer, History, DefaultDisplayName                              string
 	Now                                                              func() time.Time
@@ -66,17 +66,35 @@ type Session struct {
 	Idle, Lifetime         time.Duration
 }
 
-func (s *Service) Account(tx *Tx, id string, epoch uint64) (*Account, error) {
+func (tx *Tx) activeAccount(id string) (*Account, error) {
 	var a Account
 	ok, err := tx.Get(Key("account", id), &a)
 	if err != nil {
 		return nil, err
 	}
-	if !ok || id == "" || a.ID != id || a.Status != "active" || a.Epoch != epoch {
+	if !ok || id == "" || a.ID != id || a.Status != "active" {
 		return nil, ErrUnauthorized
 	}
 	return &a, nil
 }
+
+// RequireActiveAccount guards the registration owner on an administrative re-enable.
+func (tx *Tx) RequireActiveAccount(id string) error {
+	_, err := tx.activeAccount(id)
+	return err
+}
+
+func (s *Service) Account(tx *Tx, id string, epoch uint64) (*Account, error) {
+	a, err := tx.activeAccount(id)
+	if err != nil {
+		return nil, err
+	}
+	if a.Epoch != epoch {
+		return nil, ErrUnauthorized
+	}
+	return a, nil
+}
+
 func (s *Service) Session(tx *Tx, raw string) (*Session, *Account, error) {
 	if raw == "" {
 		return nil, nil, ErrUnauthorized

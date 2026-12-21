@@ -131,6 +131,16 @@ func (s *Service) changeStatus(tx *Tx, a *Account, action string) error {
 	default:
 		return ErrInvalid
 	}
+	// A concurrent registration must either be included in this closure
+	// or lose its account guard. Reinstatement never reopens an application.
+	if action == "suspend" || action == "delete" {
+		if s.DisableOwnedClientsTx == nil {
+			return ErrUnavailable
+		}
+		if err := s.DisableOwnedClientsTx(tx, before.ID); err != nil {
+			return err
+		}
+	}
 	if err := updateRoster(tx, before, *a); err != nil {
 		return err
 	}

@@ -58,7 +58,7 @@ pathlib.Path('clients.json').write_text(json.dumps({'revision':1,'clients':[{
     'client_id':'blog','client_name':'Local blog','redirect_uris':['https://blog.localhost:8444/callback'],
     'scope':'openid email profile','claims':['email','email_verified','nickname'],
     'client_secret_sha256':secret_hash,'token_endpoint_auth_method':'client_secret_basic',
-    'sector_owner':'local','enabled':True}]}))
+    'owner':'local','enabled':True}]}))
 pathlib.Path('signing-keys.json').write_text(json.dumps({'revision':1,'active_kid':'local',
     'keys':[{'kid':'local','pem':(tmp/'sign.pem').read_text()}]}))
 PY

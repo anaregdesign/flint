@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/anaregdesign/flint/core/identity"
-	"github.com/anaregdesign/flint/core/outbound"
 )
 
 // Exercise administration and the protocol on independent replicas. The
@@ -27,7 +25,7 @@ func (f *fixture) admin() *Server {
 func (f *fixture) change(s *Server, cmd ClientCommand) ClientResult {
 	f.t.Helper()
 	tx := f.s.Begin(f.t.Context())
-	result, err := s.AdminClient(f.t.Context(), tx, cmd)
+	result, err := s.AdminClient(tx, cmd)
 	must(f.t, err)
 	must(f.t, tx.Commit())
 	return result
@@ -35,7 +33,7 @@ func (f *fixture) change(s *Server, cmd ClientCommand) ClientResult {
 
 func (f *fixture) reject(s *Server, cmd ClientCommand, want error) {
 	f.t.Helper()
-	result, err := s.AdminClient(f.t.Context(), f.s.Begin(f.t.Context()), cmd)
+	result, err := s.AdminClient(f.s.Begin(f.t.Context()), cmd)
 	if !errors.Is(err, want) || result.ClientSecret != "" || result.Client.ClientID != "" {
 		f.t.Fatalf("action %q returned %v, expected %v and no client data", cmd.Action, err, want)
 	}
@@ -52,7 +50,7 @@ func (f *fixture) inventory(s *Server) ClientOverview {
 
 func registration() *ClientRegistration {
 	return &ClientRegistration{
-		Approved: true, ClientName: "Reader", SectorOwner: "team", RedirectURIs: []string{"https://group.example/reader"},
+		Approved: true, ClientName: "Reader", Owner: "team", RedirectURIs: []string{"https://group.example/reader"},
 		Scopes: []string{"openid", "email", "profile"}, Claims: []string{"nickname"}, FirstParty: true, TokenEndpointAuthMethod: secretBasic,
 	}
 }
@@ -74,7 +72,7 @@ func TestLiveSecretAndOptimisticVersion(t *testing.T) {
 	r := registration()
 	create := ClientCommand{Action: "create", ClientID: "reader", Registration: r}
 	first := f.change(s, create)
-	if first.Client.Version != "1" || !first.Client.Enabled || len(first.ClientSecret) != 43 || first.Client.Sector != "group.example" {
+	if first.Client.Version != "1" || !first.Client.Enabled || len(first.ClientSecret) != 43 || first.Client.Owner != "team" || first.Client.SelfService {
 		t.Fatal("unexpected initial registration")
 	}
 	f.reject(s, create, identity.ErrConflict)
@@ -93,7 +91,7 @@ func TestLiveSecretAndOptimisticVersion(t *testing.T) {
 	pending := code()
 	rotate := ClientCommand{Action: "rotate", ClientID: "reader", Version: first.Client.Version}
 	loser := f.s.Begin(t.Context())
-	_, err := s.AdminClient(t.Context(), loser, rotate)
+	_, err := s.AdminClient(loser, rotate)
 	must(t, err)
 	second := f.change(s, rotate)
 	if second.ClientSecret == "" || second.ClientSecret == first.ClientSecret || second.Client.Version != "2" || !errors.Is(loser.Commit(), identity.ErrConflict) {
@@ -180,7 +178,7 @@ func TestClientEpochAndSubjectContinuity(t *testing.T) {
 	data(t, f.info(fresh), 401)
 	data(t, f.info(other), 200)
 	if data(t, f.info(issue("blog")), 200)["sub"] != sub {
-		t.Fatal("client administration changed the pairwise subject")
+		t.Fatal("client administration changed the public subject")
 	}
 }
 
@@ -191,7 +189,7 @@ func TestWebManagedFileFence(t *testing.T) {
 	f.change(s, ClientCommand{Action: "create", ClientID: "reader", Registration: registration()})
 	f.change(s, ClientCommand{Action: "disable", ClientID: "reader", Version: "1"})
 	stale := f.s.Begin(t.Context())
-	_, err := s.AdminClient(t.Context(), stale, ClientCommand{Action: "enable", ClientID: "reader", Version: "2"})
+	_, err := s.AdminClient(stale, ClientCommand{Action: "enable", ClientID: "reader", Version: "2"})
 	must(t, err)
 	f.doc.Revision++
 	f.doc.Clients[2].Name = "Revised partner"
@@ -250,68 +248,35 @@ func TestFileDisablementSurvivesReenable(t *testing.T) {
 		data(t, f.info(raw), 401)
 	}
 	if data(t, f.info(issue()), 200)["sub"] != sub {
-		t.Fatal("file re-enablement changed the pairwise subject")
+		t.Fatal("file re-enablement changed the public subject")
 	}
 }
 
-func TestUpgradeFileOnlyPolicy(t *testing.T) {
+func TestRejectPreviousRegistryFormat(t *testing.T) {
 	f := setup(t)
-	issue := func(id string) string {
-		return data(t, f.redeem(id, f.code(id, "openid"), verifier, ""), 200)["access_token"].(string)
-	}
-	changed, disabled, continuous := issue("blog"), issue("partner"), issue("social")
-	sub := data(t, f.info(changed), 200)["sub"]
-	f.doc.Revision++
-	f.doc.Clients[0].Name = "Revised"
-	f.doc.Clients[2].Enabled = false
-	f.handler = f.open()
-
-	// Keep the current grant format while testing a registry migration.
-	// Recreate a pre-administration policy with an untagged fingerprint
-	// and no stored client epochs. The old reader only checked policyID.
 	tx := f.s.Begin(t.Context())
-	var legacy policy
-	_, err := tx.Get(policyKey, &legacy)
+	var p policy
+	_, err := tx.Get(policyKey, &p)
 	must(t, err)
-	legacy.ClientsHash = strings.TrimPrefix(legacy.ClientsHash, registryFormat)
-	row := legacy.Clients["partner"]
-	row.Epoch = 0
-	legacy.Clients["partner"] = row
-	must(t, tx.Put(policyKey, legacy, time.Time{}))
+	p.ClientsHash = "registry-v3:" + fingerprint(f.doc)
+	must(t, tx.Put(policyKey, p, time.Time{}))
 	must(t, tx.Commit())
-	f.doc.Clients[0].Name = "Unapproved"
-	writeJSON(t, f.clients, f.doc)
-	if _, err = New(f.s, f.clients, f.keys); !errors.Is(err, errPolicy) {
-		t.Fatalf("migration bypassed file identity check: %v", err)
-	}
-	f.doc.Clients[0].Name = "Revised"
-	f.handler = f.open()
-	stale := &Server{s: f.s, policy: legacy.policyID}
-	if !errors.Is(stale.Ready(t.Context()), errPolicy) {
-		t.Fatal("legacy policy fingerprint still accepted")
-	}
-	data(t, f.info(changed), 401)
-	data(t, f.info(continuous), 200)
-	fresh := issue("blog")
 	f.doc.Revision++
-	f.doc.Clients[2].Enabled = true
-	f.handler = f.open()
-	data(t, f.info(disabled), 401)
-	if data(t, f.info(fresh), 200)["sub"] != sub {
-		t.Fatal("upgrade changed the pairwise subject")
+	writeJSON(t, f.clients, f.doc)
+	if _, err := New(f.s, f.clients, f.keys); !errors.Is(err, errPolicy) {
+		t.Fatalf("previous registry was accepted: %v", err)
 	}
 }
 
-func TestSectorApprovalAndAuthTransitions(t *testing.T) {
+func TestOperatorApprovalAndAuthTransitions(t *testing.T) {
 	f := setup(t)
 	s := f.admin()
 	r := registration()
 	cmd := ClientCommand{Action: "create", ClientID: "reader", Registration: r}
 	for _, mutate := range []func(*ClientRegistration){
 		func(r *ClientRegistration) { r.Approved = false },
-		func(r *ClientRegistration) { r.SectorOwner = "other" },
+		func(r *ClientRegistration) { r.Owner = "" },
 		func(r *ClientRegistration) { r.RedirectURIs = []string{"http://group.example"} },
-		func(r *ClientRegistration) { r.SectorIdentifierURI = "https://127.0.0.1/manifest" },
 		func(r *ClientRegistration) { r.Scopes = []string{"openid"} },
 		func(r *ClientRegistration) { r.Scopes = []string{"openid email profile"} },
 		func(r *ClientRegistration) { r.Claims = []string{"preferred_username"} },
@@ -334,12 +299,12 @@ func TestSectorApprovalAndAuthTransitions(t *testing.T) {
 		}
 	}
 	f.change(s, ClientCommand{Action: "disable", ClientID: "partner", Version: "1"})
-	r.RedirectURIs = []string{"https://other.example/reader"}
-	f.reject(s, cmd, identity.ErrInvalid)
+	r.RedirectURIs = []string{"https://other.example/reader", "https://group.example/reader"}
+	f.change(s, cmd)
 	cmd.Action, cmd.ClientID, cmd.Version = "edit", "blog", "1"
-	r.SectorOwner = "other"
+	r.Owner = "other"
 	f.reject(s, cmd, identity.ErrInvalid)
-	r.SectorOwner, r.RedirectURIs = "team", f.doc.Clients[0].Redirects
+	r.Owner, r.RedirectURIs = "team", f.doc.Clients[0].Redirects
 	r.TokenEndpointAuthMethod = privateJWT
 	r.JWKS = &keySet{Keys: []jwk{public("reader", &f.clientKey.PublicKey)}}
 	switched := f.change(s, cmd)
@@ -364,91 +329,11 @@ func TestSectorApprovalAndAuthTransitions(t *testing.T) {
 	data(t, f.exchangeBasic(basic.Client, basic.ClientSecret, code), 200)
 }
 
-func TestManifestAddressBoundaryAndCounterLimits(t *testing.T) {
-	for _, s := range []string{"127.0.0.1", "10.0.0.1", "100.64.0.1", "192.168.1.1", "169.254.169.254", "::ffff:127.0.0.1", "::1", "fd00::1", "2002::1", "2001:db8::1", "64:ff9b::a00:1"} {
-		if outbound.Public(netip.MustParseAddr(s)) {
-			t.Fatalf("non-public endpoint %s accepted", s)
-		}
-	}
-	for _, s := range []string{"8.8.8.8", "2606:4700:4700::1111"} {
-		if !outbound.Public(netip.MustParseAddr(s)) {
-			t.Fatalf("public endpoint %s rejected", s)
-		}
-	}
+func TestCounterLimits(t *testing.T) {
 	for _, a := range []approval{{Version: ^uint64(0)}, {Epoch: ^uint64(0)}} {
 		before := a
 		if a.advance(true) || a != before {
 			t.Fatal("counter overflow must fail atomically")
 		}
-	}
-}
-
-func TestRetireUsernameFromRegistryAndGrants(t *testing.T) {
-	f := setup(t)
-	f.change(f.admin(), ClientCommand{Action: "create", ClientID: "reader", Registration: registration()})
-	q := f.params("blog")
-	q.Set("scope", "openid profile")
-	access := data(t, f.redeem("blog", f.approveCode(q), verifier, ""), 200)["access_token"].(string)
-	pending := f.code("blog", "openid profile")
-
-	// Reconstruct a v1 registry containing the old claim in both a pinned
-	// file entry and a Web-managed registration, keeping a current-format grant.
-	tx := f.s.Begin(t.Context())
-	var p policy
-	_, err := tx.Get(policyKey, &p)
-	must(t, err)
-	p.Clients["reader"].Managed.Claims = []string{"preferred_username", "nickname"}
-	f.doc.Clients[0].Claims = append(f.doc.Clients[0].Claims, "preferred_username")
-	p.ClientsHash = "registry-v1:" + fingerprint(f.doc)
-	blog := p.Clients["blog"]
-	baseline := *f.doc.Clients[0]
-	baseline.Enabled = false
-	blog.Hash = fingerprint(baseline)
-	p.Clients["blog"] = blog
-	must(t, tx.Put(policyKey, p, time.Time{}))
-	key := identity.Key("token", access)
-	var token tokenRecord
-	_, err = tx.Get(key, &token)
-	must(t, err)
-	token.Grant.Claims = append(token.Grant.Claims, "preferred_username")
-	must(t, tx.Put(key, token, token.Expires))
-	profile := identity.Key("profile", "a")
-	_, err = tx.Get(profile, nil)
-	must(t, err)
-	must(t, tx.Put(profile, map[string]string{"nickname": "Test", "preferred_username": "old"}, time.Time{}))
-	connection, err := tx.Connection("a", "blog")
-	must(t, err)
-	connection.Claims = append(connection.Claims, "preferred_username")
-	must(t, tx.Put(identity.Key("consent", "a", "blog"), connection, time.Time{}))
-	must(t, tx.Create(identity.Key("consent", "a", "reader"), []string{"preferred_username"}, time.Time{}))
-	must(t, tx.Commit())
-
-	f.handler = f.open()
-	stale := &Server{s: f.s, policy: p.policyID}
-	if !errors.Is(stale.Ready(t.Context()), errPolicy) {
-		t.Fatal("old replica still authorized")
-	}
-	inventory := f.inventory(f.admin()) // reopening must not advance versions again
-	for _, c := range inventory.Clients {
-		if slices.Contains(c.Claims, "preferred_username") || (c.ClientID == "blog" || c.ClientID == "reader") && c.Version != "2" {
-			t.Fatal("registration was not migrated exactly once", c.ClientID)
-		}
-	}
-	for _, path := range []string{"/.well-known/openid-configuration", "/api/consents"} {
-		w := f.do("GET", path, "first", nil)
-		if w.Code != 200 || strings.Contains(w.Body.String(), "preferred_username") || strings.Contains(w.Body.String(), "reader") {
-			t.Fatal("unexpected discovery or consent response", w.Body)
-		}
-	}
-	data(t, f.redeem("blog", pending, verifier, ""), 400)
-	info := data(t, f.info(access), 200)
-	if info["nickname"] != "Test" || info["preferred_username"] != nil {
-		t.Fatal("unexpected legacy token disclosure")
-	}
-	f.doc.Revision++
-	f.doc.Clients[1].Claims = []string{"preferred_username"}
-	writeJSON(t, f.clients, f.doc)
-	if _, err := New(f.s, f.clients, f.keys); !errors.Is(err, errClients) {
-		t.Fatalf("new retired claim in file was accepted: %v", err)
 	}
 }

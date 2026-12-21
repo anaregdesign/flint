@@ -10,11 +10,11 @@ import (
 	"github.com/anaregdesign/flint/core/identity"
 )
 
-// An API is identified by one confidential registration. Its audience
-// cannot learn the subject allocated for an unrelated sector.
+// Only operator registrations with the same verified owner may share an
+// API grant. A self-service registration cannot act as either endpoint.
 func (c *client) canTarget(api *client) bool {
 	return api != nil && api.ID == c.ResourceClientID && api.Enabled && api.AuthMethod != publicNative &&
-		api.sector == c.sector && api.Owner == c.Owner
+		c.selfOwner == "" && api.selfOwner == "" && c.Owner != "" && api.Owner == c.Owner
 }
 
 func (srv *Server) resourceURI(id string) string { return srv.s.Issuer + "/resources/" + id }
@@ -29,7 +29,7 @@ func (srv *Server) binding(g grant, q url.Values) bool {
 // ceiling. Ordinary issuer session expiry and local sign-out are independent.
 func (srv *Server) checkSession(tx *identity.Tx, live registry, g grant) error {
 	c := live[g.Client]
-	if c == nil || !c.Enabled || c.epoch != g.ClientEpoch || c.sector != g.Sector ||
+	if c == nil || !c.Enabled || c.epoch != g.ClientEpoch ||
 		g.Session == "" || !srv.s.Now().Before(g.Deadline) || g.Issuer != srv.s.Issuer || g.History != srv.s.History ||
 		!slices.Contains(c.scopes, "openid") || !slices.Contains(g.Scopes, "openid") ||
 		(g.Resource != "") != slices.Contains(g.Scopes, "api") ||

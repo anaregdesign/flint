@@ -29,12 +29,13 @@ type policyID struct {
 type approval struct {
 	// Hash and Enabled pin the original file entry. A Web-created client
 	// has no source file row. Live edits never overwrite the baseline.
-	Owner, Sector, Hash string
-	Enabled             bool
-	Public              bool
-	Version             uint64
-	Epoch               uint64
-	Managed             *client `json:",omitempty"`
+	Owner, Hash string
+	SelfOwner   string `json:",omitempty"` // immutable internal account ID for self-service only
+	Enabled     bool
+	Public      bool
+	Version     uint64
+	Epoch       uint64
+	Managed     *client `json:",omitempty"`
 }
 
 type publishedKey struct {
@@ -54,8 +55,8 @@ type policy struct {
 
 const policyKey = "oidc-policy"
 
-// Fence older replicas that cannot enforce audience, family or logout.
-const registryFormat = "registry-v3:"
+// Never reinterpret an older registration or subject assignment.
+const registryFormat = "registry-v4:"
 
 var errPolicy = errors.New("stale or inconsistent OIDC policy")
 
@@ -114,13 +115,12 @@ func New(s *identity.Service, clientsFile, keysFile string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	srv.filterClaims()
-	s.ClientIDsTx = srv.ClientIDsTx
+	srv.bindRegistry()
 	return srv, nil
 }
 
 // OpenReplica verifies the published policy and signing ring without
-// reconciling, fetching manifests, or extending key lifetimes.
+// reconciling or extending key lifetimes.
 func OpenReplica(ctx context.Context, s *identity.Service, clientsFile, keysFile string) (*Server, error) {
 	if err := s.Ready(ctx); err != nil {
 		return nil, err
@@ -129,7 +129,6 @@ func OpenReplica(ctx context.Context, s *identity.Service, clientsFile, keysFile
 	if err != nil {
 		return nil, err
 	}
-	srv.filterClaims()
 	tx := s.Begin(ctx)
 	p, _, err := srv.current(tx)
 	if err != nil {
@@ -154,49 +153,13 @@ func OpenReplica(ctx context.Context, s *identity.Service, clientsFile, keysFile
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	srv.bindRegistry()
 	return srv, nil
 }
 
-func (srv *Server) filterClaims() {
-	for _, c := range srv.clients {
-		c.Claims = identity.WithoutRetiredClaim(c.Claims)
-	}
-}
-
-// The old file-only policy recorded the file revision of each last change,
-// with no disablement history. Only an enabled revision-one registration is
-// known to have been uninterrupted. Preserve the subject in every case.
-func (p *policy) upgrade(tx *identity.Tx, files map[string]*client) error {
-	raw, managed := strings.CutPrefix(p.ClientsHash, "registry-v1:")
-	if !managed {
-		raw, managed = strings.CutPrefix(p.ClientsHash, "registry-v2:")
-	}
-	if hash, ok := decoded(raw); !ok || len(hash) != 32 {
-		return errPolicy
-	}
-	for id, row := range p.Clients {
-		if !managed && (row.Managed != nil || row.Epoch != 0 || row.Version == 0 || row.Version > p.ClientRevision) {
-			return errPolicy
-		}
-		revoke := !managed && (!row.Enabled || row.Version > 1)
-		source := row.Managed
-		if source == nil {
-			source = files[id]
-		}
-		// Invalidate pending flows and codes that may request the old claim.
-		// Existing tokens still pass through the current UserInfo allowlist.
-		if revoke || source != nil && slices.Contains(source.Claims, identity.RetiredUsername) {
-			if row.Managed != nil {
-				row.Managed.Claims = identity.WithoutRetiredClaim(row.Managed.Claims)
-			}
-			if !row.advance(revoke) {
-				return errPolicy
-			}
-			p.Clients[id] = row
-		}
-	}
-	p.ClientsHash = registryFormat + raw
-	return tx.Audit("operator", policyKey, "client-registration")
+func (srv *Server) bindRegistry() {
+	srv.s.ClientIDsTx = srv.ClientIDsTx
+	srv.s.DisableOwnedClientsTx = srv.disableOwnedClients
 }
 
 func (srv *Server) reconcile(ctx context.Context) error {
@@ -207,28 +170,16 @@ func (srv *Server) reconcile(ctx context.Context) error {
 		return err
 	}
 	id := srv.policy
-	upgrade := found && !strings.HasPrefix(p.ClientsHash, registryFormat)
-	if upgrade {
-		if err := p.upgrade(tx, srv.clients); err != nil {
-			return err
-		}
-	}
 	if !found {
 		p.Clients = map[string]approval{}
 		p.Keys = map[string]publishedKey{}
-	} else if p.Issuer != id.Issuer || id.ClientRevision < p.ClientRevision || id.KeyRevision < p.KeyRevision ||
+	} else if !strings.HasPrefix(p.ClientsHash, registryFormat) || p.Issuer != id.Issuer || id.ClientRevision < p.ClientRevision || id.KeyRevision < p.KeyRevision ||
 		id.ClientRevision == p.ClientRevision && id.ClientsHash != p.ClientsHash ||
 		id.KeyRevision == p.KeyRevision && id.KeysHash != p.KeysHash || p.Keys == nil || p.Clients == nil {
 		return errPolicy
 	}
-	// Every client remains present after disablement. The ownership label
-	// is the operator's attestation of continuous administrative control.
-	owners := map[string]string{}
+	// Account-owned clients and Web-created operator clients have no file row.
 	for name, old := range p.Clients {
-		if owners[old.Sector] != "" && owners[old.Sector] != old.Owner {
-			return errPolicy
-		}
-		owners[old.Sector] = old.Owner
 		c := srv.clients[name]
 		if old.Hash == "" {
 			if c != nil || old.Managed == nil {
@@ -236,14 +187,11 @@ func (srv *Server) reconcile(ctx context.Context) error {
 			}
 			continue
 		}
-		if c == nil || c.sector != old.Sector || c.Owner != old.Owner {
+		if c == nil || c.Owner != old.Owner || old.SelfOwner != "" {
 			return errPolicy
 		}
 	}
 	for name, c := range srv.clients {
-		if owners[c.sector] != "" && owners[c.sector] != c.Owner {
-			return errPolicy
-		}
 		old, exists := p.Clients[name]
 		content := *c
 		content.Enabled = false
@@ -251,21 +199,13 @@ func (srv *Server) reconcile(ctx context.Context) error {
 		if exists && old.Enabled == c.Enabled && old.Hash == hash {
 			continue
 		}
-		if slices.Contains(c.Claims, identity.RetiredUsername) {
-			return errClients
-		}
 		if old.Managed != nil || exists && (old.Public != (c.AuthMethod == publicNative) || old.Enabled != c.Enabled && old.Hash != hash) {
 			return errPolicy
-		}
-		if !exists || old.Hash != hash || c.Enabled {
-			if err := c.checkManifest(ctx, nil); err != nil {
-				return err
-			}
 		}
 		if !old.advance(exists && old.Enabled && !c.Enabled) {
 			return errPolicy
 		}
-		old.Owner, old.Sector, old.Hash, old.Enabled = c.Owner, c.sector, hash, c.Enabled
+		old.Owner, old.Hash, old.Enabled = c.Owner, hash, c.Enabled
 		old.Public = c.AuthMethod == publicNative
 		p.Clients[name] = old
 		if err := tx.Audit("operator", name, "client-registration"); err != nil {
@@ -277,7 +217,7 @@ func (srv *Server) reconcile(ctx context.Context) error {
 			continue
 		}
 		target := p.Clients[c.ResourceClientID]
-		if target.Public || target.Sector != c.sector || target.Owner != c.Owner {
+		if target.Public || target.SelfOwner != "" || target.Owner != c.Owner {
 			return errPolicy
 		}
 	}
@@ -289,7 +229,7 @@ func (srv *Server) reconcile(ctx context.Context) error {
 			return err
 		}
 	}
-	if upgrade || p.policyID != id || p.MaxTTL < srv.s.IDTokenTTL {
+	if p.policyID != id || p.MaxTTL < srv.s.IDTokenTTL {
 		p.policyID = id
 		p.MaxTTL = max(p.MaxTTL, srv.s.IDTokenTTL)
 		if err := tx.Put(policyKey, p, time.Time{}); err != nil {
@@ -361,10 +301,16 @@ func (srv *Server) current(tx *identity.Tx) (*policy, registry, error) {
 		source := row.Managed
 		if source == nil {
 			source = srv.clients[id]
-		} else if !source.valid() {
-			return nil, nil, errPolicy
+			if row.SelfOwner != "" || row.Hash == "" {
+				return nil, nil, errPolicy
+			}
+		} else {
+			source.selfOwner = row.SelfOwner
+			if !source.valid() || row.SelfOwner != "" && (row.Hash != "" || !srv.validOwned(source)) {
+				return nil, nil, errPolicy
+			}
 		}
-		if source == nil || source.ID != id || source.sector != row.Sector || source.Owner != row.Owner || row.Version == 0 || (source.AuthMethod == publicNative) != row.Public {
+		if source == nil || source.ID != id || source.Owner != row.Owner || row.Version == 0 || (source.AuthMethod == publicNative) != row.Public {
 			return nil, nil, errPolicy
 		}
 		c := *source
@@ -456,7 +402,7 @@ func (srv *Server) discovery(w http.ResponseWriter, r *http.Request) {
 		"end_session_endpoint":                          i + "/end_session", "backchannel_logout_supported": true,
 		"backchannel_logout_session_supported": false,
 		"response_types_supported":             []string{"code"}, "response_modes_supported": []string{"query"},
-		"grant_types_supported": []string{"authorization_code", "refresh_token"}, "subject_types_supported": []string{"pairwise"},
+		"grant_types_supported": []string{"authorization_code", "refresh_token"}, "subject_types_supported": []string{"public"},
 		"code_challenge_methods_supported":                 []string{"S256"},
 		"id_token_signing_alg_values_supported":            []string{"RS256"},
 		"token_endpoint_auth_methods_supported":            []string{privateJWT, secretBasic, publicNative},

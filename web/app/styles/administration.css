@@ -123,7 +123,6 @@
 }
 .admin-metrics a:focus-visible { outline-offset: -4px; }
 .admin-metrics span { text-wrap: balance; }
-.admin dialog form[method=dialog] { float: none; }
 .admin-metrics strong {
   font-size: 2.65rem;
   font-weight: 580;
@@ -151,14 +150,6 @@
 .admin summary::marker { color: var(--accent); }
 .admin summary small { margin-left: .8rem; }
 .admin details[open] { padding-bottom: 1.5rem; }
-.admin pre {
-  margin: .35rem 0;
-  background: var(--panel);
-  padding: .75rem;
-  font-size: .88rem;
-  border-radius: .55rem;
-  white-space: pre-wrap;
-}
 @media (width < 68rem) {
   .admin-body { grid-template-columns: 12rem minmax(0, 1fr); gap: 1.8rem; }
   .admin nav a, .admin aside strong { padding-inline: .6rem; }

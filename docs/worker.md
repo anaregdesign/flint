@@ -24,8 +24,8 @@ Stopping all Workers must leave expiry, deletion and revocation effective.
 Run the no-argument initializer offline with writers fenced. Check the issuer,
 history reservation and any required restore evidence. Transition the
 deployment to initializing under its observed version before changing the
-roster, registry or job format. Complete the census if absent, reconcile the
-OIDC policy, then convert the queue. Only the same initialization may seal
+roster, registry or queue. Complete the census if absent, reconcile the
+OIDC policy, then validate the current queue and reconcile restored jobs. Reject jobs without a valid generation and history. Only the same initialization may seal
 the ready marker. An interruption must leave the issuer closed. Resume
 under the same target with traffic still fenced. For a restore, invalidate
 prior ephemeral authority and notifications, reconcile outstanding deletion

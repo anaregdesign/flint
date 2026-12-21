@@ -183,7 +183,7 @@ func (a *Admin) ReviewDeletion(change CaseChange) (*DeletionCase, error) {
 		if _, ok := c.Services[id]; !ok {
 			// An administrator can include a previously unrecorded service
 			// after checking the local membership with its operator.
-			ids, err := a.tx.centerClients()
+			ids, err := a.tx.clientIDs()
 			if err != nil {
 				return nil, err
 			}

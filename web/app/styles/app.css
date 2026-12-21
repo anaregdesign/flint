@@ -146,7 +146,17 @@ dialog {
   border-radius: 1rem;
 }
 dialog::backdrop { background: #030810ad; }
-dialog form[method="dialog"] { float: right; }
+dialog form[method="dialog"]:not(.stack) { float: right; }
+dialog pre {
+  margin: .35rem 0;
+  background: var(--panel);
+  padding: .75rem;
+  font-size: .88rem;
+  border-radius: .55rem;
+  width: 100%;
+  user-select: all;
+  white-space: pre-wrap;
+}
 dialog .plain { width: 2.5rem; }
 .loading { display: flex; align-items: center; justify-content: center; gap: .75rem; min-height: 100svh; }
 .error-page { width: min(90%, 27rem); margin: 20svh auto; }
@@ -251,6 +261,24 @@ dialog .plain { width: 2.5rem; }
   .tools { gap: .75rem; }
   .tools .plain { font-size: .84rem; gap: .28rem; }
   .brand { font-size: clamp(1.1rem, 5.5vw, 1.45rem); gap: .32rem; }
+  .settings header { flex-wrap: wrap; }
+  .settings .tools { margin-left: auto; }
   .settings nav { flex-wrap: wrap; column-gap: .8rem; row-gap: .1rem; }
   .settings .row { flex-wrap: wrap; }
+}
+
+.client-settings {
+  width: 100%;
+  margin: 0;
+  display: grid;
+  gap: .5rem;
+  font-size: .92rem;
+}
+.client-settings > div { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: .4rem; }
+.client-settings dt { color: var(--secondary); }
+.client-settings dd { margin: 0; }
+.client-settings code { color: var(--ink); user-select: all; }
+.control-check { grid-template-columns: auto 1fr; align-items: start; }
+@media (width < 34rem) {
+  .client-settings > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }

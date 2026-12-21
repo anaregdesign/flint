@@ -90,7 +90,6 @@ func run() error {
 	if err != nil {
 		return errors.New("OIDC registration or signing key validation failed")
 	}
-	s.ClientIDsTx = protocol.ClientIDsTx
 	h, err := httpserver.New(s, protocol, c.WebDir, c.OperatorToken, c.MetricsToken)
 	if err != nil {
 		return err

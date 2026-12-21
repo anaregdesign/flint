@@ -4,7 +4,7 @@ This is part of the [external specification](external-specification.md) for [Iss
 
 ## Identity and participation
 
-Each service has its own client registration and keys. Use a common approved sector only where cross-service matching is intended. SSO works across separate sectors too. Index local memberships by service and exact validated `(iss, sub)`. A profile value, connection, email ownership or successful OIDC exchange alone never grants membership.
+Each service has its own client registration and keys. All clients see the same issuer-wide subject after approval. SSO authenticates the account independently of its per-app permissions. Index local memberships by service and exact validated `(iss, sub)`. A profile value, connection, email ownership or successful OIDC exchange alone never grants membership.
 
 1. Public reading requires no account. After login, show the local account and proposed public name. Offer account selection via `prompt=select_account`. Keep draft content on the application side when restarting authentication.
 2. Join only on an explicit, authenticated decision in that service. Check any local invitation and terms and record the accepted edition and time if the service requires it. A cancellation, interrupted registration, SSO, or repeat visit leaves local membership and permissions unchanged. Initial profile suggestions require user confirmation. Existing bylines, handles and moderator roles stay local.
@@ -31,7 +31,7 @@ Handle each verified deletion request with the [account center](account-center.m
 - Before irreversible deletion, arrange export, transfer sole ownership or moderation responsibilities, and record the requested disposition of articles, comments and posts with each service. Verify the corresponding membership in that service. Never match by email alone. Keep the last active Flint administrator protected.
 - Record the state and update time for each service in Flint. Keep the corresponding local case reference, owner and completion evidence in the support channel. Include previous or disconnected services and reopen a review after a new exchange. Keep the cross-service case outside the account tombstone. Limit access and retention. Do not collect bearer tokens or private credentials.
 - On confirmed deletion, authorization ends under the rules above even if a service is offline. Retry the local follow-up on return. Close the case only after confirming every disposition and notifying the requester via the agreed channel. Deleting one service membership never initiates this procedure.
-- A new signup with the same address receives new subjects. No prior privileges, permissions, private posts or article ownership follow it. Reapply deletions and revoked authority during restore.
+- A new signup with the same address receives a new subject. No prior privileges, permissions, private posts or article ownership follow it. Reapply deletions and revoked authority during restore.
 
 ## Admission and observability
 
@@ -44,9 +44,9 @@ Read all settings at startup. Every replica of an issuer uses the same values. R
 - Use HTTP 429 for throttling. Do not disclose registration state. Monitor SMTP retry backlog and capacity independently. Login with an existing passkey never requires live SMTP.
 - Require a separate `FLINT_METRICS_TOKEN_FILE` secret under the same encoding rules as the operator token. Reject reuse of the operator or data key. Only this credential can read private `GET /metrics`. It conveys no operator authority. Both routes reject browser Origin headers. Keep request labels free of user, issuer secret, address and subject data.
 
-## Upgrade fence
+## Deployment boundary
 
-Use the offline initializer to upgrade a valid v0.5.1, v0.6.0 or v0.7.0 deployment marker under an exact version guard. Keep its issuer and history and verify the permanent history reservation. Encode the current history under a new field that old binaries cannot bind. A successful transition invalidates prior writer guards without changing the issuer or history. Reject mixed marker formats and any attempt to rename an issuer. An actual restore still requires the separately reconciled previous history and a new unused history. Require old processes to be stopped before upgrading, including workers with possible in-flight network effects.
+Start a replacement with a fresh database, issuer URL, history and key material. Keep old systems isolated. Never import previous client credentials, reservations or user identifiers into this deployment, reuse an issuer for a reset, or merge accounts by email. Reject a deployment marker from any earlier format during initialization, serving and restore. Restore only the current format with independently reconciled security evidence and a new unused history. Fence all prior writers and in-flight deliveries.
 
 ## Qualification boundary
 

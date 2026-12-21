@@ -16,17 +16,6 @@ import (
 	"golang.org/x/text/language"
 )
 
-// RetiredUsername remains recognizable only to migrate existing records.
-const RetiredUsername = "preferred_username"
-
-// WithoutRetiredClaim leaves file fingerprints and shared slices untouched.
-func WithoutRetiredClaim(names []string) []string {
-	if !slices.Contains(names, RetiredUsername) {
-		return names
-	}
-	return slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name == RetiredUsername })
-}
-
 // Self is the browser projection. Never serialize credential material or grants.
 type Self struct {
 	Staff          string              `json:"staff,omitempty"`
@@ -84,14 +73,6 @@ func (s *Service) readSelf(ctx context.Context, raw string) (Self, error) {
 	k := Key("profile", a.ID)
 	if _, err = tx.Get(k, &self.Profile); err != nil {
 		return Self{}, err
-	}
-	// Retire the old value on first authenticated access, under the same
-	// version guard as the session. Don't create an empty profile.
-	if _, retired := self.Profile[RetiredUsername]; retired {
-		delete(self.Profile, RetiredUsername)
-		if err = saveProfile(tx, k, self.Profile); err != nil {
-			return Self{}, err
-		}
 	}
 	if err = tx.Commit(); err != nil {
 		return Self{}, err

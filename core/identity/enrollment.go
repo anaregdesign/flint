@@ -249,6 +249,16 @@ func (s *Service) authorizeEdit(tx *Tx, raw, proof string) (*Session, *Account, 
 	return sess, a, tx.Delete(key)
 }
 
+// AuthorizeClientChange consumes a fresh passkey grant and binds the
+// registration owner to the same guarded session. Commit with the policy.
+func (tx *Tx) AuthorizeClientChange(raw, proof string) (string, error) {
+	_, a, err := tx.s.authorizeEdit(tx, raw, proof)
+	if err != nil {
+		return "", err
+	}
+	return a.ID, nil
+}
+
 type ceremony struct {
 	Mode, History, Account, Revision, Session, GrantKey string
 	Expires                                             time.Time

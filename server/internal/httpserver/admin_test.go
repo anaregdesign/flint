@@ -23,7 +23,6 @@ func adminApp(t *testing.T, s *identity.Service) http.Handler {
 		t.Fatal(err)
 	}
 	provider := browserProvider(t, s)
-	s.ClientIDsTx = provider.ClientIDsTx
 	h, err := httpserver.New(s, provider, dir, "only-on-the-operator-channel", "read-metrics")
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +132,7 @@ func TestConsoleBoundary(t *testing.T) {
 		}
 		return b
 	}
-	for _, path := range []string{"/setup", "/admin", "/admin/users/any", "/admin/clients", "/admin/keys", "/admin/mail", "/admin/smtp", "/admin/terms", "/admin/sectors", "/admin/administrators", "/admin/system", "/admin/audit"} {
+	for _, path := range []string{"/setup", "/admin", "/admin/users/any", "/admin/clients", "/admin/keys", "/admin/mail", "/admin/smtp", "/admin/terms", "/admin/administrators", "/admin/system", "/admin/audit"} {
 		request(path, "", "", 200)
 	}
 	request("/__setup", "", "", 404)

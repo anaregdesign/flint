@@ -2,7 +2,6 @@ package httpserver
 
 import (
 	"bytes"
-	"context"
 	"image"
 	"image/png"
 	"net/http"
@@ -34,12 +33,12 @@ func TestAvatarValidation(t *testing.T) {
 	}
 }
 
-type managerFixture struct{}
+type managerFixture struct{ clientManager }
 
 func (managerFixture) AdminClients(*identity.Tx) (oidc.ClientOverview, error) {
 	return oidc.ClientOverview{}, nil
 }
-func (managerFixture) AdminClient(_ context.Context, _ *identity.Tx, cmd oidc.ClientCommand) (oidc.ClientResult, error) {
+func (managerFixture) AdminClient(_ *identity.Tx, cmd oidc.ClientCommand) (oidc.ClientResult, error) {
 	if cmd.Action != "create" || cmd.ClientID != "blog" {
 		return oidc.ClientResult{}, identity.ErrInvalid
 	}

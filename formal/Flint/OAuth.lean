@@ -1,12 +1,28 @@
-import Flint.UserInfo
+import Flint.ClientAdmin
 
 /-!
 One issuer and one code-derived family. Generation numbers stand for the
 positions of known opaque refresh handles in the lineage. Only a verified
-lookup supplies a generation. The registry resolves the audience, owner and
-current sector. Access and rotation both use the same serialized snapshot.
+lookup supplies a generation. The live registry resolves the audience and
+checks common operator control. Access and rotation both use the same serialized snapshot.
 -/
 namespace Flint.OAuth
+
+/-- A registration stores an exact API audience ID. A shared public subject
+never confers API rights, even to two apps of the same account. -/
+def target (configured actual : Nat) (source dest : ClientAdmin.Owner)
+    (enabled confidential : Bool) : Bool :=
+  match source with
+  | .operator label =>
+    decide (label ≠ "" ∧ configured = actual ∧ source = dest) && enabled && confidential
+  | .account _ => false
+
+theorem audience_control {configured actual : Nat} {source dest : ClientAdmin.Owner}
+    {enabled confidential : Bool}
+    (ok : target configured actual source dest enabled confidential) :
+    configured = actual ∧ enabled ∧ confidential ∧
+    ∃ label, label ≠ "" ∧ source = .operator label ∧ dest = .operator label := by
+  cases source <;> simp [target] at ok ⊢ <;> grind
 
 structure Grant where
   client : Nat

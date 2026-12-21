@@ -21,7 +21,7 @@ inductive Key where
   | audit (operation : Nat)
   | notification (operation : Nat)
   | reservation (id : Nat)
-  | subject (account : Nat) (sector : String)
+  | subject (account : Nat)
   | owner (sub : String)
   deriving DecidableEq
 

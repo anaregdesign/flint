@@ -12,7 +12,7 @@ const actions = {
   "revoke-session": ["End session", "End this session only. Other sessions and issued tokens keep their original lifetimes."],
   "remove-key": ["Remove passkey", "Remove this passkey and invalidate previous sessions and UserInfo tokens."],
   "cancel-recovery": ["Cancel recovery", "Invalidate pending recovery links, grants and enrollment attempts."],
-  withdraw: ["Withdraw access", "Stop sharing approved details with this client. Its pairwise subject identifier remains unchanged."],
+  withdraw: ["Withdraw access", "Stop sharing approved details with this client. The shared account ID stays the same."],
 } satisfies Record<Exclude<Change, "retry-mail">, [Message, Message]>;
 
 type Props = { action: keyof typeof actions; target: string; id?: string };
@@ -22,6 +22,8 @@ export function AccountAction({ action, target, id }: Props) {
   const [label, explanation] = actions[action];
   return <ConfirmAction action={action} label={label} explanation={explanation} danger={action === "delete"}
     target={id ? target + " · " + id : target} fields={id ? { id } : undefined}>
+    {(action === "delete" || action === "suspend") &&
+      <p>{t("This also disables every application this account registered as a developer. Reinstating the account does not re-enable them.")}</p>}
     {action === "delete" && <p>{t("Verify the requester, review exports and ownership transfers with every app, and track outstanding work in the restricted case.")}</p>}
   </ConfirmAction>;
 }

@@ -254,6 +254,31 @@ func TestSelectiveConsentAndServiceLinks(t *testing.T) {
 	}
 }
 
+func TestLogoutShowsUnverifiedRequesterOrigin(t *testing.T) {
+	f := setup(t)
+	cmd := createOwned()
+	cmd.Registration.ClientName = "<b>Reader</b>"
+	cmd.Registration.RedirectURIs = []string{"https://app.example:9443/private/callback"}
+	created := f.own(f.admin(), "a", cmd)
+	for language, warning := range map[string]string{
+		"en": "Unverified app", "ja": "未確認のアプリ", "fr": "Application non vérifiée", "es": "Aplicación no verificada",
+	} {
+		req := httptest.NewRequest("GET", "/end_session?client_id="+created.Client.ClientID, nil)
+		req.AddCookie(&http.Cookie{Name: identity.SessionCookie, Value: "first"})
+		w := httptest.NewRecorder()
+		f.handler.ServeHTTP(w, req.WithContext(identity.WithLanguage(req.Context(), language)))
+		body := w.Body.String()
+		if w.Code != http.StatusOK || !strings.Contains(body, warning) || !strings.Contains(body, "https://app.example:9443") ||
+			strings.Contains(body, "/private") || strings.Contains(body, created.ClientSecret) || !strings.Contains(body, "&lt;b&gt;Reader&lt;/b&gt;") {
+			t.Fatalf("incorrect %s self-service confirmation", language)
+		}
+	}
+	w := f.do("GET", "/end_session?client_id=blog", "first", nil)
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "Unverified app") {
+		t.Fatal("operator client incorrectly labelled as unverified")
+	}
+}
+
 func TestSessionLogoutIsBrowserBoundAndRegistered(t *testing.T) {
 	f := enableRefresh(t)
 	c := f.doc.Clients[0]
@@ -378,7 +403,7 @@ func TestTermsRequiredAtAuthorizationExchangeAndRotation(t *testing.T) {
 	data(t, f.postForm("/token", "blog", renew(refresh)), 200)
 }
 
-func TestPrivateJWTAndRegistryFence(t *testing.T) {
+func TestPrivateJWTIntrospectionAndRevocation(t *testing.T) {
 	f := setup(t)
 	ring := signingKeys{active: "client-key", private: f.clientKey}
 	assertion := func(path string) string {
@@ -400,37 +425,25 @@ func TestPrivateJWTAndRegistryFence(t *testing.T) {
 		t.Fatal("JWT revocation")
 	}
 	data(t, f.info(access), 401)
+}
 
-	access = f.token("blog", f.code("blog", "openid"))
-	code = f.code("blog", "openid")
-	tx := f.s.Begin(t.Context())
-	var old policy
-	_, err := tx.Get(policyKey, &old)
-	must(t, err)
-	old.ClientsHash = "registry-v2:" + fingerprint(f.doc)
-	must(t, tx.Put(policyKey, old, time.Time{}))
-	var record tokenRecord
-	tokenKey := identity.Key("token", access)
-	_, err = tx.Get(tokenKey, &record)
-	must(t, err)
-	record.Grant.Session = ""
-	must(t, tx.Put(tokenKey, record, record.Expires))
-	var pending codeRecord
-	codeKey := identity.Key("code", code)
-	_, err = tx.Get(codeKey, &pending)
-	must(t, err)
-	pending.Grant.Session = ""
-	must(t, tx.Put(codeKey, pending, pending.Expires))
-	must(t, tx.Commit())
-	f.handler = f.open()
-	stale := &Server{s: f.s, policy: old.policyID}
-	if stale.Ready(t.Context()) != errPolicy {
-		t.Fatal("old replica was not fenced")
+func TestAPIRequiresTwoOperatorRegistrations(t *testing.T) {
+	f := setup(t)
+	c, target := f.doc.Clients[0], f.doc.Clients[1]
+	c.ResourceClientID = target.ID
+	if !c.canTarget(target) {
+		t.Fatal("same-owner API target rejected")
 	}
-	data(t, f.info(access), 401)
-	data(t, f.redeem("blog", code, verifier, ""), 400)
-	fresh := f.token("blog", f.code("blog", "openid"))
-	if data(t, f.info(fresh), 200)["sub"] != record.Grant.Subject {
-		t.Fatal("upgrade changed subject")
+	c.selfOwner = "account"
+	if c.canTarget(target) {
+		t.Fatal("self-service client obtained API access")
+	}
+	c.selfOwner, target.selfOwner = "", "account"
+	if c.canTarget(target) {
+		t.Fatal("self-service client accepted as API target")
+	}
+	c.Owner, target.Owner, target.selfOwner = "", "", ""
+	if c.canTarget(target) {
+		t.Fatal("two missing owners matched")
 	}
 }

@@ -10,30 +10,29 @@ namespace Flint.Allocation
 open Apply
 
 def consistent (i : String) (db : DB) (t : Identity.Ledger) : Prop :=
-  (∀ a s, (db (.subject a s)).isSome = (t.byKey i a s).isSome) ∧
+  (∀ a, (db (.subject a)).isSome = (t.byKey i a).isSome) ∧
   (∀ v, (db (.owner v)).isSome = (t.reserved i v).isSome)
 
-/-- Observations of an active account and an approved, enabled registration
-with a resolved sector. Each observation carries its own update time. -/
+/-- Observations of an active account and an approved, enabled registration.
+Each observation carries its own update time. -/
 structure Request where
   account : Nat
   accountTime : Nat
   client : Nat
   clientTime : Nat
-  sector : String
   candidate : String
   operation : Nat
 
 def batch (r : Request) : List Op :=
   [⟨.account r.account, some r.accountTime, .check⟩,
    ⟨.client r.client, some r.clientTime, .check⟩,
-   ⟨.subject r.account r.sector, none, .put⟩,
+   ⟨.subject r.account, none, .put⟩,
    ⟨.owner r.candidate, none, .put⟩,
    ⟨.receipt r.operation, none, .put⟩]
 
 def reserve (i : String) (db : DB) (t : Identity.Ledger) (r : Request)
     (stamp : Nat) (budget : Budget) : Option (DB × Identity.Ledger) := do
-  let u ← Identity.allocate t i r.account r.sector r.candidate
+  let u ← Identity.allocate t i r.account r.candidate
   let next ← commit db stamp budget (batch r)
   return (next, u)
 
@@ -41,7 +40,7 @@ variable {i : String} {db next : DB} {t u : Identity.Ledger} {r : Request}
     {stamp : Nat} {budget : Budget}
 
 theorem reserved (ok : reserve i db t r stamp budget = some (next, u)) :
-    Identity.allocate t i r.account r.sector r.candidate = some u ∧
+    Identity.allocate t i r.account r.candidate = some u ∧
     commit db stamp budget (batch r) = some next := by
   simp [reserve, bind, Option.bind_eq_some_iff, pure] at ok
   obtain ⟨_, h, _, h', rfl, rfl⟩ := ok
@@ -50,7 +49,7 @@ theorem reserved (ok : reserve i db t r stamp budget = some (next, u)) :
 theorem preserves_ledger (inv : Identity.Invariant t) (sync : consistent i db t)
     (ok : reserve i db t r stamp budget = some (next, u)) :
     consistent i next u ∧ Identity.Invariant u ∧
-    u.byKey i r.account r.sector = some r.candidate := by
+    u.byKey i r.account = some r.candidate := by
   obtain ⟨added, written⟩ := reserved ok
   refine ⟨?_, Identity.allocate_invariant inv added, Identity.allocate_writes added⟩
   rw [(committed written).2.2.2.2.2]
@@ -58,8 +57,8 @@ theorem preserves_ledger (inv : Identity.Invariant t) (sync : consistent i db t)
   split at added
   · cases added
     constructor
-    · intro a s
-      simp [batch, changes, eq_comm (a := r.account), eq_comm (a := r.sector)]
+    · intro a
+      simp [batch, changes, eq_comm (a := r.account)]
       split <;> simp [sync.1]
     · intro v
       simp [batch, changes, eq_comm (a := r.candidate)]
@@ -68,13 +67,13 @@ theorem preserves_ledger (inv : Identity.Invariant t) (sync : consistent i db t)
 
 theorem competing_write_rejected (ok : reserve i db t r stamp budget = some (next, u))
     (other : Request) (s : Nat) (cost : Budget)
-    (collision : (other.account = r.account ∧ other.sector = r.sector) ∨
+    (collision : other.account = r.account ∨
       other.candidate = r.candidate) :
     commit next s cost (batch other) = none := by
   have first := (reserved ok).2
-  rcases collision with ⟨a, d⟩ | v
-  · exact single_reservation (k := .subject r.account r.sector) first
-      (by simp [batch]) (by simp [batch, a, d])
+  rcases collision with a | v
+  · exact single_reservation (k := .subject r.account) first
+      (by simp [batch]) (by simp [batch, a])
   · exact single_reservation (k := .owner r.candidate) first
       (by simp [batch]) (by simp [batch, v])
 

@@ -8,6 +8,16 @@ import styles from "./AuthLayout.module.css";
 
 type Props = { app: Awaited<ReturnType<typeof appContext>>; children: ReactNode };
 
+export function Destination({ app }: { app: { origin: string; selfService: boolean } }) {
+  const { t } = useLanguage();
+  return (
+    <div>
+      <small>{t("Return to")} <code dir="ltr">{app.origin}</code></small>
+      {app.selfService && <div className="warning">{t("Unverified app. Check the destination before continuing.")}</div>}
+    </div>
+  );
+}
+
 export function AppContext({ app, children }: Props) {
   const { t, pageTitle } = useLanguage();
   const retry = useRevalidator();
@@ -30,6 +40,7 @@ export function AppContext({ app, children }: Props) {
           <small>{t("Requesting app")}</small>
           <strong><bdi>{app.name}</bdi></strong>
           <small>{t("Client ID")} <bdi>{app.id}</bdi></small>
+          <Destination app={app} />
         </div>
       </div>
       {children}

@@ -57,8 +57,7 @@ func jobKind(key string) string {
 	return ""
 }
 
-// Decode the business record as well as its outbox fields. An old encoding
-// is accepted only by the offline converter.
+// Decode the business record as well as its outbox fields.
 type jobRecord struct {
 	*Job
 	key      string

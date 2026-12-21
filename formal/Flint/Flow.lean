@@ -19,23 +19,23 @@ def browser (history : Nat) (a : Account.State) (b : Binding) (s : Session.Brows
   if current history a b then some s else none
 
 /-- Called with a verified, unrevoked token record and enabled client. Lookup
-uses the same immutable sector that the ID token used at issuance. -/
-def userInfo (ledger : Identity.Ledger) (issuer sector : String) (a : Account.State)
+uses the same issuer and account as the ID token at issuance. -/
+def userInfo (ledger : Identity.Ledger) (issuer : String) (a : Account.State)
     (history now expiry : Nat) (b : Binding) : Option String :=
-  if current history a b && now < expiry then ledger.byKey issuer b.id sector else none
+  if current history a b && now < expiry then Identity.lookup ledger issuer b.id else none
 
-theorem userInfo_consistent {l l' : Identity.Ledger} {issuer sector idSub sub : String}
+theorem userInfo_consistent {l l' : Identity.Ledger} {issuer idSub sub : String}
     {a : Account.State} {history now expiry : Nat} {b : Binding}
-    (issued : l.byKey issuer b.id sector = some idSub) (later : Identity.History l l')
-    (reply : userInfo l' issuer sector a history now expiry b = some sub) :
+    (issued : l.byKey issuer b.id = some idSub) (later : Identity.History l l')
+    (reply : userInfo l' issuer a history now expiry b = some sub) :
     sub = idSub ∧ now < expiry ∧ Account.accepts a b.id b.epoch = true := by
-  simp [userInfo, current, Identity.history_stable later issued] at reply
+  simp [userInfo, current, Identity.lookup_iff, Identity.history_stable later issued] at reply
   grind
 
-theorem blocked (l : Identity.Ledger) (issuer sector : String) (a : Account.State)
+theorem blocked (l : Identity.Ledger) (issuer : String) (a : Account.State)
     (history now expiry : Nat) (b : Binding) (s : Session.Browser)
     (h : history ≠ b.history ∨ Account.accepts a b.id b.epoch = false) :
-    browser history a b s = none ∧ userInfo l issuer sector a history now expiry b = none := by
+    browser history a b s = none ∧ userInfo l issuer a history now expiry b = none := by
   rcases h with h | h <;> simp [browser, userInfo, current, h]
 
 /-- A previously authenticated browser cannot reuse SSO after a suspension,
@@ -77,13 +77,13 @@ theorem registration_to_recovery :
       let a ← Account.step (Account.signup 7 3) (.activate (some 3) (some 77))
       guard (Account.canSignIn a 77)
       let (allocated, l) ← Allocation.reserve "https://id.example" start Identity.empty
-        ⟨a.id, 10, 2, 5, "group.example", "X7", 22⟩ 20 req.budget
+        ⟨a.id, 10, 2, 5, "X7", 22⟩ 20 req.budget
       let db ← exchange allocated code req { evidence with account := a }
-      let sub ← userInfo l "https://id.example" "group.example" a 1 120 300 ⟨1, 7, 0⟩
+      let sub ← userInfo l "https://id.example" a 1 120 300 ⟨1, 7, 0⟩
       let (after, a') ← recover db mail confirm a 10 78
-      let old := userInfo l "https://id.example" "group.example" a' 1 190 300 ⟨1, 7, 0⟩
+      let old := userInfo l "https://id.example" a' 1 190 300 ⟨1, 7, 0⟩
       return (db (.token 88), sub, old, Account.canSignIn a' 78,
-        l.byKey "https://id.example" a'.id "group.example", after (.grant 41))) =
+        l.byKey "https://id.example" a'.id, after (.grant 41))) =
         some (some 30, "X7", none, true, some "X7", none) := by rfl
 
 theorem replay_response :

@@ -41,7 +41,7 @@ func (h *server) manageClients(w http.ResponseWriter, r *http.Request) {
 			fail(w, identity.ErrInvalid)
 			return
 		}
-		out, err = h.clients.AdminClient(ctx, tx, cmd)
+		out, err = h.clients.AdminClient(tx, cmd)
 		action := auditAction(cmd.Action, true)
 		if err == nil {
 			err = tx.Audit("operator", cmd.ClientID, action)

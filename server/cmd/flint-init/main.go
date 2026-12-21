@@ -1,4 +1,4 @@
-// Command flint-init initializes or upgrades an isolated issuer. Run once
+// Command flint-init initializes or reconciles an isolated issuer. Run once
 // with all writers stopped, before starting any Server or Worker replicas.
 package main
 
@@ -66,8 +66,8 @@ func initialize(ctx context.Context, c config.Bootstrap, store identity.Store) e
 	if _, err := oidc.New(s, c.ClientsFile, c.KeysFile); err != nil {
 		return errors.New("OIDC registration or signing key reconciliation failed")
 	}
-	if err := s.MigrateJobs(ctx); err != nil {
-		return errors.New("job migration failed")
+	if err := s.ReconcileJobs(ctx); err != nil {
+		return errors.New("job reconciliation failed")
 	}
 	if err := s.FinishBootstrap(ctx); err != nil {
 		return errors.New("could not confirm ready deployment")

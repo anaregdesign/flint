@@ -37,20 +37,6 @@ theorem sparse_iff_empty (p : Profile) : sparse p = none ↔ ∀ f, p f = none :
   · intro h
     simp [sparse, h]
 
-/-- A legacy document is read through the current typed set of fields. -/
-def project (fields : String → Option String) : Profile := fun f => fields f.name
-
-theorem legacy_ignored (fields : String → Option String) (v : Option String) :
-    project (fun key => if key = "preferred_username" then v else fields key) =
-      project fields := by
-  funext f
-  cases f <;> rfl
-
-theorem legacy_only_removed (v : Option String) :
-    sparse (project (fun key => if key = "preferred_username" then v else none)) = none := by
-  rw [legacy_ignored (fun _ => none), sparse_iff_empty]
-  exact fun _ => rfl
-
 theorem edit_exact (p : Profile) (field : Field) (input : Option String) :
     edit p field input field = input.filter (· != "") ∧
     ∀ other, other ≠ field → edit p field input other = p other := by
@@ -228,9 +214,9 @@ theorem openid_only (h : ∀ s ∈ g.scopes, s = "openid") :
     cases c <;> simp [Claim.scope] at eq
   simp [disclose, no]
 
-theorem current_authority {ledger : Identity.Ledger} {issuer sector : String}
+theorem current_authority {ledger : Identity.Ledger} {issuer : String}
     {history now expiry : Nat} {binding : Flow.Binding}
-    (ok : disclose (Flow.userInfo ledger issuer sector a history now expiry binding)
+    (ok : disclose (Flow.userInfo ledger issuer a history now expiry binding)
       a p g policy c = some v) :
     history = binding.history ∧ now < expiry ∧
     Account.accepts a binding.id binding.epoch = true := by

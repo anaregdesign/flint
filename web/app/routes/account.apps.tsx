@@ -33,6 +33,7 @@ export default function Apps({ loaderData: clients, actionData }: Route.Componen
         <section key={client.id} className="security-entry">
           <h2><bdi>{client.name}</bdi></h2>
           <small>{t("Client ID")} <bdi>{client.id}</bdi></small>
+          {client.origin && <small className="warning">{t("Unverified app")} · <code dir="ltr">{client.origin}</code></small>}
           {client.management && <a href={client.management} rel="noreferrer">{label("manage")}</a>}
           {client.support && <a href={client.support} rel="noreferrer">{label("help")}</a>}
           {client.claims.length ? <Form method="post" className="stack" key={client.claims.join(",")}>
@@ -57,7 +58,7 @@ export default function Apps({ loaderData: clients, actionData }: Route.Componen
           </div>
         </section>
       ))}
-      <small>{t("This list may omit apps you disconnected or used before the upgrade. Each app keeps its own membership records.")}</small>
+      <small>{t("Disconnected apps are no longer listed. Each app keeps its own membership records.")}</small>
     </>
   );
 }

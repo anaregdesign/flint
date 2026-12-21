@@ -122,7 +122,7 @@ func TestTwoApplicationLifecycle(t *testing.T) {
 	blog, social := newApp(t, "blog"), newApp(t, "social")
 	var clients []map[string]any
 	for _, a := range []*application{blog, social} {
-		clients = append(clients, map[string]any{"client_id": a.client, "client_name": a.client, "enabled": true, "scope": "openid", "sector_owner": "local",
+		clients = append(clients, map[string]any{"client_id": a.client, "client_name": a.client, "enabled": true, "scope": "openid", "owner": a.client,
 			"redirect_uris": []string{a.callback}, "token_endpoint_auth_method": "client_secret_basic", "client_secret_sha256": identity.Digest([]byte(a.secret))})
 	}
 	file := func(name string, doc any) string {
@@ -141,19 +141,22 @@ func TestTwoApplicationLifecycle(t *testing.T) {
 		file("signing", map[string]any{"revision": 1, "active_kid": "key", "keys": []map[string]string{{"kid": "key", "pem": key}}}))
 	f.ok(err)
 	provider.Register(mux)
-	f.ok(f.s.MigrateJobs(f.ctx))
+	f.ok(f.s.ReconcileJobs(f.ctx))
 	f.ok(f.s.FinishBootstrap(f.ctx))
 	browser := *issuer.Client()
 	browser.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 	// The test driver handles the callback for each RP. Pin its signing key
 	// directly and verify the actual code exchange before starting the RP session.
-	connect := func(a *application, sid string) rp.Principal {
+	connect := func(a *application, sid string, first bool) rp.Principal {
 		t.Helper()
 		verifier, state, nonce := identity.Random(), identity.Random(), identity.Random()
 		callback := a.callback
 		q := url.Values{"response_type": {"code"}, "scope": {"openid"}, "prompt": {"none"}, "client_id": {a.client}, "redirect_uri": {callback}, "state": {state}, "nonce": {nonce},
 			"code_challenge_method": {"S256"}, "code_challenge": {identity.Digest([]byte(verifier))}}
+		if first {
+			q.Del("prompt")
+		}
 		req, err := http.NewRequest("GET", issuer.URL+"/authorize?"+q.Encode(), nil)
 		f.ok(err)
 		req.AddCookie(&http.Cookie{Name: identity.SessionCookie, Value: sid})
@@ -162,7 +165,33 @@ func TestTwoApplicationLifecycle(t *testing.T) {
 		resp.Body.Close()
 		location, err := resp.Location()
 		f.ok(err)
-		if resp.StatusCode != 303 || location.Query().Get("state") != state || location.Query().Get("code") == "" || strings.Split(location.String(), "?")[0] != callback {
+		if resp.StatusCode != http.StatusSeeOther {
+			t.Fatal("missing authorization redirect")
+		}
+		if first {
+			if location.Path != "/consent" {
+				t.Fatal("silent first connection")
+			}
+			body, err := json.Marshal(map[string]any{"flow": location.Query().Get("flow"), "allow": true})
+			f.ok(err)
+			req, err = http.NewRequest("POST", issuer.URL+"/api/consent", strings.NewReader(string(body)))
+			f.ok(err)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", issuer.URL)
+			req.AddCookie(&http.Cookie{Name: identity.SessionCookie, Value: sid})
+			req.AddCookie(resp.Cookies()[0])
+			resp, err = browser.Do(req)
+			f.ok(err)
+			var result struct{ Redirect string }
+			f.ok(json.NewDecoder(resp.Body).Decode(&result))
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatal("consent failed")
+			}
+			location, err = url.Parse(result.Redirect)
+			f.ok(err)
+		}
+		if location.Query().Get("state") != state || location.Query().Get("code") == "" || strings.Split(location.String(), "?")[0] != callback {
 			t.Fatal("authorization did not return to its RP")
 		}
 		form := url.Values{"grant_type": {"authorization_code"}, "code": {location.Query().Get("code")}, "code_verifier": {verifier}, "redirect_uri": {callback}}
@@ -212,25 +241,25 @@ func TestTwoApplicationLifecycle(t *testing.T) {
 	blog.expect(t, "GET", "/private", "", 401)
 	id := f.signup(address, "primary")
 	sid := f.login(id, "primary")
-	user := connect(blog, sid)
-	if connect(social, sid) != user {
-		t.Fatal("sector split")
+	user := connect(blog, sid, true)
+	if connect(social, sid, true) != user {
+		t.Fatal("different subjects across approved clients")
 	}
 	blog.expect(t, "GET", "/private", "", 403)
 	blog.expect(t, "POST", "/join", "Author", 200)
 	social.expect(t, "POST", "/join", "@fox", 200)
 	social.expect(t, "POST", "/leave", "", 200)
 	social.expect(t, "GET", "/private", "", 401)
-	connect(social, sid)
+	connect(social, sid, false)
 	social.expect(t, "POST", "/publish", "", 403)
 	blog.expect(t, "POST", "/publish", "Author", 200)
 	social.expect(t, "POST", "/join", "@fox", 200)
 	social.mu.Lock()
 	social.memberships[user] = rp.Restricted
 	social.mu.Unlock()
-	connect(social, sid)
+	connect(social, sid, false)
 	social.expect(t, "POST", "/leave", "", 200)
-	connect(social, sid)
+	connect(social, sid, false)
 	social.expect(t, "POST", "/join", "@new", 200)
 	social.expect(t, "POST", "/publish", "", 403)
 	f.operator("suspend", id)
@@ -238,7 +267,7 @@ func TestTwoApplicationLifecycle(t *testing.T) {
 	social.expect(t, "POST", "/publish", "", 401)
 	f.operator("reinstate", id)
 	sid = f.login(id, "primary")
-	if connect(blog, sid) != user || connect(social, sid) != user {
+	if connect(blog, sid, false) != user || connect(social, sid, false) != user {
 		t.Fatal("unexpected principal after reinstatement")
 	}
 	f.addBackup(id, sid)
@@ -249,8 +278,8 @@ func TestTwoApplicationLifecycle(t *testing.T) {
 	blog.expect(t, "POST", "/publish", "", 401)
 	social.expect(t, "POST", "/publish", "", 401)
 	sid = f.login(id, "backup")
-	connect(blog, sid)
-	connect(social, sid)
+	connect(blog, sid, false)
+	connect(social, sid, false)
 	f.delivered("key-removed")
 	grant := f.verify(f.request("recovery", address))
 	_, err = f.finish("", f.begin("recovery", "", grant, ""), id, "replacement")
@@ -258,7 +287,7 @@ func TestTwoApplicationLifecycle(t *testing.T) {
 	blog.expect(t, "POST", "/publish", "", 401)
 	social.expect(t, "POST", "/publish", "", 401)
 	sid = f.login(id, "replacement")
-	if connect(blog, sid) != user || connect(social, sid) != user {
+	if connect(blog, sid, false) != user || connect(social, sid, false) != user {
 		t.Fatal("unexpected principal after recovery")
 	}
 	blog.expect(t, "POST", "/publish", "Author", 200)
@@ -272,7 +301,7 @@ func TestTwoApplicationLifecycle(t *testing.T) {
 	blog.expect(t, "GET", "/public", "", 200)
 	fresh := f.signup(address, "new")
 	sid = f.login(fresh, "new")
-	if connect(blog, sid) == user || connect(social, sid) == user {
+	if connect(blog, sid, true) == user || connect(social, sid, true) == user {
 		t.Fatal("identifier reassigned")
 	}
 	blog.expect(t, "GET", "/private", "", 403)

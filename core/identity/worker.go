@@ -199,18 +199,9 @@ func (s *Service) purge(tx *Tx, key string, job *purgeJob) error {
 	if err := tx.requireTombstone(job.Account); err != nil {
 		return err
 	}
-	var clients []string
-	switch {
-	case s.ClientIDsTx != nil:
-		var err error
-		clients, err = s.ClientIDsTx(tx)
-		if err != nil {
-			return err
-		}
-	case s.ClientIDs != nil:
-		clients = s.ClientIDs()
-	default:
-		return ErrUnavailable
+	clients, err := tx.clientIDs()
+	if err != nil {
+		return err
 	}
 	ids := append([]string(nil), clients...)
 	sort.Strings(ids)

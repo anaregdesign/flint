@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, NavLink, Outlet, isRouteErrorResponse } from "react-router";
 import {
-  ArrowLeft, Blocks, ChevronDown, History, KeyRound, LayoutDashboard, Mail, Send, Network, Palette,
+  ArrowLeft, Blocks, ChevronDown, History, KeyRound, LayoutDashboard, Mail, Send, Palette,
   FileText, Settings2, ShieldCheck, UsersRound,
 } from "lucide-react";
 import { Brand } from "~/components/shared/Brand";
@@ -18,7 +18,6 @@ const navigation = [
   ["users", "Users", UsersRound],
   ["administrators", "Administrators", ShieldCheck],
   ["clients", "Clients", Blocks],
-  ["sectors", "Sectors", Network],
   ["audit", "Audit log", History],
   ["mail", "Mail queue", Mail],
   ["smtp", null, Send],

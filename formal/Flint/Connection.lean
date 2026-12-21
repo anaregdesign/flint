@@ -21,15 +21,14 @@ structure State where
 
 def initial : State := ⟨⟨1, 1⟩, false, []⟩
 
-def reconnect (s : State) : Bool := !s.connected && s.generation.grant > 1
+def needsConfirmation (s : State) : Bool := !s.connected
 
-/-- Paused consent and code exchange check both counters. Missing fields in
-older records decode to zero and cannot authorize a decision. -/
+/-- Paused consent and code exchange check both counters. Both must be positive. -/
 def current (s : State) (g : Generation) : Bool :=
   decide (0 < g.grant ∧ 0 < g.consent ∧ g = s.generation)
 
 def allowed (s : State) (g : Generation) (claims : List String) (confirmed : Bool) : Bool :=
-  current s g && (confirmed || (!reconnect s && claims.all s.claims.contains))
+  current s g && (confirmed || (!needsConfirmation s && claims.all s.claims.contains))
 
 def connect (s : State) (claims : List String) : State :=
   {s with connected := true, claims := (s.claims ++ claims).eraseDups}
@@ -58,7 +57,7 @@ inductive History (start : State) : State → Prop where
 variable {s later : State} {g : Generation} {cs : List String} {approved : Bool}
 
 theorem approval_required (ok : allowed s g cs approved) :
-    current s g ∧ (reconnect s ∨ (∃ c ∈ cs, c ∉ s.claims) → approved) := by
+    current s g ∧ (needsConfirmation s ∨ (∃ c ∈ cs, c ∉ s.claims) → approved) := by
   simp [allowed] at ok
   grind
 
@@ -93,11 +92,16 @@ theorem disconnect_final (h : History (disconnect s) later)
   have stale : g ≠ later.generation := fun eq => ne (congrArg Generation.grant eq)
   simp [active, current, allowed, granted, stale, ne]
 
+theorem first_use (ok : allowed s g cs false) : s.connected := by
+  simp [allowed, needsConfirmation] at ok
+  exact ok.2.1
+
 theorem examples :
     let s := connect initial []
     let off := disconnect s
     let again := connect off ["email"]
-    allowed initial initial.generation [] false ∧ s.connected ∧
+    ¬allowed initial initial.generation [] false ∧ allowed initial initial.generation [] true ∧
+    s.connected ∧ allowed s s.generation [] false ∧
     ¬allowed s s.generation ["email"] false ∧
     ¬allowed off off.generation [] false ∧ allowed off off.generation [] true ∧
     ¬active again s.generation ∧ granted again off.generation = ["email"] ∧

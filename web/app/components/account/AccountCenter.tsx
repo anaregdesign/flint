@@ -112,6 +112,7 @@ export function AccountCenter({ account, onAccept }: { account?: string; onAccep
           <h2>{t("Account deletion")}</h2>
           <Link to="/account/apps">{t("Review connected apps")}</Link>
           <p>{t("Deleting this ID ends access across apps. Check older or disconnected apps too. Export your data and transfer ownership of articles and other work first.")}</p>
+          <p>{t("Deleting this account permanently disables sign-in for every application you registered as a developer.")}</p>
           <p>{t("Contact your {service} administrator to request deletion. Creating another account with this address will give you a new identity.")}</p>
           {deletion ? <>
             <strong>{label("pending")} · <Time value={deletion.requested} /></strong>
