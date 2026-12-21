@@ -25,7 +25,7 @@ Run the no-argument initializer offline with writers fenced. Check the issuer,
 history reservation and any required restore evidence. Transition the
 deployment to initializing under its observed version before changing the
 roster, registry or queue. Complete the census if absent, reconcile the
-OIDC policy, then validate the current queue and reconcile restored jobs. Reject jobs without a valid generation and history. Only the same initialization may seal
+OIDC policy, then validate the current queue and reconcile restored jobs. Reject jobs without a valid outbox state and history. Only the same initialization may seal
 the ready marker. An interruption must leave the issuer closed. Resume
 under the same target with traffic still fenced. For a restore, invalidate
 prior ephemeral authority and notifications, reconcile outstanding deletion
@@ -41,80 +41,105 @@ database is an explicit operator action.
 
 ## Job and outbox
 
-In the same Apply as the business decision write the sealed mail, event,
-consent purge or terms purge row. Each row is its own outbox. The Server
-finishes at Flashlight, including receipt reconciliation. There is no call
-to Whistle on an anonymous signup or recovery path. All [atomic limits](external-specification.md#atomic-changes)
-apply to the expanded transaction. Split fan-out into at most 20 children
-and the remaining parent per decision. Delete at most 20 consent or terms
-entries per step with a guarded tombstone and saved progress. Never defer
-the loss of authority to physical cleanup.
+[Issue #67](https://github.com/anaregdesign/flint/issues/67) replaces the
+Flint retry scheduler in #58. Use new storage and a clean topic set. Fence
+old replicas and publishers. Reject old deployment markers and v1 job and
+continuation messages. Do not convert a live queue or run mixed writers.
 
-Bind immutable publication inputs to issuer, history, opaque key, kind and a
-positive generation. Derive an ASCII producer ID within 64 characters. Use
-a versioned reference with no address, token, subject, destination URL or
-message body. Round earliest dispatch up and finite expiry down to Unix
-milliseconds. Do not publish an empty interval. Use zero expiry for purges.
-Keep exact business time in the sealed row. The existing expiry index
-discovers the next check, independently of the business due time, lease
-end and notification deadline. An expired message never authorizes sending.
+### D1 · One publication per unit of work
 
-1. A dedicated periodic Push discovers rows using a fixed exclusive cutoff
-   and bounded pages of at most 100 candidates. Re-read the current primary
-   row for each decision. Carry the continuation and any unvisited suffix
-   across calls in a guarded, encrypted checkpoint. An empty page with a
-   token continues the same walk. A failed item stays discoverable on
-   another pass. Never roll a competing checkpoint backwards. After
-   exhaustion begin a new walk with a fresh cutoff. Invalid continuations
-   require a restart. A continuation Push is a latency hint. Missing,
-   repeated or late ticks cannot authorize an effect.
-2. Record the first submission time before sending. Confirm a publication
-   ID only against the same unclaimed generation. An authenticated Push
-   can win before that update. Never recreate removed work from a reply.
-   Resolve an uncertain admission with LookupPublish. Only submit identical
-   bytes within the original seven-day window on a trusted clock. At the
-   boundary or on rollback before the first send, use lookup only. Require
-   operator reconciliation for an unresolvable admission. GetEvent tracks
-   accepted obligations. Never bypass an open DLQ by republishing. A replay
-   of a producer key is not evidence of business completion.
-3. A Worker may perform one external effect only after the exact Job,
-   history, generation, eligibility, account/link or registration bindings,
-   time and deployment were guarded and its unique lease was confirmed.
-   Verify the same immutable reference for redrives. Keep the due time
-   stable during the claim. A new lease ends at the earlier of claim plus
-   30 seconds and the notification deadline. Use a fresh version and lease
-   ID for each attempt. A signed notification retains its own jti across
-   attempts. Account deletion notifications can validly outlive the account.
-4. Check time immediately before sending and at completion. A live matching
-   lease can complete once. Success releases the payload. Persist a failure
-   and advance the generation with new due time equal to the claim time
-   plus FLINT_RETRY_INTERVAL. Schedule the retry with not_before, including
-   when the next periodic reconciliation repairs missing publication.
-   After lease loss require the original transport's acknowledgement
-   before advancing. A duplicate or operator redrive can acknowledge the
-   persisted claim. Hold open DLQs, absent evidence and unresolved
-   admissions for reconciliation. Quarantine mismatched producer IDs.
-   Recovery uses the later of that due time and recovery.
-   Do not dispatch again past the deadline. A manual retry requires the
-   existing proof, failure, eligibility and audit guards. An attempted
-   submission can only be advanced before its due time. At and after
-   release keep transport recovery and DLQ disposition with Whistle,
-   including on an uncertain publication. Advance the
-   generation atomically. CancelScheduled is optional cleanup. A lost
-   cancellation race cannot let an obsolete generation act.
-5. Resolve uncertain Apply results by exact receipt within the request
-   budget. An absent receipt is inconclusive. Never repeat an uncertain
-   business change blindly. External effects can repeat after a lost
-   result. Preserve single-use links and RP deduplication by issuer and jti.
-   Report shared delivery outcomes separately from per-process metrics.
-   Only explicitly disposable expired versions may be collected. Deleting
-   an expired receipt must not create another receipt.
+Create the encrypted mail, event, consent purge or terms purge row in the
+same guarded Apply as the business decision. It is its own outbox. The
+Server finishes at Flashlight, including receipt reconciliation. A failed
+Publish cannot undo account creation or reveal whether signup or recovery
+issued a link. Keep [atomic limits](external-specification.md#atomic-changes).
+
+A Whistle Tick on flint.reconcile prompts the Worker to query the expiry
+index with a fixed exclusive cutoff. Read at most 100 candidates per page,
+revalidate rows, and checkpoint the cursor and unvisited suffix under a
+version guard. Continue even on an empty page with a token. Reject stale
+writes, restart invalid cursors and leave failed work discoverable.
+A flint.continue.v2 hint may accelerate another page. A late, duplicate or
+missed Tick is safe. The checkpoint and business records govern progress.
+
+Use a non-reused key, issuer/history scope, topic, step and immutable time
+bounds to bind the flint.job.v2 reference and producer ID. Include no
+account, address, token, subject, destination or body. Only a new chunk
+of a multi-step operation can advance the step. Round the earliest release
+up and finite expiry down to milliseconds. Require a positive release and
+a nonempty interval. Only purge jobs have zero expiry.
+
+Persist the initial submission time before the call. After an ambiguous
+result look up the same ID. Retry identical bytes only on confirmed absence
+within the original seven-day window, allowing a full four-second RPC
+budget strictly inside that window. A rollback before first submission or
+an exhausted margin latches lookup-only. Quarantine conflicting identities.
+Unresolved work requires operator investigation. Bind acceptance by guarded
+reply, lookup, or a verified early Push for that publication. Late replies
+cannot overwrite newer work, change a claim or resurrect a removed job.
+Once accepted, no periodic GetEvent, re-publication or local retry timer.
+Index notifications for expiry cleanup only. Remove accepted purge work
+from the due index, retaining its primary row until progress or completion.
+
+### D2 · Execute one Whistle attempt
+
+Whistle owns scheduling, attempt budgets, backoff, delivery history, DLQ
+and Redrive. It can retry any non-2xx. Only the original immutable message
+can retry. Never create a new publication to bypass a transport decision.
+Use an exclusive business deadline, even when broker time differs. Re-read
+the account, link, registration and destination as applicable. A revoked
+grant or a stale destination cannot authorize delivery. Some deletion
+notifications can outlive an account.
+
+For SMTP and RP calls, commit an execution claim before I/O. Scope it to
+the exact job, history, step, publication and delivery attempt, with a fresh
+version. Bound it by 30 seconds, the request work budget and business expiry.
+Do not dispatch with less than five seconds available. Recheck time before
+sending and completing. Concurrent deliveries observing a live claim must
+fail retryably. Only another authenticated Push can replace an expired
+claim under the current version and eligibility checks. There is no
+independent recovery that could restart a dead letter.
+
+- On confirmed success remove the matching job. A repeated Push after removal
+  succeeds without sending. A stale history or completed step is a no-op.
+- On a temporary failure release only the matching live claim. Preserve the
+  publication, step, original release, link and deadline. Return 503 even
+  after the failure is saved. Only Whistle schedules the next attempt.
+- A definitive SMTP RCPT rejection (5xx) finishes delivery only after a
+  negative SMTP observation and removal are committed. Transport, relay
+  configuration and ambiguous failures remain retryable.
+- A live claim, premature attempt, unresolved storage outcome or stale
+  completion cannot confirm success. Resolve ambiguous writes by exact
+  receipt. A missing receipt is inconclusive. Never retry the external call
+  in the same invocation. SMTP acceptance followed by a crash before commit
+  can duplicate mail. Keep links single-use and RP jti stable across attempts.
+
+### D3 · Progress and restore
+
+Split event fan-out into at most 20 children and the remaining parent per
+decision. Purge at most 20 items per guarded tombstone check. Commit the
+cursor and next step together. Reject overflow. Invalidate authorization
+at the original decision. Physical cleanup is independent. Never discard a
+deletion obligation on DLQ or during restore. On an explicitly fenced restore,
+change history, drop old notifications and preserve deletion progress under
+new publication identities. Expired records may be collected only after
+checking type, time and observed version. Collect receipts without generating
+a new receipt.
+
+### D4 · Routes and operations
+
+Use one authenticated Push subscription per route and the same route name
+in flint.NAME, flint.NAME.worker and /push/NAME. Routes are reconcile,
+mail.auth (mail carrying a link token), mail.notification (other mail),
+events and purge. Check the route against the durable job. Keep operator
+authority outside the issuer and Worker. Show only the guarded business
+inventory, broker references and SMTP observation in Admin. Use Whistle
+for delivery history, pause, dead letters and authorized Redrive. No manual
+Flint reschedule. Monitor and redrive unresolved purges. Do not Discard them.
 
 ## Push boundary
 
-Use one Push subscription per route. Paths are /push/ followed by reconcile,
-mail, events or purge. The corresponding Topic is flint.NAME and Subscription
-flint.NAME.worker. Check the route's bearer before decoding, or explicitly
+Check the route's bearer before decoding, or explicitly
 require a private authenticated ingress that cannot be bypassed. Require
 TLS outside trusted ingress or loopback. Validate bounded Protobuf JSON
 (up to 512 KiB), envelope, transport identity, lane, Topic, Subscription,
@@ -128,9 +153,7 @@ the response. Bound external calls by the job, lease and request, leaving
 four seconds for persistence and reconciliation. Refuse to start with
 under one second available for the external call. Keep the five-second
 RP limit. A Push lease cannot be extended. Return 204 only for durable
-progress or a verified no-op, including an already guarded claim recoverable
-on expiry. Reject malformed or unauthorized requests with 4xx. Retryable
+progress or a verified no-op, excluding a live claim. Reject malformed or unauthorized requests with 4xx. Retryable
 failure, early delivery and unresolved storage decisions require a non-2xx
-response. Whistle's transport retry and DLQ are separate from business
-rescheduling. Pause stops new reservations. Fence running attempts before
+response. Whistle manages all delivery retries. Pause stops new reservations. Fence running attempts before
 maintenance. Observe backlog, stale leases, errors and unresolved DLQs.

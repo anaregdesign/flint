@@ -34,13 +34,14 @@ theorem resume_bound {authorized : Bool} {current : Scope} {c : Cursor} {positio
     authorized = true ∧ current = c.scope ∧ c.position = position := by
   simpa [resume, and_assoc] using ok
 
-/-- One owner read per dashboard session. A filtered session list reads one owner. -/
+/-- The mail view and the mixed dashboard may guard three keys per candidate
+(message, account, link). A filtered session list reads one owner. -/
 def candidateLimit : View → Nat
-  | .dashboard => 10
+  | .dashboard | .mail => 7
   | _ => 20
 
 def guardCost : View → Nat → Nat
-  | .dashboard, n => n + n
+  | .dashboard, n | .mail, n => 3 * n
   | .sessions, n => n + 1
   | _, n => n
 
@@ -48,6 +49,12 @@ theorem guard_budget {view : View} {n wrapper : Nat}
     (bounded : n ≤ candidateLimit view) (overhead : wrapper ≤ 9) :
     guardCost view n + wrapper ≤ 32 := by
   cases view <;> simp [candidateLimit, guardCost] at * <;> omega
+
+/-- Eight distinct messages and their separate accounts and links can exceed
+the transaction budget even with no further per-candidate reads. -/
+theorem mail_budget_boundary :
+    guardCost .mail (candidateLimit .mail) + 9 ≤ 32 ∧
+    guardCost .mail (candidateLimit .mail + 1) + 9 > 32 := by decide
 
 /-- A candidate's observed version belongs to the same guard batch as the
 authorization and deployment checks. It may represent observed absence. -/
@@ -117,45 +124,66 @@ theorem session_authority {now history owner key : Nat} {a : Account} {s : Store
   exact ⟨ok.1.1, ok.1.2.1, ok.1.2.2.1, ok.1.2.2.2.1, ok.1.2.2.2.2.1,
     ok.1.2.2.2.2.2, ok.2.2.2⟩
 
+/-- D4. The publication states are authenticated application evidence. A
+pending record can include an uncertain Publish. The accepted constructor
+requires an already validated opaque Whistle publication ID. -/
+inductive Publication where
+  | pending | lookupOnly | quarantined | accepted (id : Nat)
+  deriving DecidableEq
+
+def publicationID : Publication → Option Nat
+  | .accepted id => some id
+  | _ => none
+
+inductive MailTopic where
+  | auth | notification
+  deriving DecidableEq
+
 structure Mail where
   history : Nat
-  lastAttemptFailed : Bool
-  lease : Option Nat
-  submitted : Bool
-  nextAttempt : Nat
+  jobHistory : Nat
   deadline : Nat
+  purpose : Nat
+  topic : MailTopic
+  publication : Publication
+  privateContents : Nat
 
-/-- The worker reports failure only while it owns this exact delivery lease. -/
-def reportFailure (lease : Nat) (m : Mail) : Option Mail :=
-  if m.lease = some lease then some {m with lastAttemptFailed := true, lease := none, submitted := false}
-  else none
+structure MailRow where
+  purpose : Nat
+  topic : MailTopic
+  deadline : Nat
+  publication : Publication
+  deriving DecidableEq
 
-theorem superseded_failure {m : Mail} {lease : Nat} (superseded : m.lease ≠ some lease) :
-    reportFailure lease m = none := by
-  simp [reportFailure, superseded]
+/-- Eligibility is the result of checking the current account and, when
+applicable, the link in the guarded read. No broker action is represented. -/
+def inspectMail (authorized eligible : Bool) (now history : Nat) (m : Mail) : Option MailRow :=
+  if authorized && eligible && decide (m.history = history ∧ m.jobHistory = history ∧ now < m.deadline)
+  then some ⟨m.purpose, m.topic, m.deadline, m.publication⟩ else none
 
-/-- The caller validates the account and any purpose-bound link in the same
-transaction. Rescheduling leaves all message data and the original deadline intact. -/
-def retry (now history : Nat) (eligible : Bool) (m : Mail) : Option Mail :=
-  if eligible && m.lastAttemptFailed &&
-      decide (m.lease = none ∧ m.history = history ∧ now < m.deadline ∧ (m.submitted = false ∨ now < m.nextAttempt)) then
-    some {m with nextAttempt := now, lastAttemptFailed := false, submitted := false}
-  else none
+theorem mail_visibility {authorized eligible : Bool} {now history : Nat} {m : Mail} {row : MailRow} :
+    inspectMail authorized eligible now history m = some row ↔
+    authorized = true ∧ eligible = true ∧ m.history = history ∧ m.jobHistory = history ∧
+    now < m.deadline ∧ row = ⟨m.purpose, m.topic, m.deadline, m.publication⟩ := by
+  simp [inspectMail, and_assoc, eq_comm (a := row)]
 
-theorem retry_once {now history : Nat} {eligible : Bool} {m out : Mail}
-    (ok : retry now history eligible m = some out) :
-    eligible = true ∧ m.lastAttemptFailed = true ∧ m.lease = none ∧
-    m.history = history ∧ now < m.deadline ∧ out.deadline = m.deadline ∧
-    out.nextAttempt = now ∧ (∀ t, retry t history true out = none) := by
-  simp [retry] at ok
-  obtain ⟨⟨⟨auth, failed⟩, free, same, live, _⟩, rfl⟩ := ok
-  simp [auth, failed, free, same, live, retry]
+theorem publication_evidence {authorized eligible : Bool} {now history id : Nat}
+    {m : Mail} {row : MailRow} (shown : inspectMail authorized eligible now history m = some row) :
+    publicationID row.publication = some id ↔ m.publication = .accepted id := by
+  obtain ⟨_, _, _, _, _, rfl⟩ := mail_visibility.mp shown
+  cases m.publication <;> simp [publicationID]
 
-/-- After release a transport may have entered the DLQ. The issuer cannot
-infer its absence from a failed SMTP status or a missing publication ID. -/
-theorem retry_transport_fence {now history : Nat} {eligible : Bool} {m : Mail}
-    (sent : m.submitted = true) (release : m.nextAttempt ≤ now) :
-    retry now history eligible m = none := by
-  simp [retry, sent, Nat.not_lt.mpr release]
+/-- At equal eligibility and public metadata the output is independent of
+recipients, link tokens, contents and transport details. -/
+theorem mail_redaction (authorized eligible : Bool) (now history replacement : Nat) (m : Mail) :
+    inspectMail authorized eligible now history { m with privateContents := replacement } =
+      inspectMail authorized eligible now history m := by rfl
+
+theorem mail_examples :
+    let m : Mail := ⟨1, 1, 10, 2, .auth, .pending, 23⟩
+    inspectMail true true 9 1 m = some ⟨2, .auth, 10, .pending⟩ ∧
+    inspectMail true true 9 1 {m with publication := .accepted 5} = some ⟨2, .auth, 10, .accepted 5⟩ ∧
+    inspectMail true true 10 1 m = none ∧ inspectMail true false 9 1 m = none ∧
+    inspectMail false true 9 1 m = none ∧ inspectMail true true 9 2 m = none := by decide
 
 end Flint.AdminStorage

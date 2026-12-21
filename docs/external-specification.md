@@ -228,6 +228,8 @@ The following release tests apply together with the administrative qualification
 
 Follow the [repository architecture](architecture.md). Use three Go modules, Core, Server and Worker, and one Web application. The [stateless replicas and Push contract](worker.md) governs initialization, delivery and recovery. Use the designated Web application skill, Bun and [react-router-clean-architecture](https://github.com/anaregdesign/react-router-clean-architecture) for the Web UI. Package the Server and static UI together. Ship Worker as an independent image.
 
+[Issue #67](https://github.com/anaregdesign/flint/issues/67) delegates delivery to Whistle under [D1–D4](worker.md#job-and-outbox). A confirmed transient failure still rejects the Push. Only durable completion, progress, retirement or verified obsolescence permits acknowledgement. A lost claim reply grants no permission to send.
+
 ### Runtime configuration
 
 - Supply runtime tuning parameters exclusively through the process environment. Invoke Flint with **no arguments**. Reject any argument after the executable, including an empty string, before reading configuration. Abort startup before opening listeners or contacting dependencies on any configuration error. Diagnostics must omit argument and environment values.

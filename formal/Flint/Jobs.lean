@@ -1,207 +1,169 @@
-/-!
-One external notification and its fixed issuer, history and deadline.
-Times are nonnegative seconds. Versions stand for fresh Flashlight stamps.
-Every successful step is a serialized, guarded change of the same job.
-The actor, eligibility checks, input binding and receipt are verified outside
-this model. A lost claim reply can leave a durable lease. Permission to
-start external I/O requires independent confirmation and a fresh time check.
-A terminal row models absence under a non-reused key.
--/
+import Flint.Push
+
+/-! D2. Fix an immutable (history, key, step, publication) and a valid Push.
+Times below are integer milliseconds. Flashlight CAS serializes writes.
+The adapter authenticates delivery, checks its binding and re-reads eligibility.
+A receipt may be lost even though the state transition committed. -/
 namespace Flint.Jobs
 
-inductive Role where
-  | server | executor | reconciler | admin
-  deriving DecidableEq
-
-structure Policy where
-  history : Nat
-  deadline : Nat
-  retry : Nat
-
-structure Lease where
-  id : Nat
-  start : Nat
+structure Claim where
+  attempt : Nat
   stop : Nat
-  deriving DecidableEq
+  deriving DecidableEq, Repr
 
 structure Row where
-  generation : Nat
   version : Nat
-  due : Nat
-  lease : Option Lease
-  failed : Bool
+  claim : Option Claim
   closed : Bool
+  deriving DecidableEq, Repr
+
+def initial : Row := ⟨0, none, false⟩
 
 structure Request where
-  role : Role
-  history : Nat
-  generation : Nat
   version : Nat
+  attempt : Nat
   now : Nat
+  workEnd : Nat
   eligible : Bool
 
-def current (p : Policy) (s : Row) (r : Request) : Bool :=
-  decide (r.history = p.history ∧ r.generation = s.generation ∧
-    r.version = s.version ∧ s.closed = false)
+def busy (s : Row) (now : Nat) : Bool :=
+  s.claim.any fun c => now < c.stop
 
-def claimable (p : Policy) (s : Row) (r : Request) : Bool :=
-  current p s r && r.eligible && decide (r.role = .executor ∧ s.lease = none ∧
-    s.due ≤ r.now ∧ r.now < p.deadline)
+def untilTime (deadline : Nat) (r : Request) :=
+  min (r.now + 30000) (min deadline r.workEnd)
 
-def claimed (p : Policy) (s : Row) (r : Request) (token : Nat) : Row :=
-  { s with
-    version := s.version + 1, failed := false,
-    lease := some ⟨token, r.now, min (r.now + 30) p.deadline⟩ }
+def claimable (deadline : Nat) (s : Row) (r : Request) : Bool :=
+  !s.closed && r.eligible && !busy s r.now && decide
+    (s.version = r.version ∧ r.now + 5000 ≤ untilTime deadline r)
 
-def owns (p : Policy) (s : Row) (r : Request) (l : Lease) : Bool :=
-  current p s r && decide (r.role = .executor ∧ s.lease = some l ∧
-    l.start ≤ r.now ∧ r.now < l.stop ∧ r.now < p.deadline)
-
-def send (p : Policy) (s : Row) (r : Request) (l : Lease) (confirmed : Bool) : Bool :=
-  confirmed && owns p s r l
-
-def close (s : Row) : Row :=
-  { s with version := s.version + 1, closed := true, lease := none }
-
-def reschedule (s : Row) (due : Nat) (failed : Bool) : Row :=
-  { s with
-    generation := s.generation + 1, version := s.version + 1,
-    due, failed, lease := none }
-
-inductive Action where
-  | claim (token : Nat)
-  | finish (lease : Lease) (success : Bool)
-  | recover (lease : Lease)
-  | manual
-  | retire
-  | cancelWake
-
--- Delivery cancellation is advisory. Only a guarded row transition can
--- invalidate a generation. An unsendable retry can remain until cleanup.
-def step (p : Policy) (s : Row) (event : Request × Action) : Row :=
-  let (r, a) := event
-  if current p s r then
-    match a with
-    | .claim id => if claimable p s r then claimed p s r id else s
-    | .finish l ok =>
-      if owns p s r l then
-        if ok then close s else reschedule s (l.start + p.retry) true
-      else s
-    | .recover l =>
-      if r.role = .reconciler ∧ s.lease = some l ∧ l.stop ≤ r.now ∧
-          r.now < p.deadline ∧ r.eligible then
-        reschedule s (max r.now (l.start + p.retry)) false
-      else s
-    | .manual =>
-      if r.role = .admin ∧ r.eligible ∧ s.failed ∧ s.lease = none ∧ r.now < p.deadline then
-        reschedule s r.now false
-      else s
-    | .retire =>
-      if (r.role = .executor ∨ r.role = .reconciler) ∧
-          (p.deadline ≤ r.now ∨ r.eligible = false) then close s else s
-    | .cancelWake => s
+def acquire (deadline : Nat) (s : Row) (r : Request) : Row :=
+  if claimable deadline s r then
+    ⟨s.version + 1, some ⟨r.attempt, untilTime deadline r⟩, false⟩
   else s
 
-variable {p : Policy} {s : Row} {r : Request} {l : Lease}
+def owns (s : Row) (version attempt now : Nat) : Bool :=
+  !s.closed && s.version == version &&
+    s.claim.any fun c => c.attempt == attempt && now < c.stop
 
-theorem claim_guard (ok : claimable p s r = true) :
-    r.history = p.history ∧ r.generation = s.generation ∧ r.version = s.version ∧
-    s.closed = false ∧ r.eligible = true ∧ r.role = .executor ∧ s.lease = none ∧
-    s.due ≤ r.now ∧ r.now < p.deadline := by
-  simpa [claimable, current, and_assoc] using ok
+def send (s : Row) (version attempt now : Nat) (confirmed : Bool) : Bool :=
+  confirmed && owns s version attempt now &&
+    s.claim.any fun c => now + 5000 ≤ c.stop
 
-theorem unknown_claim (p : Policy) (s : Row) (r : Request) (l : Lease) :
-    send p s r l false = false := rfl
+inductive Outcome | success | rejected | transient deriving DecidableEq
 
-theorem lease_bound (ok : claimable p s r = true) (token : Nat) :
-    let t := step p s (r, .claim token)
-    t.lease = some ⟨token, r.now, min (r.now + 30) p.deadline⟩ ∧
-    r.now < min (r.now + 30) p.deadline ∧
-    ∀ other, claimable p t other = false := by
-  have guard : current p s r = true := by
-    simp only [claimable, Bool.and_eq_true] at ok
-    exact ok.1.1
-  have live := (claim_guard ok).2.2.2.2.2.2.2.2
-  simp only [step, guard, ok, ↓reduceIte]
-  refine ⟨rfl, by omega, ?_⟩
-  intro other
-  simp [claimable, claimed]
+-- A temporary failure releases the claim. The immutable publication is
+-- unchanged. A stale result can neither delete nor release another claim.
+def finish (s : Row) (version attempt now : Nat) (out : Outcome) : Row :=
+  if owns s version attempt now then
+    ⟨s.version + 1, none, out != .transient⟩
+  else s
 
--- The incoming Whistle message, including its original due time, is
--- unchanged by a claim. The retry schedule derives from the lease start.
-theorem leased_generation_immutable (p : Policy) (s : Row) (r : Request) (token : Nat) :
-    let t := step p s (r, .claim token)
-    t.generation = s.generation ∧ t.due = s.due := by
-  simp only [step]
-  repeat' first | split | simp [claimed]
+def response (s : Row) (version attempt now : Nat) (out : Outcome)
+    (confirmed : Bool) : Push.Result :=
+  if !confirmed || !owns s version attempt now then .unknown
+  else match out with
+    | .success => .completed
+    | .rejected => .terminal true
+    | .transient => .temporary
 
-theorem stale_completion (ok : Bool)
-    (stale : r.history ≠ p.history ∨ r.generation ≠ s.generation ∨ r.version ≠ s.version ∨
-      s.lease ≠ some l ∨ l.stop ≤ r.now ∨ p.deadline ≤ r.now) :
-    step p s (r, .finish l ok) = s := by
-  have lost : owns p s r l ≠ true := by
-    intro heldLease
-    simp only [owns, current, Bool.and_eq_true, decide_eq_true_eq] at heldLease
-    obtain ⟨⟨h, g, v, _⟩, _, held, _, live, usable⟩ := heldLease
-    simp [h, g, v, held, Nat.not_le.mpr live, Nat.not_le.mpr usable] at stale
-  simp [step, lost]
+variable {d v a t : Nat} {s : Row} {r : Request}
 
-theorem recovery (guard : current p s r = true) (role : r.role = .reconciler)
-    (held : s.lease = some l) (eligible : r.eligible = true) (live : r.now < p.deadline) :
-    step p s (r, .recover l) =
-      if l.stop ≤ r.now then reschedule s (max r.now (l.start + p.retry)) false else s := by
-  simp [step, guard, role, held, eligible, live]
+theorem claim_guard (ok : claimable d s r) :
+    s.closed = false ∧ r.eligible ∧ busy s r.now = false ∧ s.version = r.version ∧
+    r.now + 5000 ≤ d ∧ r.now + 5000 ≤ r.workEnd := by
+  simp [claimable, untilTime, Nat.le_min, and_assoc] at ok
+  exact ok
 
-theorem retry_bound (held : owns p s r l = true) :
-    let t := step p s (r, .finish l false)
-    t.generation = s.generation + 1 ∧ t.lease = none ∧ t.due = l.start + p.retry ∧
-    ∀ next, claimable p t next = true → l.start + p.retry ≤ next.now ∧ next.now < p.deadline := by
-  have guard : current p s r = true := by
-    simp only [owns, Bool.and_eq_true] at held
-    exact held.1
-  simp only [step, guard, held, ↓reduceIte]
-  refine ⟨rfl, rfl, rfl, ?_⟩
-  intro next ok
-  exact (claim_guard ok).2.2.2.2.2.2.2
+theorem unknown_claim : send s v a t false = false := rfl
 
-theorem cancel_fences (guard : current p s r = true) (role : r.role = .admin)
-    (failed : s.failed = true) (free : s.lease = none) (eligible : r.eligible = true)
-    (live : r.now < p.deadline) (late : Request) :
-    let t := step p s (r, .manual)
-    t.generation = s.generation + 1 ∧ t.failed = false ∧ t.due = r.now ∧
-    step p t (late, .cancelWake) = t := by
-  simp [step, guard, role, failed, free, eligible, live, reschedule]
+theorem lease_bound (ok : claimable d s r) :
+    let next := acquire d s r
+    next.claim = some ⟨r.attempt, untilTime d r⟩ ∧
+    untilTime d r ≤ d ∧ untilTime d r ≤ r.workEnd ∧
+    ∀ other : Request, other.now < untilTime d r → claimable d next other = false := by
+  simp [acquire, busy, claimable] at * <;> grind [untilTime, busy]
 
--- Even after repeated unknown results, delayed requests and competing
--- attempts, versions and generations cannot decrease or reopen a closed row.
-theorem trace_safe (p : Policy) (s : Row) (events : List (Request × Action)) :
-    let t := events.foldl (step p) s
-    s.generation ≤ t.generation ∧ s.version ≤ t.version ∧ (s.closed = true → t = s) := by
+theorem stale_completion (out : Outcome) (lost : owns s v a t = false) :
+    finish s v a t out = s ∧ response s v a t out true = .unknown := by
+  simp [finish, response, lost]
+
+theorem expiry_replaces (ok : claimable d s r) (old : Claim)
+    (held : s.claim = some old) (out : Outcome) (late : Nat) :
+    old.stop ≤ r.now ∧
+    finish (acquire d s r) s.version old.attempt late out = acquire d s r := by
+  have idle := (claim_guard ok).2.2.1
+  simp [busy, held] at idle
+  simp [idle, acquire, ok, finish, owns]
+
+theorem retry_bound (held : owns s v a t) :
+    finish s v a t .transient = ⟨s.version + 1, none, false⟩ ∧
+    response s v a t .transient true = .temporary := by
+  simp [finish, response, held]
+
+theorem ack_iff (out : Outcome) (confirmed : Bool) :
+    Push.durable (response s v a t out confirmed) ↔
+      confirmed ∧ owns s v a t ∧ out ≠ .transient := by
+  cases out <;> cases confirmed <;> cases h : owns s v a t <;> simp [response, h, Push.durable]
+
+theorem expired_never_sends (c : Claim) (held : s.claim = some c) (late : c.stop ≤ t) :
+    send s v a t true = false := by
+  simp [send, owns, held, Nat.not_lt.mpr late]
+
+inductive Action
+  | push (r : Request)
+  | complete (version attempt now : Nat) (out : Outcome)
+  | retire
+
+def step (d : Nat) (s : Row) : Action → Row
+  | .push req => acquire d s req
+  | .complete version attempt now out => finish s version attempt now out
+  | .retire => if s.closed then s else ⟨s.version+1, none, true⟩
+
+def safe (d : Nat) (s : Row) : Prop :=
+  (s.closed = true → s.claim = none) ∧ ∀ c, s.claim = some c → c.stop ≤ d
+
+theorem trace_safe (events : List Action) (valid : safe d s) :
+    let last := events.foldl (step d) s
+    safe d last ∧ s.version ≤ last.version ∧ (s.closed = true → last = s) := by
   induction events generalizing s with
-  | nil => simp
-  | cons event rest ih =>
-    have mono : s.generation ≤ (step p s event).generation ∧ s.version ≤ (step p s event).version := by
-      rcases event with ⟨r, a⟩
-      cases a <;> simp only [step] <;> repeat' first | split | simp [claimed, close, reschedule]
-    obtain ⟨g, v, _⟩ := ih (step p s event)
+  | nil => simp [valid]
+  | cons e rest ih =>
+    have one : safe d (step d s e) ∧ s.version ≤ (step d s e).version ∧
+        (s.closed = true → step d s e = s) := by
+      cases e with
+      | push req =>
+        by_cases ok : claimable d s req = true
+        · have live := (claim_guard ok).1
+          have limit := (lease_bound ok).2.1
+          simp [step, acquire, ok, safe, live, limit]
+        · simp [step, acquire, ok, valid]
+      | complete version attempt now out =>
+        by_cases ok : owns s version attempt now = true
+        · have live : s.closed = false := by simp [owns] at ok; exact ok.1.1
+          simp [step, finish, ok, safe, live]
+        · simp [step, finish, ok, valid]
+      | retire =>
+        cases h : s.closed
+        · simp [step, h, safe]
+        · simp [step, h, valid]
+    obtain ⟨inv, mono, stays⟩ := ih one.1
     simp only [List.foldl_cons]
-    refine ⟨Nat.le_trans mono.1 g, Nat.le_trans mono.2 v, ?_⟩
+    refine ⟨inv, Nat.le_trans one.2.1 mono, ?_⟩
     intro closed
-    have same : step p s event = s := by simp [step, current, closed]
-    rw [same]
-    exact (ih s).2.2 closed
+    rw [stays (by rw [one.2.2 closed, closed]), one.2.2 closed]
 
-theorem old_generation (events : List (Request × Action)) (a : Action)
-    (old : r.generation < s.generation) :
-    let t := events.foldl (step p) s
-    step p t (r, a) = t ∧ claimable p t r = false := by
-  have stale := Nat.ne_of_lt (Nat.lt_of_lt_of_le old (trace_safe p s events).1)
-  simp [step, claimable, current, stale]
+theorem initial_safe (d : Nat) : safe d initial := by simp [safe, initial]
 
-theorem expired_never_sends (events : List (Request × Action)) (l : Lease) (confirmed : Bool)
-    (ended : p.deadline ≤ r.now) :
-    let t := events.foldl (step p) s
-    claimable p t r = false ∧ send p t r l confirmed = false := by
-  simp [claimable, send, owns, Nat.not_lt.mpr ended]
+theorem recovery_examples :
+    let first := acquire 60000 initial ⟨0,1,0,10000,true⟩
+    let next := acquire 60000 first ⟨1,2,10000,30000,true⟩
+    let released := finish next 2 2 12000 .transient
+    let final := acquire 60000 released ⟨3,3,14000,34000,true⟩
+    send first 1 1 0 true ∧ ¬send first 1 1 0 false ∧
+    acquire 60000 first ⟨1,2,9999,30000,true⟩ = first ∧
+    finish next 1 1 10000 .success = next ∧ send next 2 2 10000 true ∧
+    ¬Push.durable (response next 2 2 12000 .transient true) ∧
+    (finish final 4 3 15000 .success).closed ∧
+    ¬Push.durable (response final 4 3 15000 .success false) := by decide
 
 end Flint.Jobs
