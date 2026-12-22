@@ -34,7 +34,7 @@ run_cmd do
       ("access-options", "75766e923289bb11365727af30fb82b96ed09720"),
       ("oauth", "cd468be74cc102abd382119ccad1b4a6b152f254"),
       ("worker", "4b47669b55169d089721d90a0e1736d19a09518e"),
-      ("scale", "126ac002b2f90917df2c9b6d95283cf5d2cc6e9a"),
+      ("scale", "e218a51f8349b7291bafa30736a14c3227597e9a"),
       ("subscribe-many", "5a17d3f25ff99537ae84fb9eeb2b6d1203c50122"),
       ("wake", "d44416f6a92d05bde33ee5b06784e27f7bce4c06"),
       ("namespace", "eeaebe443fc557e6184d791b7b9cf666cf41607b"),

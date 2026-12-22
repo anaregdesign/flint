@@ -63,6 +63,20 @@ theorem preserved {c : Clock} {ids : List Nat} (h : timed c ids = true) :
   simp only [timed, decide_eq_true_eq] at h
   exact ⟨h.2.1, Nat.le_trans h.2.2.2.1 h.2.2.2.2.1, h.2.2.2.2.2.1, h.2.2.2.2.2.2.2⟩
 
+-- Request each grant in the fixed order of the intended mailboxes.
+-- Equality of sets is insufficient when two valid links are exchanged.
+def recipients (expected actual : List Nat) : Bool :=
+  decide (expected.length = 5 ∧ expected.Nodup ∧ expected = actual)
+
+theorem grants_match {expected actual : List Nat}
+    (h : recipients expected actual = true) :
+    expected.length = 5 ∧ expected.Nodup ∧ expected = actual := by
+  simpa only [recipients, decide_eq_true_eq] using h
+
+theorem swapped :
+    recipients [1,2,3,4,5] [1,2,3,4,5] = true ∧
+    recipients [1,2,3,4,5] [2,1,3,4,5] = false := by decide
+
 theorem examples :
     let a : Operation := ⟨1,1,0,7,2,1,20,10,13⟩
     let b : Operation := ⟨2,2,1,7,2,1,21,11,14⟩

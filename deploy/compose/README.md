@@ -87,7 +87,7 @@ See the [finite progress contract](../../docs/subscribe-many.md).
 
 To compare worker replica counts and event partitions independently, run
 `FLINT_NAMESPACE=ci scripts/scale-smoke.sh all` from the repository root.
-Select `1x2` or `2x2` for two slots on three Stores, then `2x9` for nine
+Select `1x2` or `2x2` for two slots on three Stores, then `2x9` for three
 slots with nine different Store leaders. The script prints actual routes
 before the delivery checks. It uses a temporary Go module and a separate
 operator certificate only in the test fixture. No application depends on

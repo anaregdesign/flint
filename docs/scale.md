@@ -18,7 +18,10 @@ for Hitch administration.
 ## FLINT-SCALE-01 · Coverage
 
 Compare one and two worker replicas with two event partitions and two
-global slots. Run two replicas with nine partitions and a separate budget.
+global slots. Run two replicas with nine partitions and three shared slots.
+In the disposable nine-partition fixture, briefly suspend the isolated
+Flint Worker during first admission. Require all three slots occupied,
+never exceed that budget and resume the Worker before testing retries.
 Record the actual assignment, active attempts, offsets and terminal action
 for each partition. Report observed concurrency across replicas. Do not
 infer a speedup. Keep one issuer Namespace and the normal Worker.
@@ -47,7 +50,7 @@ same five pending IDs and versions across the restart while both Servers
 and both delivery processes are stopped. Measure both launches, the first
 and fifth distinct confirmations and the original total using the same
 monotonic clock. Reject stale fingerprints, missing or repeated confirmations,
-crossed identities and a timeout at equality. Verify each link once and reject
+crossed identities and a timeout at equality. Confirm every grant belongs to the intended recipient. Verify each link once and reject
 replay. Report raw timings with image identifiers. Separate graceful shutdown
 from lease recovery after abrupt loss. Never print message bodies, addresses,
 links or credentials. Leave production defaults unchanged.

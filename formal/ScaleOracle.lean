@@ -27,3 +27,11 @@ def main : IO Unit := do
     for ids in [[],[1,2,3,4],[1,2,3,4,5],[1,2,3,4,4],[1,2,3,4,5,6]] do
       let cells := String.intercalate "," (ids.map toString)
       IO.println s!"clock\t{clockCells row}\t{cells}\t{timed row ids}"
+  let expected : List Nat := [1,2,3,4,5]
+  for actual in [expected, [2,1,3,4,5], [1,2,3,4], [1,2,3,4,4], [1,2,3,4,6]] do
+    let cells := String.intercalate "," (actual.map toString)
+    IO.println s!"grants\t1,2,3,4,5\t{cells}\t{recipients expected actual}"
+  let nine := (List.range 9).map (fun p => {a with partition:=p,expected:=p+1,actual:=p+1,action:=p+1})
+  for peak in [3,4] do
+    let cells := String.intercalate ";" (nine.map operationCells)
+    IO.println s!"ops\t9,3,{peak},15\t{cells}\t{accept 9 3 peak 15 nine}"
