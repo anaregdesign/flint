@@ -40,6 +40,7 @@ services:
       - "127.0.0.1:8443:8443"
     environment: &server-env
       <<: *env
+      FLINT_HEALTH_ADDR: ":8081"
       FLINT_WEB_DIR: /web
       FLINT_WHISTLE_CERT_FILE: /publisher/cert.pem
       FLINT_WHISTLE_KEY_FILE: /publisher/key.pem
@@ -69,6 +70,7 @@ services:
       mailpit: {condition: service_started}
     environment:
       <<: *env
+      FLINT_HEALTH_ADDR: ":8081"
       FLINT_PUSH_AUTH: bearer
       FLINT_TLS_CERT_FILE: /tls/cert.pem
       FLINT_TLS_KEY_FILE: /tls/key.pem

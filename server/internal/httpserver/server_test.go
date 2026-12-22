@@ -1,8 +1,6 @@
 package httpserver_test
 
 import (
-	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,11 +12,6 @@ import (
 	"github.com/anaregdesign/flint/server/internal/httpserver"
 )
 
-type policyProbe struct{ err error }
-
-func (p *policyProbe) Register(*http.ServeMux)     {}
-func (p *policyProbe) Ready(context.Context) error { return p.err }
-
 func TestHTTPBoundary(t *testing.T) {
 	s := service(t)
 	browserProvider(t, s)
@@ -29,8 +22,7 @@ func TestHTTPBoundary(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<title>Flint</title><script>test()</script>"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	probe := &policyProbe{}
-	h, err := httpserver.New(s, probe, dir, "only-here", "read-metrics")
+	h, err := httpserver.New(s, nil, dir, "only-here", "read-metrics")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,11 +67,9 @@ func TestHTTPBoundary(t *testing.T) {
 	if w.Code != 421 {
 		t.Fatal("unexpected host permitted")
 	}
-	request("GET", "/healthz", "", "", "", "", 204)
-	request("GET", "/readyz", "", "", "", "", 204)
-	probe.err = errors.New("not serving current configuration")
-	request("GET", "/readyz", "", "", "", "", 503)
-	request("GET", "/healthz", "", "", "", "", 204)
+	for _, path := range []string{"/livez", "/readyz", "/healthz"} {
+		request("GET", path, "", "", "", "", 404)
+	}
 	request("GET", "/metrics", "", "", "", "", 403)
 	request("GET", "/metrics", "", "", "only-here", "", 403)
 	request("GET", "/metrics", "", "", "read-metrics", "", 200)

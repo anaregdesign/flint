@@ -17,6 +17,16 @@ When changing the contract, first try to reproduce the ambiguous or conflicting 
 
 Names in the tables are relative to the `Flint` namespace. Theorems quantify over their stated inputs. Rows marked “Examples” use concrete values to check that acceptable paths exist and representative invalid inputs are rejected.
 
+### Private HTTP probes
+
+[HP-01 through HP-04](health.md) cover both standalone processes. Run `scripts/check-probes.sh` after building Lean. Each role compares 60 cases with its private HTTP handler. The model assumes the input represents the current Namespace and policy check. Timeout, concurrency and recovery use Go tests. Production network isolation requires separate validation.
+
+| Obligation | Lean theorems |
+| --- | --- |
+| HP-01. GET and HEAD agree. | `Probes.same_head` |
+| HP-02. Liveness ignores storage and drain. Readiness requires success outside drain. | `Probes.live`, `Probes.ready`, `Probes.drain_overrides` |
+| HP-03. Drain is permanent, checks cannot overlap and a cached result expires at one second. | `Probes.no_overlap`, `Probes.expiry`, `Probes.drain_sticky` |
+
 ### Asynchronous operations
 
 [Flint #82](https://github.com/anaregdesign/flint/issues/82) ·

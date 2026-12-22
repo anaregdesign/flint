@@ -26,7 +26,6 @@ import (
 
 type Protocol interface {
 	Register(*http.ServeMux)
-	Ready(context.Context) error
 }
 type server struct {
 	s        *identity.Service
@@ -89,20 +88,6 @@ func New(s *identity.Service, protocol Protocol, webDir, operator, collector str
 		reply(w, 200, map[string]string{"language": identity.Language(r.Context())})
 	})
 	mux.Handle("GET /metrics", protect(collector, stats))
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if e := s.Ready(r.Context()); e != nil {
-			fail(w, e)
-			return
-		}
-		if protocol != nil {
-			if e := protocol.Ready(r.Context()); e != nil {
-				fail(w, e)
-				return
-			}
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		stats.Observe()
 		w.Header().Set("Cache-Control", "no-store")
@@ -110,7 +95,7 @@ func New(s *identity.Service, protocol Protocol, webDir, operator, collector str
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-		if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" && r.Host != host.Host {
+		if r.Host != host.Host {
 			http.Error(w, "unexpected host", http.StatusMisdirectedRequest)
 			return
 		}

@@ -11,6 +11,7 @@ Flint takes **no application arguments**. Set tuning parameters in the process e
 
 | Worker environment variable | Requirement |
 | --- | --- |
+| `FLINT_HEALTH_ADDR` | Optional private HTTP address for [probes](health.md), for example `:8081`. Omit to disable. Keep this port separate from ingress. |
 | `FLINT_LISTEN` | TCP address and port, e.g. `:8443`. Set it explicitly, including behind an authenticated ingress. |
 | `FLINT_TLS_CERT_FILE`, `FLINT_TLS_KEY_FILE` | TLS certificate chain for the Worker host and matching key. Required together except on literal loopback or with private authenticated ingress. |
 | `FLINT_PUSH_AUTH` | Defaults to `bearer`. Select `ingress` only if an exclusive upstream verifies the sender and there is no direct path to the listener. |
@@ -49,6 +50,7 @@ All entries are required unless marked optional. Values in the [local fixture](.
 | `FLINT_RP_NAME` | Initial public service name, for example `flint`. See [display name validation](#display-name-validation). |
 | `FLINT_HISTORY` | Stable unique identifier for this Namespace history. Keep it across restarts. |
 | `FLINT_PREVIOUS_HISTORY` | Initializer only. Optional distinct previous ID, only during [isolated restore](operations.md#backup-and-restore). No surrounding whitespace on either ID. |
+| `FLINT_HEALTH_ADDR` | Optional private HTTP address for [probes](health.md), for example `:8081`. Omit to disable. Keep this port separate from ingress. |
 | `FLINT_LISTEN` | TCP bind address with port 1–65535, for example `:8443` inside a container. |
 | `FLINT_WEB_DIR` | Built SPA directory, `/web` in the image. Includes the four standard translations of the [registration terms](operations.md#publish-registration-terms). |
 | `FLINT_TLS_TERMINATION` | Optional. Omit for direct TLS. The only nonempty value is `ingress`, which requires `PORT` and the [managed ingress settings](#managed-ingress). |

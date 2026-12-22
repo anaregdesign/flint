@@ -163,7 +163,7 @@ func TestRuntimeInvalidSettings(t *testing.T) {
 		"RP_NAME": {"private\u2067", "\u200b", strings.Repeat("名", 65)},
 		"NAMESPACE": {"", " ", " private", "private ", "private\n", "private:value", "private名",
 			"0", "A", "flashlight.flint", "two_words", strings.Repeat("a", 54), "_private", ".private", "-private", "/private", strings.Repeat("a", 65)},
-		"HISTORY": {" ", "private\nvalue", " private"}, "LISTEN": {":0", ":123456", "private"},
+		"HISTORY": {" ", "private\nvalue", " private"}, "HEALTH_ADDR": {"", ":0", "localhost", ":65536"}, "LISTEN": {":0", ":123456", "private"},
 		"PREVIOUS_HISTORY": {"generation-a", "private\rvalue", "private "},
 		"SMTP_ADDR":        {":587", "private:abc"}, "SMTP_FROM": {"private <user@example.test>"},
 		"RATE_LIMIT": {"0", "1000001", "1.5"}, "MAX_KEYS": {"1", "13"},

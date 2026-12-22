@@ -18,11 +18,12 @@ import (
 )
 
 type Runtime struct {
-	Base     shared.Runtime
-	Document shared.ClientIdentity
-	Listen   string
-	TLS      *tls.Config
-	Whistle  Whistle
+	HealthAddr string
+	Base       shared.Runtime
+	Document   shared.ClientIdentity
+	Listen     string
+	TLS        *tls.Config
+	Whistle    Whistle
 }
 
 type Whistle struct {
@@ -48,6 +49,12 @@ func load(base shared.Runtime, lookup shared.Lookup) (Runtime, error) {
 	host, port, err := net.SplitHostPort(c.Listen)
 	if err != nil || !shared.ValidPort(port, false) {
 		return Runtime{}, errors.New("FLINT_LISTEN requires host:port")
+	}
+	if addr, ok := lookup("FLINT_HEALTH_ADDR"); ok {
+		if _, port, e := net.SplitHostPort(addr); e != nil || !shared.ValidPort(port, false) {
+			return Runtime{}, errors.New("FLINT_HEALTH_ADDR must be host:port")
+		}
+		c.HealthAddr = addr
 	}
 	mode, set := lookup("FLINT_PUSH_AUTH")
 	if set && mode != "ingress" && mode != "bearer" {

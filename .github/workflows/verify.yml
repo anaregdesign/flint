@@ -48,3 +48,4 @@ jobs:
         run: |
           ../scripts/check-delivery.sh
           ../scripts/check-carabiner.sh
+          ../scripts/check-probes.sh

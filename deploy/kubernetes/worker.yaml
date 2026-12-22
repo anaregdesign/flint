@@ -44,25 +44,27 @@ spec:
           ports:
             - name: https
               containerPort: 8443
+            - name: health
+              containerPort: 8081
           startupProbe:
             httpGet:
-              scheme: HTTPS
+              scheme: HTTP
               path: /livez
-              port: https
+              port: health
             periodSeconds: 2
             failureThreshold: 30
           livenessProbe:
             httpGet:
-              scheme: HTTPS
+              scheme: HTTP
               path: /livez
-              port: https
+              port: health
             timeoutSeconds: 3
             periodSeconds: 15
           readinessProbe:
             httpGet:
-              scheme: HTTPS
+              scheme: HTTP
               path: /readyz
-              port: https
+              port: health
             timeoutSeconds: 3
             periodSeconds: 5
           volumeMounts:

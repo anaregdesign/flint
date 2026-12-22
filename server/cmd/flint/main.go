@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -20,6 +21,7 @@ import (
 	"github.com/anaregdesign/flint/core/webauthn"
 	"github.com/anaregdesign/flint/server/internal/config"
 	"github.com/anaregdesign/flint/server/internal/externaloidc"
+	"github.com/anaregdesign/flint/server/internal/health"
 	"github.com/anaregdesign/flint/server/internal/httpserver"
 	"github.com/anaregdesign/flint/server/internal/whistle"
 )
@@ -106,20 +108,29 @@ func run() error {
 	if c.TLS.Leaf != nil {
 		server.TLSConfig = &tls.Config{Certificates: []tls.Certificate{c.TLS}, MinVersion: tls.VersionTLS12}
 	}
-	done := make(chan error, 1)
-	go func() {
-		if server.TLSConfig == nil {
-			done <- server.ListenAndServe()
-			return
-		}
-		done <- server.ListenAndServeTLS("", "")
-	}()
-	select {
-	case <-ctx.Done():
-	case <-done:
-		return errors.New("HTTPS listener failed")
+	ln, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return err
 	}
-	drain, finish := context.WithTimeout(context.Background(), 20*time.Second)
-	defer finish()
-	return server.Shutdown(drain)
+	defer ln.Close()
+	return health.Run(ctx, c.HealthAddr, func(ctx context.Context) bool {
+		return s.Ready(ctx) == nil && protocol.Ready(ctx) == nil
+	}, func(ctx context.Context) error {
+		done := make(chan error, 1)
+		go func() {
+			if server.TLSConfig == nil {
+				done <- server.Serve(ln)
+				return
+			}
+			done <- server.ServeTLS(ln, "", "")
+		}()
+		select {
+		case <-ctx.Done():
+		case <-done:
+			return errors.New("HTTPS listener failed")
+		}
+		drain, finish := context.WithTimeout(context.Background(), 20*time.Second)
+		defer finish()
+		return server.Shutdown(drain)
+	})
 }
