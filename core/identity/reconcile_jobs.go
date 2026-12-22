@@ -37,6 +37,9 @@ func (s *Service) ReconcileJobs(ctx context.Context) error {
 			kind, _, _ := strings.Cut(key, "-")
 			switch kind {
 			case "mail", "event", "purge", "termspurge":
+				if s.CommandMode {
+					return ErrUnavailable
+				}
 				if err := s.reconcileJob(ctx, key); err != nil {
 					return err
 				}
