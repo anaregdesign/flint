@@ -41,7 +41,7 @@ for lane, partitions, attempts, first, maximum in (
     ("reconcile", 1, 5, "1s", "8s"),
     ("mail.auth", 4, 6, "1s", "15s"),
     ("mail.notification", 2, 8, "2s", "60s"),
-    ("events", 2, 10, "5s", "5m"),
+    ("events", int(os.getenv("FLINT_SCALE_PARTITIONS", "2")), 10, "5s", "5m"),
     ("purge", 2, 12, "5s", "10m"),
 ):
     source = "flint." + lane

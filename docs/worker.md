@@ -2,7 +2,7 @@
 
 This is part of the [external specification](external-specification.md) for
 [Issue #58](https://github.com/anaregdesign/flint/issues/58). The transport
-contract is [Whistle Go SDK v0.9.0](https://github.com/anaregdesign/whistle/releases/tag/sdks/go/v0.9.0).
+contract is [Whistle Go SDK v0.10.0](https://github.com/anaregdesign/whistle/releases/tag/sdks/go/v0.10.0).
 The issuer's authoritative state lives in Flashlight.
 
 ## Roles and deployment

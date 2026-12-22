@@ -119,3 +119,29 @@ jobs:
           docker build -t ghcr.io/anaregdesign/flint:local .
           docker build -f worker/Dockerfile -t ghcr.io/anaregdesign/flint-worker:local .
           scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
+
+  scale:
+    name: Check delivery across replicas (${{ matrix.sample }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        sample: ["1x2", "2x2", "2x9"]
+    env:
+      GOWORK: "off"
+      GOTOOLCHAIN: local
+      FLINT_NAMESPACE: ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: Build the issuer and exercise FLINT-SCALE-01 through FLINT-SCALE-03
+        run: |
+          docker build -t ghcr.io/anaregdesign/flint:local .
+          docker build -f worker/Dockerfile -t ghcr.io/anaregdesign/flint-worker:local .
+          scripts/scale-smoke.sh "${{ matrix.sample }}"
