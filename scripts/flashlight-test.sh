@@ -34,10 +34,10 @@ if [[ "$host" != unix://* ]]; then
     exit 1
 fi
 
-# Multi-platform indexes for Carabiner v0.6.0, Flashlight v0.21.0 and Hitch Store v0.23.1.
-flashlight=${FLINT_TEST_INIT_IMAGE:-ghcr.io/anaregdesign/flashlight@sha256:39e7060a9c8f481cc876f01139e58da556525b1c9554897ef7ff9f628c014959}
-export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:edc709a9e1a45c82822650dfe19916552dcc7c0b47a94ea6beebeb138d69898e}
-store=ghcr.io/anaregdesign/hitch-store@sha256:0d3f2a8920b3e4d1c63bfec1a3bd72142f0368c76413bdcb5024010b125d0328
+# Multi-platform indexes for Carabiner v0.7.0, Flashlight v0.22.0 and Hitch Store v0.24.0.
+flashlight=${FLINT_TEST_INIT_IMAGE:-ghcr.io/anaregdesign/flashlight@sha256:9897e610ae33fa731e344537a76454955f4049cfd31de195ff5674b0e1a537e2}
+export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:c09dd475a0b49c6d6bc6e3c15336401106da72c05146302622e70d2df4b02ba6}
+store=ghcr.io/anaregdesign/hitch-store@sha256:0af45d2edc42ff36050e1817cfb1a91df72153be376328857b5c8579f3d0fe27
 seeds=1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
 name="flint-test-$(openssl rand -hex 8)"
 work=$(mktemp -d "${TMPDIR:-/tmp}/flint-test.XXXXXXXX")

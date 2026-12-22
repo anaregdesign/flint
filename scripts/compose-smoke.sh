@@ -268,14 +268,19 @@ label = subprocess.check_output(["docker", "inspect", "--format",
 if label != network:
     sys.exit("Expected a disposable Carabiner replica")
 subprocess.run(["docker", "restart", rpc], check=True, stdout=subprocess.DEVNULL)
-binding = subprocess.check_output(["docker", "port", rpc, "8080/tcp"], text=True).strip()
-if not re.fullmatch(r"127\.0\.0\.1:[0-9]+", binding):
-    sys.exit("Expected a loopback port after restart")
-os.environ["FLINT_CARABINER_URL"] = "https://" + binding
-health = subprocess.check_output(["docker", "port", rpc, "8081/tcp"], text=True).strip()
-if not re.fullmatch(r"127\.0\.0\.1:[0-9]+", health):
-    sys.exit("Expected a loopback health port")
-wait_for(lambda: check_port(int(health.split(":")[1]), "/readyz") == 204,
+
+def rebound(target):
+    binding = subprocess.check_output(["docker", "port", rpc, f"{target}/tcp"], text=True).strip()
+    if not re.fullmatch(r"127\.0\.0\.1:[0-9]+", binding):
+        sys.exit("Expected a loopback port after restart")
+    # Docker Desktop may briefly return port zero while rebinding.
+    return int(binding.split(":")[1])
+
+
+rpc_port = wait_for(lambda: rebound(8080), "Carabiner RPC port")
+health_port = wait_for(lambda: rebound(8081), "Carabiner health port")
+os.environ["FLINT_CARABINER_URL"] = f"https://127.0.0.1:{rpc_port}"
+wait_for(lambda: check_port(health_port, "/readyz") == 204,
     "Carabiner readiness after restart")
 # Preserve the original total including the second fingerprint and both
 # container lookups. Compare before starting either delivery process.

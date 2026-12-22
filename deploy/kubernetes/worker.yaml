@@ -38,7 +38,7 @@ spec:
             - configMapRef:
                 name: flint-issuer-v2
             - configMapRef:
-                name: flint-replicas-v3
+                name: flint-replicas-v4
             - configMapRef:
                 name: flint-worker-v3
           ports:

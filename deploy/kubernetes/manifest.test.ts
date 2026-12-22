@@ -26,6 +26,9 @@ for (const [deployment, service, live] of [
     expect(service.spec.type).toBe("ClusterIP");
     expect(service.spec.ports).toEqual([{ name: "https", port: 443, targetPort: "https" }]);
     expect(container.ports).toEqual([{ name: "https", containerPort: 8443 }, { name: "health", containerPort: 8081 }]);
+    const healthConfig = configs.find(c => c.data.FLINT_HEALTH_ADDR);
+    expect(healthConfig.immutable).toBe(true);
+    expect(healthConfig.metadata.name).toBe("flint-replicas-v4");
     expect(environment(deployment).FLINT_HEALTH_ADDR).toBe(":8081");
     expect(environment(deployment).FLINT_LISTEN).toBe(":8443");
     for (const probe of ["startupProbe", "livenessProbe", "readinessProbe"]) {

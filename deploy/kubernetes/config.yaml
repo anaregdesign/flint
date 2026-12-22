@@ -21,7 +21,7 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: flint-replicas-v3
+  name: flint-replicas-v4
 immutable: true
 data:
   FLINT_RP_NAME: "Example"

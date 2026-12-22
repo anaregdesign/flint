@@ -137,7 +137,9 @@ format changes. Retain verification keys through token expiry.
 - Both roles expose [private probes](../../docs/health.md) on HTTP port 8081 only.
   Use `/readyz` for Namespace and policy validation and `/livez` for liveness.
   Permit node probes and restrict other traffic to this port. Keep it out of
-  the Services. Apply the image and probe changes together. Verify certificates
+  the Services. Create the immutable `flint-replicas-v4` ConfigMap first.
+  Roll out each Deployment with its new image and probes together. Keep
+  `flint-replicas-v3` for rollback until both rollouts finish. Verify certificates
   through the actual callers. Monitor Whistle backlog,
   retries and dead letters per route, and check the last SMTP observation
   separately from Server process counters.
