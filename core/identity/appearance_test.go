@@ -34,6 +34,23 @@ func (f *lifecycle) appearance() identity.Appearance {
 	return out
 }
 
+func TestAppearanceThemes(t *testing.T) {
+	f := newLifecycle(t)
+	id, sid := f.administrator()
+	current := f.appearance()
+	for _, theme := range []string{"night", "dawn", "harbor", "sakura", "mono"} {
+		tx, admin := f.adminTx(sid, f.proof(sid, id, "primary"))
+		current.Theme = theme
+		saved, err := admin.SetAppearance(current)
+		f.ok(err)
+		f.ok(tx.Commit())
+		if saved.Theme != theme || saved.Version == current.Version || f.appearance() != saved {
+			t.Fatalf("failed to persist theme %q", theme)
+		}
+		current = saved
+	}
+}
+
 func TestAppearanceCommitGuards(t *testing.T) {
 	f := newLifecycle(t)
 	owner, sid := f.administrator()
@@ -42,7 +59,7 @@ func TestAppearanceCommitGuards(t *testing.T) {
 	second := f.login(other, "second")
 
 	initial := f.appearance()
-	if initial.Theme != "night" || initial.DisplayName != f.s.DefaultDisplayName || initial.Version == "" || f.exists("appearance") {
+	if initial.Theme != "mono" || initial.DisplayName != f.s.DefaultDisplayName || initial.Version == "" || f.exists("appearance") {
 		t.Fatal("the public view must not initialize or edit storage")
 	}
 	next := identity.Appearance{DisplayName: "  花と海　", Theme: "sakura", Version: initial.Version}
@@ -82,6 +99,7 @@ func TestAppearanceCommitGuards(t *testing.T) {
 	}
 	for _, bad := range []identity.Appearance{
 		{DisplayName: "OK", Theme: "night"},
+		{DisplayName: "OK", Theme: "Mono", Version: winner.Version},
 		{DisplayName: "Name", Theme: "javascript:invalid", Version: winner.Version},
 		{DisplayName: "\nname", Theme: "night", Version: winner.Version},
 	} {

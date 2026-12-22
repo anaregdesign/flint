@@ -49,7 +49,7 @@ func NormalizeDisplayName(name string) (string, error) {
 
 func validTheme(theme string) bool {
 	switch theme {
-	case "night", "dawn", "harbor", "sakura":
+	case "mono", "night", "dawn", "harbor", "sakura":
 		return true
 	}
 	return false
@@ -71,7 +71,7 @@ func (s *Service) appearanceRecord(tx *Tx) (appearanceRecord, error) {
 		return appearanceRecord{}, err
 	}
 	if !found {
-		r.DisplayName, r.Theme = s.DefaultDisplayName, "night"
+		r.DisplayName, r.Theme = s.DefaultDisplayName, "mono"
 	}
 	name, err := NormalizeDisplayName(r.DisplayName)
 	if err != nil || name != r.DisplayName || !validTheme(r.Theme) || found && r.Revision == 0 {
