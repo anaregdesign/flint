@@ -87,7 +87,9 @@ scopes = json.loads(os.environ["WHISTLE_FIXTURE_NAMESPACES"])
 topics = scopes[0]["topics"]
 events, = (item for item in topics if item["name"] == "flint.events")
 route, = events["subscriptions"]
-route["retry"] = dict(max_attempts=2, initial_backoff="250ms", max_backoff="250ms")
+# Keep the same two HTTP failures and leave room to observe both heads
+# before either retries. This affects only synthetic events after timing.
+route["retry"] = dict(max_attempts=2, initial_backoff="3s", max_backoff="3s")
 route["operators"][0]["discard"] = True
 print(json.dumps(scopes))
 PY

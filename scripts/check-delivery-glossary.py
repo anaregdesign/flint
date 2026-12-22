@@ -130,30 +130,62 @@ verify visible wait waiting wake walk while whistle.tick.v1/assignment/N workers
 """.split())
 
 
-def check_wake(text):
+MANY_WORDS = WAKE_WORDS | set("""
+10 15 25 400 76 Camp Check Delivery Each Exclusive FL-MANY-01 FL-MANY-02 FL-MANY-03 Flint HTTP Hitch
+Independent M01 M02 M03 M04 M05 Meaning Missing Remote Resume Run SDK SubscribeMany Tarp This add
+affect afterwards aggregate assignments authorized awaiting baseline bodies boundary carrying
+comparable contract credit dead-lettering deadlines delay discard does earlier effect end equality
+establish event-driven exactly example expected fails fairness fencing fixes five-confirmation fixture
+fl-wake-03 general github.com/anaregdesign/flint/issues/76 gives head heads idle lack lease logical
+matches measured measurement messages modules normal number offset once outcomes over partition
+partitions pass pause per-partition plus polling pool precede produce public publications publish
+publishes reach reads receiver receives recorded reservation resource responses sample sends
+services settled settlement several shared side smoke solely starts stream streams synthetic
+terminal test three-second timers timestamps traffic two unchanged underlying unsettled usage via
+""".split())
+
+
+def appendix(text, filename, prefix, count, first, words):
     terms = {}
     for number, line in enumerate(text.splitlines(), 1):
         for raw in WORD.findall(line):
-            if raw not in WAKE_WORDS:
-                raise ValueError(f"wake.md:{number}: classify {raw!r}")
-        if line.startswith("| W"):
-            key, term, meaning, requirement, evidence = (v.strip() for v in line.strip("|").split("|"))
-            if key in terms or term in terms.values() or not all([meaning, evidence, requirement]):
-                raise ValueError(f"wake.md:{number}: incomplete or duplicate entry")
+            if raw not in words:
+                raise ValueError(f"{filename}:{number}: classify {raw!r}")
+        if line.startswith("| " + prefix):
+            key, term, meaning, requirement, *evidence = (v.strip() for v in line.strip("|").split("|"))
+            if key in terms or term in terms.values() or len(evidence) != int(prefix == "W") or not all([term, meaning, *evidence, requirement]):
+                raise ValueError(f"{filename}:{number}: incomplete or duplicate entry")
             terms[key] = term
             if text.count(f"## {requirement} ·") != 1:
-                raise ValueError(f"wake.md:{number}: missing requirement for {term}")
-    if set(terms) != {f"W{i:02}" for i in range(1, 8)}:
-        raise ValueError("wake.md: missing or unreviewed glossary IDs")
-    body = " ".join(text[text.index("## FL-WAKE-01"):].split())
+                raise ValueError(f"{filename}:{number}: missing requirement for {term}")
+    if set(terms) != {f"{prefix}{i:02}" for i in range(1, count + 1)}:
+        raise ValueError(f"{filename}: missing or unreviewed glossary IDs")
+    body = " ".join(text[text.index("## " + first):].split())
     for term in terms.values():
         uses = re.findall(r"(?<![\w-])" + re.escape(term) + r"(?![\w-])", body, re.I)
         if not uses or any(use != term for use in uses):
-            raise ValueError(f"wake.md: missing or inconsistent {term}")
+            raise ValueError(f"{filename}: missing or inconsistent {term}")
     return len(terms)
 
 
+def check_wake(text):
+    return appendix(text, "wake.md", "W", 7, "FL-WAKE-01", WAKE_WORDS)
+
+
+def check_many(text):
+    return appendix(text, "subscribe-many.md", "M", 5, "FL-MANY-01", MANY_WORDS)
+
+
 if __name__ == "__main__":
+    many = (ROOT / "subscribe-many.md").read_text()
+    print(f"Checked {check_many(many)} partition terms.")
+    for change, replacement in [("settlement", "baseline"), ("M04", "M05"),
+                                ("receiver", "unknownReceiver"), ("FL-MANY-02", "Worker")]:
+        try:
+            check_many(many.replace(change, replacement, 1))
+        except ValueError:
+            continue
+        raise ValueError(f"Undetected partition glossary mutation: {change}")
     wake = (ROOT / "wake.md").read_text()
     print(f"Checked {check_wake(wake)} wake terms.")
     for change, replacement in [("dispatcher", "unknownTerm"), ("Outbox write", "wake"),

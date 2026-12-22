@@ -48,7 +48,7 @@ The script verifies TLS, readiness, the web UI and Discovery. It checks that onl
 
 The script stops Mailpit before a fresh signup, checks for HTTP 503 on `mail.auth`, restarts Mailpit and waits for the message without submitting another signup. It also stops both the Flint Worker and Carabiner delivery Worker while queuing signups and verifies delivery after recovery with both Server replicas stopped. Across all four `mail.auth` partitions, the script checks for one settled publication per signup and an empty DLQ.
 
-Only the disposable smoke run enables Discard on `flint.events.worker` and shortens its policy to two attempts with a fixed 250 ms delay. The test pauses that subscription, publishes a malformed job, resumes it, checks both attempts in each of two cycles and discards the synthetic dead letter.
+Only the disposable smoke run enables Discard on `flint.events.worker` and shortens its policy to two attempts with a fixed three-second delay. The test pauses that subscription, publishes a malformed job, resumes it, checks both attempts in each of two cycles and discards the synthetic dead letter.
 
 The smoke test enables the `failover` profile. With five queued jobs, it stops the issuer replicas, restarts the primary Carabiner replica and verifies unchanged Outbox IDs and versions before either Worker restarts. Both Servers remain stopped during delivery. The two Flint Servers use different Carabiner replicas and share the test issuer, keys and Namespace. A temporary Compose override lets Docker assign separate loopback ports for both replicas and Mailpit. The script discovers those ports while preserving the original TLS name, `Host` and browser `Origin`. Only the smoke test passes `FLINT_TEST_SMOKE_PORT` to the setup helper.
 
@@ -70,3 +70,15 @@ sender and link validation. Repeated deliveries do not advance the count
 and reused confirmation tokens fail the test. After timing, all five links
 are redeemed on one Server and rejected on replay by its peer. Record the machine and
 image versions when comparing runs. No timing threshold gates releases.
+
+### Progress across partitions
+
+After timing, the smoke uses both normal `flint.events` partitions with one
+shared Whistle receiver. It pauses delivery and adds disposable publications
+until both partition offsets advance. After resume, both heads must receive
+an attempt before either retry. Only for this synthetic smoke route the
+fixture uses two attempts separated by three seconds, then permits Discard.
+The Worker rejects the invalid job bodies. The observer checks each
+publication's attempts, terminal status and offset and waits for both
+settled and acknowledged positions to reach their exact exclusive ends.
+See the [finite progress contract](../../docs/subscribe-many.md).

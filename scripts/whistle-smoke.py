@@ -11,6 +11,8 @@ import ssl
 import sys
 import time
 
+from partition_progress import Sample, progressed
+
 
 def check(condition, message):
     if not condition:
@@ -98,7 +100,13 @@ def set_paused(paused):
           "Pause or resume did not persist exactly once")
 
 
-def wait_for(state, cycle):
+def publish_probe():
+    msg = {"topic": "flint.events", "id": "smoke-" + secrets.token_hex(16), "data": "e30="}
+    return msg, call("Publish", {"message": msg}, publisher)["publicationId"]
+
+
+def wait_for(probe, state, cycle):
+    message, publication = probe
     while time.monotonic() < deadline:
         event = call("GetEvent", {"publicationId": publication}, publisher)
         status, = event["subscriptions"]
@@ -110,8 +118,9 @@ def wait_for(state, cycle):
     sys.exit(f"Timed out waiting for Whistle {state} in cycle {cycle}")
 
 
-def resolve(cycle, method, reason, outcome):
-    status = wait_for("STATE_DEAD_LETTERED", cycle)
+def resolve(probe, cycle, method, reason, outcome):
+    _, publication = probe
+    status = wait_for(probe, "STATE_DEAD_LETTERED", cycle)
     key = status["deadLetterId"]
     letter = call("GetDeadLetter", {"deadLetterId": key})["deadLetter"]
     check(letter["publicationId"] == publication and letter["revision"] == status["revision"]
@@ -129,16 +138,16 @@ check_auth_mail()
 # the isolated events subscription is paused. Periodic reconciliation runs on.
 set_paused(True)
 try:
-    message = {"topic": "flint.events", "id": "smoke-" + secrets.token_hex(16), "data": "e30="}
-    publication = call("Publish", {"message": message}, publisher)["publicationId"]
-    ready = wait_for("STATE_READY", 0)
+    probe = publish_probe()
+    _, publication = probe
+    ready = wait_for(probe, "STATE_READY", 0)
     check(not ready.get("attempt"), "A paused subscription reserved a delivery")
 finally:
     set_paused(False)
 
-resolve(0, "Redrive", "REASON_RETRY_APPROVED", "STATE_REDRIVE_QUEUED")
-resolve(1, "Discard", "REASON_UNPROCESSABLE", "STATE_DISCARDED")
-wait_for("STATE_DISCARDED", 1)
+resolve(probe, 0, "Redrive", "REASON_RETRY_APPROVED", "STATE_REDRIVE_QUEUED")
+resolve(probe, 1, "Discard", "REASON_UNPROCESSABLE", "STATE_DISCARDED")
+wait_for(probe, "STATE_DISCARDED", 1)
 history = call("ListDeliveryHistory", {"subscription": group, "publicationId": publication})
 attempts = [(row["lane"], row["attempt"], row["httpStatus"]) for row in history["records"]
             if row.get("reasonCode") == "REASON_HTTP_REJECTED"]
@@ -147,3 +156,81 @@ check(attempts == [(lane, n, 400) for lane in ("LANE_NORMAL", "LANE_REDRIVE") fo
 check(not call("ListDeadLetters", {"subscription": group}).get("deadLetters"),
       "Events DLQ still contains open work")
 print("Whistle pause, resume, rejected Push, retries, redrive and discard passed")
+
+
+def progress():
+    rows = [call("GetProgress", {"subscription": group, "lane": "LANE_NORMAL",
+                                 "partition": part}) for part in range(2)]
+    check(all(r["partitions"] == 2 and r.get("partition", 0) == i
+              for i, r in enumerate(rows)), "Wrong events partitions")
+    return rows
+
+
+def positions(rows, key):
+    return [int(row.get(key, 0)) for row in rows]
+
+
+def drained():
+    while True:
+        rows = progress()
+        if positions(rows, "endOffset") == positions(rows, "settledNext") == positions(rows, "hitchNext"):
+            return rows
+        time.sleep(0.1)
+
+
+def check_partition_progress():
+    base = positions(drained(), "endOffset")
+    probes = []
+    # Routing is opaque. Observe the two high-water marks while paused
+    # instead of trying to select a partition with a client-supplied key.
+    set_paused(True)
+    try:
+        for _ in range(48):
+            probes.append(publish_probe())
+            high = positions(progress(), "endOffset")
+            while sum(high) < sum(base) + len(probes):
+                time.sleep(0.1)
+                high = positions(progress(), "endOffset")
+            check(sum(high) == sum(base) + len(probes), "Unexpected extra event")
+            if all(end > start for start, end in zip(base, high)):
+                break
+        else:
+            sys.exit("Sample did not cover both event partitions")
+    finally:
+        set_paused(False)
+
+    check(len({pub for _, pub in probes}) == len(probes), "Repeated publication ID")
+    outcomes = [{}, {}]
+    for item in probes:
+        _, pub = item
+        resolve(item, 0, "Discard", "REASON_UNPROCESSABLE", "STATE_DISCARDED")
+        wait_for(item, "STATE_DISCARDED", 0)
+        records = call("ListDeliveryHistory", {"subscription": group, "publicationId": pub})
+        pair = [row for row in records["records"] if row.get("reasonCode") == "REASON_HTTP_REJECTED"]
+        check([row["attempt"] for row in pair] == [1, 2], "Missing normal Worker attempts")
+        partition = pair[0].get("partition", 0)
+        offset = int(pair[0].get("offset", 0))
+        check(partition in (0, 1) and offset not in outcomes[partition]
+              and all(row["publicationId"] == pub and row["subscription"] == group
+                      and row["lane"] == "LANE_NORMAL" and row["httpStatus"] == 400
+                      and row.get("partition", 0) == partition and int(row.get("offset", 0)) == offset
+                      for row in pair), "Unexpected delivery history")
+        outcomes[partition][offset] = tuple(int(row["reservedAt"]) for row in pair)
+
+    rows = drained()
+    samples = []
+    for i, row in enumerate(rows):
+        check(set(outcomes[i]) == set(range(base[i], high[i])), "Missing event offsets")
+        first, retry = outcomes[i][base[i]]
+        samples.append(Sample(base[i], high[i] - base[i], len(outcomes[i]),
+                              int(row["endOffset"]), int(row["settledNext"]),
+                              int(row["hitchNext"]), first, retry))
+    check(progressed(*samples), "A partition stalled before retry or did not settle")
+    check(not call("ListDeadLetters", {"subscription": group}).get("deadLetters"),
+          "Unexpected pending event dead letters")
+    print(f"Both event partitions progressed before either retry and settled {len(probes)} publications")
+
+
+# Independent of the mail timing and the single-publication redrive test.
+deadline = time.monotonic() + 120
+check_partition_progress()
