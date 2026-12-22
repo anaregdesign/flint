@@ -1,7 +1,9 @@
-# Event-driven Outbox reconciliation
+# Archived event-driven Outbox reconciliation
+
+This contract ended with v0.14.0. See [commands](commands.md) for v0.15.0.
 
 [Issue #75](https://github.com/anaregdesign/flint/issues/75) extends
-[Worker delivery](worker.md#d1--one-publication-per-unit-of-work).
+[Worker delivery](legacy-delivery.md#d1--one-publication-per-unit-of-work).
 Business decisions, publication fences, claims and retries keep their
 existing authority.
 
@@ -46,7 +48,7 @@ and cursor. After resuming an older checkpoint on startup, a Server wake
 or an assignment tick, request a fresh walk so intervening commits are
 visible. A later event resumes any unfinished work.
 End a failed local attempt without a busy retry. Preserve the
-[Push response and continuation rules](worker.md#push-boundary).
+[Push response and continuation rules](legacy-delivery.md#push-boundary).
 On the single-partition `flint.reconcile` Topic enable
 `tick_on_assignment` with one Push subscription. Accept the canonical
 Whistle assignment tick with a positive uint64 epoch in

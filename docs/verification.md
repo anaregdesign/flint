@@ -17,13 +17,15 @@ When changing the contract, first try to reproduce the ambiguous or conflicting 
 
 Names in the tables are relative to the `Flint` namespace. Theorems quantify over their stated inputs. Rows marked “Examples” use concrete values to check that acceptable paths exist and representative invalid inputs are rejected.
 
-### Proposed asynchronous operations
+### Asynchronous operations
 
 [Flint #82](https://github.com/anaregdesign/flint/issues/82) ·
-[Draft](commands.md) · [Server](../formal/Flint/CommandAdmission.lean) ·
-[Worker](../formal/Flint/Command.lean). These models stand alongside the
-current delivery contract. The existing Go and oracle checks still
-exercise Outbox admission and wake discovery.
+[Contract](commands.md) · [Server](../formal/Flint/CommandAdmission.lean) ·
+[Worker](../formal/Flint/Command.lean). The production binaries select command mode.
+Only the archived Core comparisons below exercise Outbox and wake.
+The old attempt rank is excluded from this path. The audit checks the
+statements of the single-destination, disclosure, TTL, at-most-once,
+ACK and Continue theorems as well as their names and dependencies.
 
 | Obligation | Lean theorems |
 | --- | --- |
@@ -57,14 +59,44 @@ stale versions, expired claims, independent recipients and paged deletion
 in `core/identity/command*_test.go`. The deployment format fence prevents
 a legacy replica from opening a command history and vice versa.
 
-**Unverified.** These proofs do not show that the current handlers follow
-the proposal. Compare actual middleware, anonymous responses, budget
-checks, identity encoding, disclosure, fixed-width clock conversion,
-stale claims and restore with the model before rollout. Test delayed
-commit, crash between sending and recording, a slow RP, 33 continuations,
-DLQ recovery, interrupted deletion and two idle services on Cloud Run.
-Eventual delivery, bounded latency and duplicate-free SMTP are outside
-the safety proof.
+**Tested across modules.** Run `scripts/check-delivery.sh` and
+`scripts/check-carabiner.sh` after building Lean with `GOWORK=off`.
+The first script also runs the command comparisons above. In addition
+to the 271 Core cases, `TestResendOracle` compares the Server's three-second
+RPC budget against 32 decisions from `CommandAdmission.advice`.
+`TestPublishLookup` checks encrypted byte reuse, ID-only hits and collisions.
+`TestOnlyPublisherWrites` rejects a hidden Server write, including when the
+Publish response is lost. `TestOperationReceipt` checks conflicting intent,
+publication and authority. `TestOperatorSuspendCommand` holds the actual Worker decision behind an HTTPS request, verifies the previous epoch before Apply and checks lost ACK replay. `TestPushAcrossColdStarts` exercises an unchanged
+publication through 33 continuations and a final ACK.
+`TestManagedIngress` and `TestWorkerRoutes` exercise listener and route
+restrictions. Two configuration loaders each consume the same 640
+[Carabiner cases](#carabiner-access--carabinerlean).
+
+The [live fixture](../scripts/flashlight-test.sh) with
+`scripts/local.sh scripts/compose-smoke.sh` checks five unapplied
+business changes against their durable Whistle publications across
+a restart, delivers with both Servers stopped and checks Flashlight TTL
+with both services stopped. It exercises one-use links, rejection,
+retries, Redrive and disposal of synthetic invalid messages. Run
+`scripts/scale-smoke.sh` for the separate 1×2, 2×2 and 2×9 matrices.
+
+**Detection checks for #82.** Local negative controls changed one rule
+at a time. The Lean audit rejected 11 edits to admission, disclosure,
+expiry, trigger, retry, progress and settlement rules. Isolated Go
+overlays changed TTL rounding, allowed operation reclamation, enabled
+early ACK, accepted an equal checkpoint, permitted retry at equality,
+ignored a receipt mismatch, bypassed final disclosure checks or accepted
+progress after rollback. Each edit failed its corresponding regression
+or oracle test. These controls test detection, not model completeness.
+
+**Unverified.** These finite comparisons do not prove all handlers
+equivalent to Lean. Validate a deployment's ingress, cold-start budget,
+zero idle instances on Cloud Run, continuity after independent storage
+restore and reconciliation of any prior work before cutover.
+The deployment fence rejects old formats. No automatic in-place
+migration is provided. Eventual delivery, bounded latency and
+duplicate-free SMTP are outside the safety proof.
 
 ### [Public identity](external-specification.md#public-identity) · [Identity.lean](../formal/Flint/Identity.lean)
 
@@ -159,7 +191,7 @@ the safety proof.
 | Administrative reads require a current active administrator. Changes consume correctly bound evidence once. Role changes preserve ID and keys and invalidate old authority | `Administration.current_administrator`, `Administration.fresh_proof`, `Administration.no_reuse`, `Administration.role_boundary` |
 | Committed role changes also guard the roster version and preserve positive active membership. Removing a suspended account leaves the count unchanged | `Administration.role_and_roster`, `Administration.suspended_removal` |
 | [Inventory](admin-storage.md) binds a cursor to the authorized viewer, session and scope. Guard counts fit the operation budget. A stale guarded page rejects. Filtering distributes over a stable partition | `AdminStorage.resume_bound`, `AdminStorage.guard_budget`, `AdminStorage.stale_page`, `AdminStorage.filtered_partition` |
-| D4. Census, current session authority, guarded mail page bound, eligible inventory and accepted-only publication reference. | `AdminStorage.census_append`, `AdminStorage.enrolled_blocks_bootstrap`, `AdminStorage.session_authority`, `AdminStorage.mail_budget_boundary`, `AdminStorage.mail_visibility`, `AdminStorage.publication_evidence`, `AdminStorage.mail_redaction`, `AdminStorage.mail_examples` |
+| Census and current session authority. Archived D4 mail projection, eligible inventory and accepted-only publication reference. | `AdminStorage.census_append`, `AdminStorage.enrolled_blocks_bootstrap`, `AdminStorage.session_authority`, `AdminStorage.mail_budget_boundary`, `AdminStorage.mail_visibility`, `AdminStorage.publication_evidence`, `AdminStorage.mail_redaction`, `AdminStorage.mail_examples` |
 | [Client creation and edits](client-administration.md) require current authority, exact version on changes, approval and immutable ownership | `ClientAdmin.create_admission`, `ClientAdmin.guarded_change`, `ClientAdmin.edit_approval` |
 | A self-service creation uses a validated callback, the session account and a fresh Basic secret within registration and byte limits. Even after arbitrary changes, it has only `openid` and no extensions | `ClientAdmin.self_admission`, `ClientAdmin.self_history` |
 | Other owners cannot view or act on an app. Only the enabled app's owner may rotate its secret. Operators may revoke or disable and require active ownership to re-enable. Owner deactivation disables owned registrations | `ClientAdmin.owner_isolation`, `ClientAdmin.self_actions`, `ClientAdmin.self_moderation`, `ClientAdmin.owner_deactivation` |
@@ -322,7 +354,11 @@ Repeat the [pre-launch checks](operations.md#before-launch) with the chosen oper
 
 ## Independent Worker and stateless replicas
 
-[Delivery contract](worker.md) for [Issue #58](https://github.com/anaregdesign/flint/issues/58).
+The scale, partition and replica checks apply to the deployment.
+The FL-WAKE, D1–D5, Outbox, Jobs and Push v2 rows below describe
+[the archived delivery format](legacy-delivery.md). These proofs do
+not describe v0.15.0 settlement. See [FJ-01–06](#asynchronous-operations)
+for the production path.
 
 | Safety property | Lean theorems |
 | --- | --- |
@@ -338,6 +374,8 @@ Repeat the [pre-launch checks](operations.md#before-launch) with the chosen oper
 | D1, D3. Late replies cannot alter a claimed job. Four-second admission margin, durable rollback latch, quarantine and guarded continuations including empty pages. | `Outbox.no_resurrection`, `Outbox.stale_reply`, `Outbox.receipt_stable`, `Outbox.conflict_quarantine`, `Outbox.claim_wins`, `Outbox.publish_fence`, `Outbox.exact_boundary`, `Outbox.rollback_latch`, `Outbox.lookup_only_stable`, `Outbox.accepted_stable`, `Outbox.competing_progress`, `Outbox.no_skipped_suffix`, `Outbox.empty_page`, `Outbox.finish_walk` |
 | D3. Each nonterminal chunk consumes 1–20 items with a strict suffix, advances the same parent without overflow and fences late replies. | `Outbox.bounded_progress`, `Outbox.overflow_fenced`, `Outbox.old_step_fenced` |
 | D1, D2, D4. Authenticated v2 route, positive dispatch time, inward rounding, deadlines and durable outcomes for acknowledgement. | `Push.exact_scope`, `Push.mail_scope`, `Push.positive_dispatch`, `Push.boundary_examples`, `Push.inward`, `Push.empty_window`, `Push.untimed`, `Push.request_budget`, `Push.send_budget`, `Push.no_send_on_reconcile`, `Push.ack_iff`, `Push.no_early_ack`, `Push.terminal_ack`, `Push.delivery_examples` |
+
+### Archived delivery model
 
 [Issue #67](https://github.com/anaregdesign/flint/issues/67) supersedes the
 retry and recovery rules of #58 at a3b048f. Formerly an occupied claim
@@ -365,11 +403,9 @@ checks D1, D2 and the first guarded write rule in Failures and restore.
 Review new words in these passages against the [19 terms](worker.md#delivery-and-receipt-glossary)
 and the existing vocabulary. The check flags unknown spellings and duplicate
 terms. Review definitions and guarantees manually before updating blob IDs.
-The Specification workflow regenerates all five
-fixtures, checks each diff and runs the matching Core and Worker tests
-under the race detector. The Go tests can also read the reviewed fixtures
-without Lean. There are 757 vectors, including multiple observations of
-the same boundary.
+The Specification workflow retains four Core fixtures and tests their
+709 vectors. The archived 48 transport windows are no longer used for
+commands. The broker message has no transport expiry.
 
 - D1 · [OutboxOracle](../formal/OutboxOracle.lean) supplies 144 decisions
   for [TestOutboxOracle](../core/identity/outbox_test.go), crossing four
@@ -400,14 +436,12 @@ the same boundary.
   committed change. It checks the first result, the persisted row and
   exactly one Apply. The model covers a fresh write within its deadline.
   The tests separately check closed transactions and late confirmation.
-  [TestWindowsOracle](../worker/internal/whistle/windows_oracle_test.go)
-  compares the production encoder with `Push.window` and decodes accepted
-  messages. Negative times are outside Lean's natural numbers and covered
-  in `TestPositiveDispatchWindow`.
+  The former [transport comparison](https://github.com/anaregdesign/flint/blob/v0.14.0/worker/internal/whistle/windows_oracle_test.go)
+  applies only to v0.14.0.
 - [TestCompetingPushAfterLostClaim](../core/identity/claim_race_test.go)
   loses the claim reply and receipt read, overlaps a duplicate and then
   races two newer Pushes for one expired claim. Only one send occurs.
-  [TestPushAfterAdmissionConflict](../worker/internal/whistle/client_test.go)
+  [TestPushAfterAdmissionConflict](https://github.com/anaregdesign/flint/blob/v0.14.0/worker/internal/whistle/client_test.go)
   runs the HTTP handler with a counting sender and a local Connect broker.
   It distinguishes a conflicting producer ID, a temporary lookup failure
   and a Push for another publication. These injections use a serializable
@@ -437,8 +471,6 @@ restores, interrupted sweeps and Worker execution with all Servers stopped.
 
 ### [Carabiner access](carabiner.md) · [Carabiner.lean](../formal/Flint/Carabiner.lean)
 
-The following evidence covers the released settings. [The Namespace design](namespace.md) in [#72](https://github.com/anaregdesign/flint/issues/72) needs new checks for the logical name, both product destinations and isolation across fresh issuers.
-
 [Issue #72](https://github.com/anaregdesign/flint/issues/72) covers both product destinations.
 The Lean model takes the logical name and classified origin, document
 certificate, publisher certificate, identity separation, ingress and Push
@@ -447,33 +479,29 @@ credential inputs. It assumes the public SDKs reach the configured origin.
 | Obligation | Lean theorems |
 | --- | --- |
 | FLINT-CAR-01. Require a single origin, explicit Namespace and Document identity. | `Carabiner.storage_iff`, `Carabiner.slug_exact`, `Carabiner.exactName`, `Carabiner.accepted53`, `Carabiner.rejected54`, `Carabiner.rejectPhysical` |
-| FLINT-CAR-01. Publish and Document identities must differ. Authenticated ingress affects only Push credentials. | `Carabiner.worker_iff`, `Carabiner.shared_rejected`, `Carabiner.ingress_only_for_push` |
-| FLINT-CAR-03. A Worker using the two identities and five bearer routes is accepted. | `Carabiner.supported` |
+| FLINT-CAR-01. Publish and Document identities must differ. Authenticated ingress affects only Push credentials. | `Carabiner.server_iff`, `Carabiner.worker_iff`, `Carabiner.worker_ignores_publisher`, `Carabiner.server_ignores_push`, `Carabiner.shared_rejected`, `Carabiner.ingress_only_for_push` |
+| FLINT-CAR-03. The Server uses distinct Document and Publish identities. The Worker uses a Document identity and four bearer routes or authenticated ingress. | `Carabiner.supported` |
 
 After `lake build`, run `scripts/check-carabiner.sh` from the repository
 root. It checks the [glossary](carabiner.md#glossary), regenerates all
 640 inputs (ten names and 64 combinations of flags) with [the oracle](../formal/CarabinerOracle.lean) and compares
-both decisions with the Go loaders and parsed certificates in
-`TestCarabinerOracle`. The [SDK check](../worker/check-sdk.sh) tests mTLS
-Publish and LookupPublish, contradictory receipts, transport failures and
-the released Push decoder. The existing delivery checks cover durable
+the decisions for storage, Server and Worker with the Go loaders and parsed certificates in
+`TestCarabinerOracle`. The Server exercises mTLS Publish and LookupPublish, transport failures and conflicting evidence. The [SDK check](../worker/check-sdk.sh) tests the released Push decoder. The existing delivery checks cover durable
 claims and race recovery. FLINT-CAR-02 requires the live
 [fixture](../scripts/flashlight-test.sh) and [restart check](../scripts/compose-smoke.sh).
 Lean does not verify certificate chains, production grants, cluster
 durability or all failures during replacement.
 
-With `FLINT_TEST_OTHER_NAMESPACE=preview` the fixture exercises `TestFlashlightNamespaceIsolation` and `TestNamespacePublication`. The latter uses the same issuer inputs, job and publisher on two Namespaces, restarts the first replica, and checks both the recovered receipt and independent lookup on the other Namespace. `TestNamespacePrecedesDelivery` checks that a mismatched Push never starts work. With both Servers stopped and delivery paused, `TestPendingMail` compares the five pending Outbox keys and document versions on both replicas before and after restarting Carabiner and the Flint Worker. Namespace allocation, operator configuration across external deployments and availability during arbitrary failures remain deployment assumptions.
+With `FLINT_TEST_OTHER_NAMESPACE=preview` the fixture exercises `TestFlashlightNamespaceIsolation` and `TestNamespacePublication`. The latter uses the same issuer inputs, job and publisher on two Namespaces, restarts the first replica, and checks both the recovered receipt and independent lookup on the other Namespace. `TestNamespacePrecedesDelivery` checks that a mismatched Push never starts work. With both Servers stopped and delivery paused, `TestPendingMail` checks five durable publications and unchanged documents across a Carabiner restart. Namespace allocation, operator configuration across external deployments and availability during arbitrary failures remain deployment assumptions.
 
-### Wake evidence
+### Archived wake evidence
 
 [Issue #75](wake.md) models one atomic slot and one consumer at a time.
 `WakeOracle.lean` enumerates 16 combinations of busy, pending, commit
 confirmation and Outbox write. `scripts/check-delivery.sh` regenerates
 the decisions and compares them to Core. The same gate checks all words
 in the wake appendix against its seven terms and reviewed vocabulary,
-including rejected mutations. Go tests cover job classification,
-receipt outcomes, wake authentication, scan exclusion, cancellation and
-assignment parsing. FL-WAKE-03 uses the Compose smoke. The model assumes
+including rejected mutations. Core retains the legacy wake comparisons. The HTTP wake handlers and their tests were removed. Only the five-mail sample remains in the Compose smoke. The model assumes
 correct input classification and an admitted consumer, and proves no
 network, scheduling, storage, confidentiality, eventual delivery or
 latency guarantee.

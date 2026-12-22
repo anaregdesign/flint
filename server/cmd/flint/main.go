@@ -17,11 +17,11 @@ import (
 	"github.com/anaregdesign/flint/core/flashlightstore"
 	"github.com/anaregdesign/flint/core/identity"
 	"github.com/anaregdesign/flint/core/oidc"
-	"github.com/anaregdesign/flint/core/wake"
 	"github.com/anaregdesign/flint/core/webauthn"
 	"github.com/anaregdesign/flint/server/internal/config"
 	"github.com/anaregdesign/flint/server/internal/externaloidc"
 	"github.com/anaregdesign/flint/server/internal/httpserver"
+	"github.com/anaregdesign/flint/server/internal/whistle"
 )
 
 func main() {
@@ -62,7 +62,7 @@ func run() error {
 	defer stop()
 	setup, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	db, err := flashlightstore.Open(setup, c.CarabinerURL, c.Namespace, c.CAFile, c.CertFile, c.KeyFile)
+	db, err := flashlightstore.OpenWithIdentity(setup, c.CarabinerURL, c.Namespace, c.Document)
 	if err != nil {
 		return errors.New("Flashlight setup failed")
 	}
@@ -72,7 +72,12 @@ func run() error {
 		return err
 	}
 	privacy := sha256.Sum256(append([]byte("flint:mailbox:"), c.DataKey...))
-	s := &identity.Service{
+	broker, err := whistle.New(c.CarabinerURL, c.Namespace, c.Publisher.TLS(), c.DataKey, c.Issuer, c.History)
+	if err != nil {
+		return errors.New("Whistle setup failed")
+	}
+	defer broker.Close()
+	s := &identity.Service{CommandMode: true, Commands: broker,
 		DefaultSMTP: defaults,
 		SupportURL:  c.SupportURL, ExternalOIDC: provider, ManagementToken: c.ManagementToken,
 		InvitationOnly: c.InvitationOnly, LoginAlerts: c.LoginAlerts,
@@ -91,18 +96,24 @@ func run() error {
 	if err != nil {
 		return errors.New("OIDC registration or signing key validation failed")
 	}
-	s.OutboxWake = wake.New()
-	stopWake := startWake(ctx, s.OutboxWake, c)
-	defer stopWake()
 	h, err := httpserver.New(s, protocol, c.WebDir, c.OperatorToken, c.MetricsToken)
 	if err != nil {
 		return err
 	}
 	server := &http.Server{Addr: c.Listen, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10,
-		TLSConfig: &tls.Config{Certificates: []tls.Certificate{c.TLS}, MinVersion: tls.VersionTLS12}}
+	}
+	if c.TLS.Leaf != nil {
+		server.TLSConfig = &tls.Config{Certificates: []tls.Certificate{c.TLS}, MinVersion: tls.VersionTLS12}
+	}
 	done := make(chan error, 1)
-	go func() { done <- server.ListenAndServeTLS("", "") }()
+	go func() {
+		if server.TLSConfig == nil {
+			done <- server.ListenAndServe()
+			return
+		}
+		done <- server.ListenAndServeTLS("", "")
+	}()
 	select {
 	case <-ctx.Done():
 	case <-done:

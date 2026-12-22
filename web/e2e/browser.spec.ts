@@ -187,7 +187,7 @@ test("signup keeps the initiating flow, shows pending and rate limit, then permi
     expect(route.request().postDataJSON()).toEqual({ email: account.email });
     attempts++;
     await gate;
-    await route.fulfill({ status: attempts === 1 ? 429 : 200, json: {} });
+    await route.fulfill({ status: attempts === 1 ? 429 : 202, json: {} });
   });
   await page.goto("/login?flow=abc&select=1");
   await expect(page.getByRole("heading", { name: "Choose an account" })).toBeVisible();
@@ -633,6 +633,61 @@ test("profile keeps existing values not in the picker when editing a nickname", 
   await expect(page.getByText("Profile saved.")).toBeVisible();
 });
 
+test("202 keeps link confirmation pending in all languages without a new request", async ({ page }) => {
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() === "POST") writes.push(new URL(request.url()).pathname);
+  });
+  await page.route("**/api/verify", route => route.fulfill({ status: 202, json: { status: "accepted" } }));
+  await page.setViewportSize({ width: 320, height: 650 });
+  await page.goto("/verify-email?purpose=email#token=temporary");
+  const submit = page.getByRole("button", { name: "Confirm new email" });
+  await submit.click();
+  await expect(page.getByRole("status")).toContainText("Request accepted");
+  await expect(submit).toBeDisabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Request a new link" })).toHaveCount(0);
+  await expect(page.getByText("Email updated")).toHaveCount(0);
+  for (const [language, prompt] of [["ja", "再送せず"], ["es", "No la vuelvas a enviar"],
+    ["fr", "Ne la renvoyez pas"], ["en", "Please don’t submit it again"]]) {
+    await page.locator("select[data-language]").selectOption(language);
+    await expect(page.getByRole("status")).toContainText(prompt);
+    await fits(page);
+  }
+  expect(writes).toEqual(["/api/verify"]);
+});
+
+test("202 on withdrawal keeps the existing permissions visible without claiming success", async ({ page }) => {
+  await page.route("**/api/withdraw", route => route.fulfill({ status: 202, json: { status: "accepted" } }));
+  await page.goto("/account/apps");
+  await page.getByRole("button", { name: "Withdraw access" }).click();
+  await expect(page.getByRole("status")).toContainText("Request accepted");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: "Email address" })).toBeVisible();
+});
+
+test("202 on code replacement cannot display new codes or trigger another replacement", async ({ page }) => {
+  await page.route("**/api/access-status", route => route.fulfill({ json: { remaining: 0, linked: false } }));
+  await page.route("**/api/passkeys/begin", route => route.fulfill({ json: { challenge: "abc", publicKey: {} } }));
+  await page.route("**/api/passkeys/finish", route => route.fulfill({ json: { proof: "one-use" } }));
+  await page.route("**/api/recovery-codes", route => route.fulfill({ status: 202, json: { codes: ["unconfirmed"] } }));
+  await page.goto("/account/passkeys");
+  await page.evaluate(() => {
+    class Passkey {
+      static parseRequestOptionsFromJSON() { return {}; }
+      toJSON() { return { id: "test" }; }
+    }
+    Object.defineProperty(window, "PublicKeyCredential", { value: Passkey });
+    Object.defineProperty(navigator, "credentials", { value: { get: async () => new Passkey() } });
+  });
+  const submit = page.getByRole("button", { name: "Generate new codes" });
+  await submit.click();
+  await expect(page.getByRole("status")).toContainText("Request accepted");
+  await expect(page.getByText("unconfirmed")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(submit).toBeDisabled();
+});
+
 test("localized notices are safe and switch without consuming a second link", async ({ page }) => {
   let calls = 0;
   await page.route("**/api/language", route => route.fulfill({ json: { language: "ja" } }));
@@ -1053,6 +1108,10 @@ test("access options show the configured issuer and invitation-only guidance", a
   await expect(page.getByRole("link", { name: "Recover access" })).toHaveAttribute("href", "/recovery?flow=example");
   await page.getByRole("link", { name: "Back to sign in" }).click();
   await expect(page).toHaveURL("/login?flow=example");
+  await page.goto("/login?external=pending");
+  await expect(page.getByRole("status")).toContainText("Request accepted");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Continue to the app" })).toHaveCount(0);
   await page.goto("/login?external=failed");
   await expect(page.getByRole("alert")).toContainText("Sign-in failed.");
 });

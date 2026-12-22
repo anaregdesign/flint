@@ -66,7 +66,7 @@ export function Confirmation({ link, setup }: { link: ReturnType<typeof readLink
         {t("This browser can’t create passkeys. Reopen the original link in an up-to-date browser outside your mail app.")}
       </p>}
       <Notice feedback={feedback} />
-      <button type="button" disabled={unsupported || busy || (purpose === "signup" && !policy.terms)} aria-busy={busy} onClick={() => {
+      <button type="button" disabled={unsupported || busy || feedback?.pending || (purpose === "signup" && !policy.terms)} aria-busy={busy} onClick={() => {
         if (grant) void enroll.submit({ purpose, grant }, { method: "post" });
         else void confirm.submit({ purpose, token: secret }, { method: "post" });
       }}>

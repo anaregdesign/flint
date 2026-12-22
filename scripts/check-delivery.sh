@@ -21,7 +21,8 @@ diff -u core/wake/testdata/wake.tsv "$tmp/wake.tsv"
 for name in outbox jobs claims receipts; do
   diff -u "core/identity/testdata/$name.tsv" "$tmp/$name.tsv"
 done
-diff -u worker/internal/whistle/testdata/windows.tsv "$tmp/windows.tsv"
+# Windows in ConformanceOracle describe the archived Worker publisher.
+# Compare the live Server publisher's strict deadline and lookup below.
 
 run_tests() {
   local module=$1 package=$2 name
@@ -42,9 +43,10 @@ run_tests core ./identity TestOutboxWake TestSignupWakeIndependentOfDispatcher T
   TestOutboxOracle TestJobsOracle TestClaimsOracle TestReceiptsOracle \
   TestCompetingPushAfterLostClaim TestReconcileAdmissionWindow TestRollbackAfterLookup \
   TestReconcileLateConflictAfterSplit TestEarlyPushOutranksLateConflict
-run_tests worker ./internal/whistle TestWindowsOracle TestPushAfterAdmissionConflict TestAssignmentTick
-run_tests worker ./cmd/flint-worker TestStartupWakeAndPageExclusion TestWakeOnlyEmptyAuthenticatedPost \
-  TestAssignmentAndStartupResumeThroughFreshCutoff
-run_tests server ./cmd/flint TestWakeDispatcher
+run_tests worker ./internal/whistle TestPushAuthenticationBeforeRead TestPushOutcomeAndDeadline TestPushContinue TestNamespacePrecedesDelivery TestPushRejectsForgedCommands TestPushAcrossColdStarts
+run_tests worker ./cmd/flint-worker TestWorkerRoutes
+run_tests server ./internal/whistle TestPublishLookup TestResendCutoff
+run_tests server ./internal/httpserver TestOnlyPublisherWrites TestOperationReceipt TestOperatorSuspendCommand TestAccessHTTPBoundary
+run_tests server ./internal/config TestManagedIngress
 wc -l "$tmp"/*.tsv
 scripts/check-commands.sh

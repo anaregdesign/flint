@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"math/big"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -53,15 +54,17 @@ func runtimeEnv(t *testing.T) map[string]string {
 	secret := func(b byte) string {
 		return runtimeFile(t, base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32))+"\n")
 	}
+	docCert, docKey := certificate(t, "spiffe://flint/document")
+	pubCert, pubKey := certificate(t, "spiffe://flint/publisher")
 	return map[string]string{
-		"FLINT_WORKER_URL": "https://worker:8443", "FLINT_WAKE_TOKEN_FILE": secret(7), "FLINT_WAKE_CA_FILE": cert,
+		"FLINT_WHISTLE_CERT_FILE": pubCert, "FLINT_WHISTLE_KEY_FILE": pubKey,
 		"FLINT_ISSUER": "https://id.example.test:8443", "FLINT_HISTORY": "generation-a",
 		"FLINT_RP_NAME": "Example", "FLINT_LISTEN": ":8443", "FLINT_WEB_DIR": "/web",
 		"FLINT_TLS_CERT_FILE": cert, "FLINT_TLS_KEY_FILE": key,
 		"FLINT_NAMESPACE":         "flint",
 		"FLINT_CARABINER_URL":     "https://carabiner.example.test:8080",
-		"FLINT_CARABINER_CA_FILE": "/client/ca", "FLINT_FLASHLIGHT_CERT_FILE": "/client/cert",
-		"FLINT_FLASHLIGHT_KEY_FILE": "/client/key", "FLINT_CLIENTS_FILE": "/clients.json",
+		"FLINT_CARABINER_CA_FILE": docCert, "FLINT_FLASHLIGHT_CERT_FILE": docCert,
+		"FLINT_FLASHLIGHT_KEY_FILE": docKey, "FLINT_CLIENTS_FILE": "/clients.json",
 		"FLINT_SIGNING_KEYS_FILE": "/keys.json", "FLINT_DATA_KEY_FILE": secret(1),
 		"FLINT_OPERATOR_TOKEN_FILE": secret(2), "FLINT_METRICS_TOKEN_FILE": secret(3),
 		"FLINT_SIGNUP_PAUSED": "false", "FLINT_SEND_COOLDOWN": "30s", "FLINT_SEND_LIMIT": "60", "FLINT_RECOVERY_RESERVE": "15",
@@ -167,9 +170,8 @@ func TestRuntimeInvalidSettings(t *testing.T) {
 		"CODE_TTL": {"0s", "1.5m"}, "RECEIPT_TTL": {"59s"},
 		"TLS_CERT_FILE": {"private-missing-file"}, "TLS_KEY_FILE": {"private-missing-file"},
 		"DATA_KEY_FILE":       {"private-missing-file", runtimeFile(t, strings.Repeat("A", 42)), runtimeFile(t, strings.Repeat("A", 43)+"=")},
-		"WORKER_URL":          {"http://private.test", "https://private.test/wake", "https://a:b@private.test"},
-		"WAKE_CA_FILE":        {env["FLINT_OPERATOR_TOKEN_FILE"]},
-		"WAKE_TOKEN_FILE":     {env["FLINT_OPERATOR_TOKEN_FILE"], env["FLINT_DATA_KEY_FILE"], env["FLINT_METRICS_TOKEN_FILE"]},
+		"WHISTLE_CERT_FILE":   {"private-missing-file", env["FLINT_FLASHLIGHT_CERT_FILE"]},
+		"WHISTLE_KEY_FILE":    {"private-missing-file"},
 		"OPERATOR_TOKEN_FILE": {env["FLINT_DATA_KEY_FILE"], runtimeFile(t, "private!")},
 	} {
 		name = "FLINT_" + name
@@ -279,6 +281,52 @@ func TestOfflineSettings(t *testing.T) {
 		c, err := bootstrapSettings(nil, lookup)
 		if err == nil || !strings.Contains(err.Error(), "FLINT_PREVIOUS_HISTORY") || !reflect.ValueOf(c).IsZero() {
 			t.Fatal("invalid restore settings", err)
+		}
+	}
+}
+
+func certificate(t *testing.T, identities ...string) (string, string) {
+	t.Helper()
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	for _, identity := range identities {
+		uri, err := url.Parse(identity)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert.URIs = append(cert.URIs, uri)
+	}
+	raw, err := x509.CreateCertificate(rand.Reader, cert, cert, pub, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runtimeFile(t, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: raw}))), runtimeFile(t, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})))
+}
+
+func TestManagedIngress(t *testing.T) {
+	env := runtimeEnv(t)
+	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
+	env["FLINT_TLS_TERMINATION"] = "ingress"
+	env["PORT"] = "8443"
+	if _, err := runtimeSettings(nil, lookup); err == nil {
+		t.Fatal("ambiguous TLS termination")
+	}
+	delete(env, "FLINT_TLS_CERT_FILE")
+	delete(env, "FLINT_TLS_KEY_FILE")
+	if c, err := runtimeSettings(nil, lookup); err != nil || c.TLS.Leaf != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range []string{"127.0.0.1:8443", ":8080"} {
+		env["FLINT_LISTEN"] = addr
+		if _, err := runtimeSettings(nil, lookup); err == nil {
+			t.Fatal("wrong listener accepted")
 		}
 	}
 }

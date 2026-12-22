@@ -57,7 +57,7 @@ func TestOfflineInitAndCheckpointFence(t *testing.T) {
 	must(err)
 	must(initialize(ctx, c, store))
 	replica := func() *identity.Service {
-		s := &identity.Service{Store: store, Issuer: c.Issuer, History: c.History, IDTokenTTL: c.IDTokenTTL, Now: time.Now}
+		s := &identity.Service{CommandMode: true, Store: store, Issuer: c.Issuer, History: c.History, IDTokenTTL: c.IDTokenTTL, Now: time.Now}
 		must(s.OpenReplica(ctx))
 		_, err := oidc.OpenReplica(ctx, s, c.ClientsFile, c.KeysFile)
 		must(err)

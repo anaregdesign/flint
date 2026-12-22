@@ -1,5 +1,5 @@
 /-!
-Flint #82 proposal. The trace includes middleware and rejected requests.
+Flint #82. The trace includes middleware and rejected requests.
 Each token represents an actual persistent write, independent of which
 handler or middleware requested it. Observing all writes is a test obligation.
 -/

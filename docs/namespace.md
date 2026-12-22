@@ -14,7 +14,7 @@ Use [C01–C04 and C06](carabiner.md#glossary) for the origin, service identitie
 | FTN02 | Keyspace | Exact Hitch storage name derived by a product from its name and the Namespace. See C05. | FLINT-NS-01 |
 | FTN03 | issuer | One Flint authority with its own accounts, keys and jobs. | FLINT-NS-01 |
 | FTN04 | initialization | One-time provisioning of empty destinations before starting a new issuer. | FLINT-NS-02 |
-| FTN05 | Outbox | Pending jobs committed atomically with issuer state in Flashlight. | FLINT-NS-03 |
+| FTN05 | publication | Immutable command accepted in the selected Whistle Namespace. | FLINT-NS-03 |
 
 ## FLINT-NS-01 · Select the logical name once
 
@@ -36,7 +36,7 @@ Before initialization, provision exact Store grants and the Whistle messaging po
 
 ## FLINT-NS-03 · Verify isolation and restart
 
-- **Accept** · Start fresh issuers in `flint` and `preview`. Commit an account and its pending Outbox job in `flint`. Replace a Carabiner replica and restart the Worker. Verify the account, original job identity, publication and delivery progress. Reconcile an uncertain publication with `LookupPublish` under the same Namespace and producer ID using the [Worker rules](worker.md).
+- **Accept** · Start fresh issuers in `flint` and `preview`. Publish a command in `flint`. Check that no corresponding business write precedes delivery. Replace a Carabiner replica and restart the Worker. Verify the original job identity, publication and delivery progress. Reconcile an uncertain publication with `LookupPublish` under the same Namespace and producer ID using the [admission rules](commands.md).
 - **Reject** · An account read, publication lookup, Push or job completion in `preview` affects `flint`. A replica replacement cannot erase state or turn an uncertain publication into a new job.
 
 ## Verification boundary

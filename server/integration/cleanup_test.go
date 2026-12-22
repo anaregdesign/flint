@@ -14,7 +14,7 @@ import (
 )
 
 // Only Compose runs this test, with both Servers stopped. Write through the
-// isolated Document API, then let real Push and cursor processing drain it.
+// isolated Document API, then let Flashlight reclaim it with Flint offline.
 func TestIndependentCleanup(t *testing.T) {
 	if !regexp.MustCompile("^flint-test-[a-f0-9]{16}$").MatchString(os.Getenv("FLINT_TEST_FLASHLIGHT_NETWORK")) {
 		t.Skip("requires the isolated Compose fixture")
@@ -58,5 +58,5 @@ func TestIndependentCleanup(t *testing.T) {
 	if r, err := second.Get(ctx, live.Key); err != nil || r.Version.IsZero() {
 		t.Fatal("live challenge lost")
 	}
-	t.Logf("145 expired challenges cleared with no Server in %s", time.Since(now).Round(time.Millisecond))
+	t.Logf("145 expired challenges cleared with both Server and Worker stopped in %s", time.Since(now).Round(time.Millisecond))
 }

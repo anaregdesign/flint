@@ -180,6 +180,7 @@ export const phrases = {
   "Open this page over HTTPS in an up-to-date browser that supports passkeys.": "パスキーに対応した最新のブラウザで、このページを HTTPS で開いてください。",
   "The passkey prompt closed or timed out. Try again and choose a passkey for {service}.": "パスキーの確認が中断されたか、時間切れになりました。もう一度 {service} のパスキーを選んでください。",
   "This device already has that passkey. Choose a different passkey provider.": "この端末にはそのパスキーが登録済みです。別の保存先を選んでください。",
+  "Request accepted. Please don’t submit it again. Check the result later.": "リクエストを受け付けました。再送せず、しばらくしてから結果をご確認ください。",
   "Too many attempts. Wait a few minutes and try again.": "試行回数の上限に達しました。数分待ってからもう一度お試しください。",
   "This service is temporarily unavailable. Please try again later.": "現在サービスを利用できません。しばらく待ってからもう一度お試しください。",
   "Set up the first administrator": "最初の管理者を登録",

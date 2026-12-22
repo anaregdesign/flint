@@ -2,8 +2,9 @@
 
 Use a dedicated Kubernetes namespace and one private [Carabiner origin](../../docs/carabiner.md)
 serving the issuer's [Flashlight Namespace](../../docs/flashlight.md#provision-an-issuer)
-and [Whistle Topics](../../docs/worker.md). The examples run two Server
+and [Whistle Topics](../../docs/operations.md#configure-whistle). The examples run two Server
 replicas and two Worker replicas. Each has a private ClusterIP Service.
+For request-driven scaling see [scale to zero](../../docs/operations.md#scale-to-zero).
 [Initialization](init.yaml) is an offline operator Job. **For a new issuer,
 run it once before opening traffic.** Applying every manifest in this directory together can
 start the Job while another process is writing.
@@ -15,7 +16,8 @@ start the Job while another process is writing.
    trailing slash. Its certificate must cover the configured DNS name.
    Set `FLINT_NAMESPACE` to the same logical name for both products. For a new
    deployment, dedicate `flashlight.flint` to the issuer and
-   `whistle.flint` to the broker. Choose a fresh random history
+   `whistle.flint` to the broker. Enable [Flashlight TTL](../../docs/operations.md#configure-carabiner)
+   for the `flint` Collection during Namespace initialization. Choose a fresh random history
    only for an empty Namespace and preserve it across restarts.
    Review [limits and settings](../../docs/configuration.md). Keep the shared
    settings consistent for both Deployments.
@@ -30,12 +32,12 @@ start the Job while another process is writing.
 | Secret | Files |
 | --- | --- |
 | `flint-issuer-keys-v2` | `carabiner-ca.pem`, `flashlight-cert.pem`, `flashlight-key.pem` for Flashlight mTLS, `clients.json`, `signing-keys.json` and `data-key` |
-| `flint-server-keys-v2` | Issuer `tls.crt` and `tls.key`, `operator-token`, `metrics-token`, `wake-token` and `wake-ca.pem` |
-| `flint-worker-keys-v3` | Separate Worker `tls.crt` and `tls.key` for its internal DNS names, `wake-token`, `smtp-password`, `whistle-cert.pem` and `whistle-key.pem` for publishing over mTLS |
-| `flint-whistle-keys-v2` | Five distinct bearer files, one `.push` for each of `reconcile`, `mail.auth`, `mail.notification`, `events` and `purge` |
+| `flint-server-keys-v3` | Issuer `tls.crt` and `tls.key`, `operator-token`, `metrics-token`, `whistle-cert.pem` and `whistle-key.pem` for publishing over mTLS |
+| `flint-worker-keys-v4` | Separate Worker `tls.crt` and `tls.key` for its internal DNS names and `smtp-password` |
+| `flint-whistle-keys-v3` | Four distinct bearer files named `mail.auth.push`, `mail.notification.push`, `events.push` and `purge.push` |
 
 Generate independent 32-byte secrets encoded as unpadded base64url for
-`data-key`, `operator-token`, `metrics-token` and `wake-token`. Store a protected copy of the
+`data-key`, `operator-token` and `metrics-token`. Store a protected copy of the
 data key separately from backups. The example assumes a STARTTLS relay
 trusted by the Worker image's system roots. The Worker requires a password
 for the configured username.
@@ -43,7 +45,7 @@ for the configured username.
 Issue distinct Flashlight and Whistle client certificates, each with a single
 URI SAN. Grant the Flashlight identity the Document role. Enforce user
 authorization in Flint before storage access. Configure the Whistle identity as `publish_client_uri` for
-the five source Topics. Only the Worker mounts that key. The Job and Server
+the four source Topics. Only the Server mounts that key. The Job and Server
 share the Document identity and the same Carabiner CA as the Worker.
 Keep the corresponding product trust roots and caller grants separate.
 
@@ -51,24 +53,20 @@ Configure the Carabiner Whistle worker with the same per-route Push bearer
 files and trust the Worker serving certificate chain. For each route `NAME`, bind Topic `flint.NAME` to
 Subscription `flint.NAME.worker` with a dedicated redrive topic. Push to
 `https://flint-worker.<namespace>.svc/push/NAME` with a 20-second timeout.
-Set `tick_interval: 30s` and `tick_on_assignment: true` on the
-single-partition `flint.reconcile` Topic only. For [wake delivery](../../docs/wake.md)
-mount the same dedicated `wake-token` on both Deployments. Configure the
-Worker certificate for both `flint-worker` and the Push hostname. The Server
-uses `wake-ca.pem` to verify it. Restrict `POST /wake` to Server traffic.
-Keep operator credentials
-outside both Flint Deployments.
+Enable `max_continuations: 65535` on each subscription. Preserve
+`Whistle-Progress` on requests and HTTP 409 with `Whistle-Continue`
+on responses. Configure only command delivery. Never set a broker expiry
+for deletion work. Keep operator credentials outside both Flint Deployments.
 
 The [local example](../../scripts/local-whistle.sh) uses the following
 Whistle settings. Provision equal partition counts on each source and
 its private redrive topic. Each subscription doubles the base delay up to
 the cap and enables jitter. Attempts include the initial delivery in each
-cycle. A retry holds its partition head, so separating authentication
+cycle. A valid Continue uses its separate allowance. A retry holds its partition head, so separating authentication
 links from other notifications keeps one queue from blocking the other.
 
 | Route | Partitions per topic | `max_in_flight` | Attempts | Initial delay | Cap |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `reconcile` | 1 | 1 | 5 | 1s | 8s |
 | `mail.auth` | 4 | 4 | 6 | 1s | 15s |
 | `mail.notification` | 2 | 2 | 8 | 2s | 60s |
 | `events` | 2 | 2 | 10 | 5s | 5m |
@@ -129,15 +127,15 @@ format changes. Retain verification keys through token expiry.
 
 - Forward public issuer HTTPS only to `flint` on port 443. Validate the
   certificate against the issuer hostname and preserve the issuer Host.
-  Keep `/operator`, `/metrics` and probes private. Sessions need no affinity.
+  Keep `/operator`, `/operator/operation`, `/metrics` and probes private. Sessions need no affinity.
   Check the source IP seen by each pod when sizing issuer-wide limits.
 - Allow only the Carabiner Whistle worker to call Worker Push routes.
   Restrict egress to the Carabiner origin, SMTP, approved relying parties,
-  configured external providers and DNS as needed. The Server requires
-  neither a publisher identity nor SMTP access. No workload needs a
+  configured external providers and DNS as needed. Only the Server needs
+  Publish and LookupPublish. Only the Worker needs SMTP access. No workload needs a
   Kubernetes API credential for service discovery.
 - Both roles expose `/readyz` for Namespace and policy validation. Server
   liveness uses `/healthz`, Worker liveness uses `/livez`. Verify certificates
-  through the actual callers. Monitor the shared mail queue, last SMTP
-  observation, pending deliveries and Whistle DLQs separately from Server
-  process counters.
+  through the actual callers. Monitor Whistle backlog,
+  retries and dead letters per route, and check the last SMTP observation
+  separately from Server process counters.

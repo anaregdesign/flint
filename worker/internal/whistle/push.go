@@ -1,3 +1,5 @@
+// Package whistle accepts authenticated command deliveries. It has no
+// broker publishing or outbound credential.
 package whistle
 
 import (
@@ -10,30 +12,37 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anaregdesign/flint/core/commandwire"
 	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/worker/internal/config"
 	"github.com/anaregdesign/whistle/sdks/go"
+	"google.golang.org/protobuf/proto"
 )
 
 type runner interface {
-	ReconcileSince(context.Context, identity.Publisher, time.Time) (bool, error)
-	RunJob(context.Context, identity.JobRef, identity.Sender) error
+	RunCommand(context.Context, identity.Command, identity.CommandDelivery, identity.Sender) (uint64, bool, error)
 }
 
 type handler struct {
-	*Client
+	config  config.Whistle
+	codec   *commandwire.Codec
 	service runner
 	sender  identity.Sender
 }
 
-func (c *Client) Handler(service runner, sender identity.Sender) http.Handler {
-	return &handler{c, service, sender}
+func New(c config.Whistle, key []byte, issuer, history string, service runner, sender identity.Sender) (http.Handler, error) {
+	codec, err := commandwire.New(key, issuer, history, c.Namespace)
+	if err != nil {
+		return nil, err
+	}
+	return &handler{c, codec, service, sender}, nil
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	name, ok := strings.CutPrefix(r.URL.EscapedPath(), "/push/")
 	cred, found := h.config.Routes[name]
-	if !ok || !found || r.URL.RawQuery != "" {
+	if !ok || !found || r.URL.RawQuery != "" || r.URL.ForceQuery {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -53,8 +62,26 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnsupportedMediaType)
 		return
 	}
+	// Every command subscription must support Continue, even if this
+	// particular command can finish in one invocation.
+	progress, err := sdk.PushProgress(r.Header)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	d, err := sdk.DecodePush(r.Body)
-	if err != nil || d.Namespace != h.config.Namespace || d.Subscription != subscription(name) || d.Message.Topic != topic(name) {
+	topic := "flint." + name
+	if err != nil || d.Namespace != h.config.Namespace || d.Subscription != topic+".worker" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	m := d.Message
+	if !proto.Equal(m, &sdk.Message{Topic: topic, Id: m.Id, Data: m.Data, Source: "flint", Type: "flint.command.v1", ContentType: "application/octet-stream"}) {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	command, err := h.codec.Open(name, m.Id, m.Data)
+	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -70,50 +97,29 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	available := time.Until(end)
 	status := http.StatusServiceUnavailable
+	var checkpoint uint64
 	if ctx.Err() == nil && available > 0 {
-		err = h.process(ctx, name, d)
+		delivery := identity.CommandDelivery{PublicationID: d.PublicationId, DeliveryID: d.DeliveryId, Progress: progress,
+			DeliveryPosition: identity.DeliveryPosition{Cycle: d.Cycle, Attempt: d.Attempt}}
+		var complete bool
+		checkpoint, complete, err = h.service.RunCommand(ctx, command, delivery, h.sender)
 		switch {
 		case errors.Is(err, identity.ErrInvalid):
 			status = http.StatusBadRequest
 		case err == nil && ctx.Err() == nil && time.Now().Before(end):
-			status = http.StatusNoContent
+			if complete && checkpoint >= progress {
+				status = http.StatusNoContent
+			} else if !complete && checkpoint > progress {
+				status = http.StatusConflict
+			}
 		}
 	}
-	w.WriteHeader(status)
+	if status == http.StatusConflict {
+		if err := sdk.ContinuePush(w, checkpoint); err != nil {
+			status = http.StatusInternalServerError
+		}
+	} else {
+		w.WriteHeader(status)
+	}
 	log.Printf("worker push route=%s status=%d elapsed_ms=%d available_ms=%d remaining_ms=%d", name, status, time.Since(start).Milliseconds(), available.Milliseconds(), time.Until(end).Milliseconds())
-}
-
-func (h *handler) process(ctx context.Context, name string, d *sdk.Delivery) error {
-	if name != reconcile {
-		ref, current, err := h.parseJob(d.Message)
-		if err != nil || !current {
-			return err
-		}
-		if time.Now().Before(ref.DueAt) {
-			return identity.ErrUnavailable
-		}
-		ref.PublicationID, ref.DeliveryID = d.PublicationId, d.DeliveryId
-		ref.Cycle, ref.Attempt = d.Cycle, d.Attempt
-		return h.service.RunJob(ctx, ref, h.sender)
-	}
-	current, err := h.wake(d.Message)
-	if err != nil || !current {
-		return err
-	}
-	var since time.Time
-	if strings.HasPrefix(d.Message.Id, assignmentPrefix) {
-		since = time.Now()
-	}
-	more, err := h.service.ReconcileSince(ctx, h.Client, since)
-	if err != nil || !more {
-		return err
-	}
-	// The checkpoint is durable. Retrying this hint never replaces it.
-	next := h.continuation(hint{Scope: h.scope, Parent: identity.Digest([]byte(d.PublicationId))})
-	call, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	if _, err := h.publish(call, next); err != nil {
-		log.Print("worker continuation unconfirmed, next tick resumes checkpoint")
-	}
-	return nil
 }

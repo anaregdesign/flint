@@ -1,7 +1,7 @@
 # Delivery over SubscribeMany
 
 [Issue #76](https://github.com/anaregdesign/flint/issues/76) extends the
-[Worker contract](worker.md) after [event-driven reconciliation](wake.md).
+[Worker contract](worker.md) for [command delivery](commands.md).
 
 ## Glossary
 
@@ -15,8 +15,7 @@
 
 ## FL-MANY-01 · Transport boundary
 
-The Server sends a private wake after commit. The Worker publishes via
-the Whistle Remote SDK and receives authenticated Push. Whistle and Hitch
+The Server publishes via the Whistle Remote SDK. The Worker receives authenticated Push. Whistle and Hitch
 own SubscribeMany, assignment fencing, credit, retry and lease deadlines.
 Keep Hitch and Tarp out of all Flint modules. Do not add per-partition
 workers, timers, streams or discovery polling in Flint. Camp fixes
@@ -26,7 +25,7 @@ the shared Whistle service at one receiver per pool.
 
 After idle, pause the disposable events subscription and publish distinct
 synthetic messages until both normal partitions have new work. Resume
-once. The messages lack a valid job reference. The smoke gives this route a three-second
+once. The messages lack a valid command. The smoke gives this route a three-second
 retry delay. Each must produce two
 HTTP 400 responses from the Worker and one confirmed discard after
 dead-lettering. No business effect is authorized.
@@ -47,6 +46,6 @@ The fixture reads public progress and history solely for observation.
 
 ## FL-MANY-03 · Measurement
 
-Keep the [five-confirmation measurement](wake.md#fl-wake-03--measurement)
-and recovery tick unchanged. Run the partition checks afterwards so
+Keep the [five-confirmation measurement](scale.md#flint-scale-03--restart)
+without a recovery tick. Run the partition checks afterwards so
 their traffic does not affect the measured interval.

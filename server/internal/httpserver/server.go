@@ -129,7 +129,7 @@ func New(s *identity.Service, protocol Protocol, webDir, operator, collector str
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		mux.ServeHTTP(w, r.WithContext(identity.WithLanguage(ctx, language(r))))
+		h.serveRequest(w, r.WithContext(identity.WithLanguage(ctx, language(r))), mux)
 	}), nil
 }
 
@@ -208,6 +208,9 @@ func reply(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func fail(w http.ResponseWriter, err error) {
+	if accepted(w, err) {
+		return
+	}
 	status, code := 503, "unavailable"
 	switch {
 	case errors.Is(err, identity.ErrInvalid):
@@ -239,6 +242,8 @@ func session(w http.ResponseWriter, raw string) {
 	http.SetCookie(w, c)
 }
 func (h *server) register(mux *http.ServeMux) {
+	mux.Handle("POST /operator/operation", protect(h.operator, http.HandlerFunc(h.operation)))
+	mux.HandleFunc("POST /api/operation", h.operation)
 	mux.Handle("POST /operator", protect(h.operator, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var input identity.OperatorRequest
 		if err := decode(r, &input); err != nil {

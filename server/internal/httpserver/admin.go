@@ -43,6 +43,9 @@ func (h *server) registerAdmin(mux *http.ServeMux) {
 }
 
 func (h *server) recordFailure(ctx context.Context, actor, target, action string, err error) {
+	if identity.Published(ctx) {
+		return
+	}
 	outcome := "denied"
 	if errors.Is(err, identity.ErrUnknown) {
 		outcome = "unknown"

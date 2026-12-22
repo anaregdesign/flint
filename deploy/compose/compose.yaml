@@ -41,16 +41,15 @@ services:
     environment: &server-env
       <<: *env
       FLINT_WEB_DIR: /web
-      FLINT_WORKER_URL: https://worker:8443
-      FLINT_WAKE_CA_FILE: /wake/ca.pem
-      FLINT_WAKE_TOKEN_FILE: /keys/wake-token
+      FLINT_WHISTLE_CERT_FILE: /publisher/cert.pem
+      FLINT_WHISTLE_KEY_FILE: /publisher/key.pem
       FLINT_TLS_CERT_FILE: /keys/tls.crt
       FLINT_TLS_KEY_FILE: /keys/tls.key
       FLINT_METRICS_TOKEN_FILE: /keys/metrics-token
       FLINT_OPERATOR_TOKEN_FILE: /keys/operator-token
     volumes:
       - ${FLINT_TEST_SECRETS_DIR:?run scripts/local.sh}:/keys:ro
-      - ${WHISTLE_FIXTURE_DIR}/worker/ca.pem:/wake/ca.pem:ro
+      - ${WHISTLE_FIXTURE_DIR}/publisher:/publisher:ro
       - ${FLINT_TEST_FLASHLIGHT_TLS_DIR:?run scripts/flashlight-test.sh}:/flashlight:ro
 
   flint-peer:
@@ -71,23 +70,18 @@ services:
     environment:
       <<: *env
       FLINT_PUSH_AUTH: bearer
-      FLINT_WAKE_TOKEN_FILE: /keys/wake-token
       FLINT_TLS_CERT_FILE: /tls/cert.pem
       FLINT_TLS_KEY_FILE: /tls/key.pem
       FLINT_SMTP_CA_FILE: /keys/tls.crt
-      FLINT_WHISTLE_CERT_FILE: /publisher/cert.pem
-      FLINT_WHISTLE_KEY_FILE: /publisher/key.pem
       FLINT_WHISTLE_CREDENTIAL_DIR: /credentials
     volumes:
       - ${FLINT_TEST_SECRETS_DIR}/clients.json:/keys/clients.json:ro
       - ${FLINT_TEST_SECRETS_DIR}/signing-keys.json:/keys/signing-keys.json:ro
       - ${FLINT_TEST_SECRETS_DIR}/data-key:/keys/data-key:ro
       - ${FLINT_TEST_SECRETS_DIR}/tls.crt:/keys/tls.crt:ro
-      - ${FLINT_TEST_SECRETS_DIR}/wake-token:/keys/wake-token:ro
       - ${FLINT_TEST_FLASHLIGHT_TLS_DIR}:/flashlight:ro
       - ${WHISTLE_FIXTURE_DIR}/credentials:/credentials:ro
       - ${WHISTLE_FIXTURE_DIR}/worker:/tls:ro
-      - ${WHISTLE_FIXTURE_DIR}/publisher:/publisher:ro
 
   carabiner-worker:
     image: ${CARABINER_IMAGE:?run scripts/flashlight-test.sh}

@@ -52,6 +52,11 @@ func decodeCases(t *testing.T, check func(*testing.T, []byte, bool)) {
 		}
 	})
 	t.Run("normal", func(t *testing.T) { check(t, raw, true) })
+	for _, attempt := range []uint32{33, 65567} {
+		advanced := proto.CloneOf(d)
+		advanced.Attempt = attempt
+		check(t, wire(t, advanced), true)
+	}
 	redrive(d)
 	t.Run("redrive", func(t *testing.T) { check(t, wire(t, d), true) })
 	t.Run("exact size", func(t *testing.T) { check(t, append(raw, bytes.Repeat([]byte(" "), maxBytes-len(raw))...), true) })
@@ -74,7 +79,7 @@ func decodeCases(t *testing.T, check func(*testing.T, []byte, bool)) {
 		"lane":             func(d *pb.Delivery) { d.Lane = 4 },
 		"redrive origin":   func(d *pb.Delivery) { redrive(d); d.TransportEventId = d.Origin.EventId },
 		"redrive cycle":    func(d *pb.Delivery) { redrive(d); d.Cycle = 0 },
-		"attempt":          func(d *pb.Delivery) { d.Attempt = 33 },
+		"attempt":          func(d *pb.Delivery) { d.Attempt = 65568 },
 		"zero attempt":     func(d *pb.Delivery) { d.Attempt = 0 },
 		"expired":          func(d *pb.Delivery) { d.Message.ExpiresAt = d.Deadline - 1 },
 		"before release":   func(d *pb.Delivery) { d.Message.NotBefore = d.PushDeadline },

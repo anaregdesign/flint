@@ -1,8 +1,9 @@
 # Carabiner access
 
 [Flint #72](https://github.com/anaregdesign/flint/issues/72) governs the
-[Namespace](namespace.md) for both product clients. The [Worker contract](worker.md)
-governs each job. The [configuration reference](configuration.md) lists file names.
+[Namespace](namespace.md) for both product clients. [Flint #82](https://github.com/anaregdesign/flint/issues/82)
+governs the [Server and Worker roles](commands.md). The
+[configuration reference](configuration.md) lists file names.
 
 ## Glossary
 
@@ -20,10 +21,13 @@ governs each job. The [configuration reference](configuration.md) lists file nam
 **FLINT-CAR-01** Every role uses the same Carabiner origin, private CA
 and explicit Namespace. Reject a missing or malformed origin or Namespace.
 Use TLS 1.3 or later. Each outgoing certificate must have one valid URI SAN.
-Authorize the Document identity for Flashlight. Give the Worker a distinct
-publisher identity authorized only to publish and look up the five configured
-topics. Keep each Push lane independent. Require five distinct bearer
-credentials unless an exclusive ingress authenticates requests.
+Authorize the Document identity for Flashlight. Give only the Server a
+distinct publisher identity authorized only to publish and look up jobs
+on the four configured topics. The Worker requires only the
+Document identity for outgoing product access.
+Keep each incoming Push lane independent.
+Require four distinct bearer credentials unless an exclusive ingress
+authenticates requests. Keep Push credentials on the Worker and Whistle.
 
 **FLINT-CAR-02** Register a dedicated Keyspace per product and Namespace.
 All callers with the Document identity share access to registered Namespaces.
@@ -32,6 +36,6 @@ Namespace before job execution. Restarting Carabiner at the same Carabiner origi
 must preserve the deployment history, account data and pending work.
 
 **FLINT-CAR-03** Check both successful and rejected settings. Compare
-each configuration with the Lean model. Verify the product SDKs and each
-Push lane. Reopen the existing deployment history after restart and verify
-committed changes through another replica.
+each Server and Worker configuration with the Lean model. Verify the
+product SDKs and each Push lane. Reopen the existing deployment history
+after restart and verify committed changes through another replica.

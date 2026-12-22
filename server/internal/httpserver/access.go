@@ -136,6 +136,13 @@ func (h *server) externalCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := h.s.FinishExternal(r.Context(), cookie(r), browser[0].Value, q.Get("state"), q.Get("code"))
+	if errors.Is(err, identity.ErrAccepted) {
+		// Consume the browser binding without declaring success or
+		// repeating the external authorization code exchange.
+		setExternalCookie(w, "", -1)
+		http.Redirect(w, r, "/login?external=pending", http.StatusSeeOther)
+		return
+	}
 	if err != nil {
 		http.Redirect(w, r, failure, http.StatusSeeOther)
 		return

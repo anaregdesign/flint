@@ -55,7 +55,7 @@ func initialize(ctx context.Context, c config.Bootstrap, store identity.Store) e
 			return errors.New("restore checkpoint mismatch")
 		}
 	}
-	s := &identity.Service{Store: store, Issuer: c.Issuer, History: c.History, Now: time.Now,
+	s := &identity.Service{CommandMode: true, Store: store, Issuer: c.Issuer, History: c.History, Now: time.Now,
 		IDTokenTTL: c.IDTokenTTL, ReceiptTTL: c.ReceiptTTL, AuditTTL: c.AuditTTL}
 	if err := s.BeginBootstrap(ctx, c.PreviousHistory); err != nil {
 		return errors.New("issuer or history binding failed")

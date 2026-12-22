@@ -3,7 +3,7 @@ import Flint
 
 open Lean Elab Command System
 
-private def reviewedSpec := "f04f0d0fd5f0df88c469e956ecd4e3a33ab23b5f"
+private def reviewedSpec := "831bf3b4144c01b50f34932f62c9db0e107f3ac7"
 
 private partial def sourceModules (dir : FilePath) (parent : Name) : IO (Array Name) := do
   let mut result := #[]
@@ -22,25 +22,26 @@ run_cmd do
   unless hash.exitCode == 0 && hash.stdout.trimAscii.toString == reviewedSpec do
     throwError "Review the changed specification against the proofs before updating reviewedSpec."
   for (name, expected) in [
-      ("administration", "3dc0ec1bc42e2d31a0b2e1bcd24d492ab9854199"),
-      ("admin-storage", "5d8c938986897e40e34e7d5c9cace5b0b8ca14be"),
+      ("administration", "8dcf0d627f5dd3f11f50fe145678a9735c8fade2"),
+      ("admin-storage", "613f3c42aa9206bb28af1daeaa9aa246c784dee0"),
       ("client-administration", "a9666fcffacf49376453492a56f5b6c88ee5d80d"),
       ("localization", "fc78b2322ba2e3c93507b54b3f0708ec99b6d49b"),
       ("connections", "58fb7b7dadf69940bc740ae5c030e8ac5defbed3"),
       ("self-service", "4925b7dc7790f586bf370b694028e2073ac88010"),
-      ("shared-issuer", "6d0aa81b5298d90a9088f492acc1433240745ff2"),
+      ("shared-issuer", "4db5d32d74f27785d2db1a063932defe725727f8"),
       ("browser-journeys", "c35ae7f41c6cf26627b4bcc856ddf750fe9c0c32"),
       ("account-center", "d2f5eda73b7e33242994ac4b368864ab873cb13d"),
       ("access-options", "75766e923289bb11365727af30fb82b96ed09720"),
       ("oauth", "cd468be74cc102abd382119ccad1b4a6b152f254"),
-      ("commands", "3763f4a40aabefddd5d97b8b2cddd97382d7dd18"),
-      ("worker", "4b47669b55169d089721d90a0e1736d19a09518e"),
-      ("scale", "e218a51f8349b7291bafa30736a14c3227597e9a"),
-      ("subscribe-many", "5a17d3f25ff99537ae84fb9eeb2b6d1203c50122"),
-      ("wake", "d44416f6a92d05bde33ee5b06784e27f7bce4c06"),
-      ("namespace", "eeaebe443fc557e6184d791b7b9cf666cf41607b"),
-      ("carabiner", "725c939844e5d715acc942aacf846df75c258010"),
-      ("platform", "0cedf0ab778a8b3634427736f9cdec1098d2015f")] do
+      ("commands", "ac326901adacf08fe920e21c38198518bfa62294"),
+      ("legacy-delivery", "895d02405c72e7b45397dd3aa58ef3a409aee405"),
+      ("worker", "29d15753448e69e5d7f5b004d9040ab817220f59"),
+      ("scale", "ccc271624ba6ec8ac762b0c25ef7bed9fb6d7f5b"),
+      ("subscribe-many", "53c0d26017652c18748e13169406e3b95830bcdc"),
+      ("wake", "8ce5314990f6425d2f2f9f022477aa141a0aacd3"),
+      ("namespace", "27449ebe290506632a835ffcbf62a48e6551f73c"),
+      ("carabiner", "0778b64bd30b91ef431508e15d604b9bff809ba9"),
+      ("platform", "eb936702e11b18098b8548e7b2db674429514d9e")] do
     let actual ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/" ++ name ++ ".md"]}
     unless actual.exitCode == 0 && actual.stdout.trimAscii.toString == expected do
       throwError "Review {name}.md against the implementation contract and proofs."
@@ -84,7 +85,7 @@ run_cmd do
   unless proofs > 0 ∧ !cited.isEmpty do throwError "Missing Flint proofs or references"
   logInfo m!"Audited {proofs} theorem declarations, {cited.toList.length} named proofs in {sources.size} modules."
 
--- #82 is a proposal. Require the intended statements even if a later
+-- For #82 require the intended statements even if a later
 -- change preserves the names but weakens one of the safety properties.
 section
 open Flint.CommandAdmission

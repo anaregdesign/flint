@@ -7,13 +7,11 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
-	"maps"
 	"math/big"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -62,21 +60,19 @@ func fixture(t *testing.T, ingress bool) settings {
 	t.Helper()
 	dir := t.TempDir()
 	s := settings{
-		"FLINT_LISTEN":          "127.0.0.1:8080",
-		"FLINT_WAKE_TOKEN_FILE": write(t, filepath.Join(dir, "wake"), []byte(base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat("w", 32))))),
-		"FLINT_CARABINER_URL":   "https://carabiner:8443",
-		"FLINT_NAMESPACE":       "flint",
-		"FLINT_DATA_KEY_FILE":   write(t, filepath.Join(dir, "data"), []byte(base64.RawURLEncoding.EncodeToString(make([]byte, 32)))),
+		"FLINT_LISTEN":        "127.0.0.1:8080",
+		"FLINT_CARABINER_URL": "https://carabiner:8443",
+		"FLINT_NAMESPACE":     "flint",
+		"FLINT_DATA_KEY_FILE": write(t, filepath.Join(dir, "data"), []byte(base64.RawURLEncoding.EncodeToString(make([]byte, 32)))),
 	}
 	s["FLINT_FLASHLIGHT_CERT_FILE"], s["FLINT_FLASHLIGHT_KEY_FILE"] = certificate(t, dir, "doc", "spiffe://flint/document")
-	s["FLINT_WHISTLE_CERT_FILE"], s["FLINT_WHISTLE_KEY_FILE"] = certificate(t, dir, "pub", "spiffe://flint/publisher")
 	s["FLINT_CARABINER_CA_FILE"] = s["FLINT_FLASHLIGHT_CERT_FILE"]
 	if ingress {
 		s["FLINT_PUSH_AUTH"] = "ingress"
 		s["FLINT_LISTEN"] = ":8080"
 	} else {
 		s["FLINT_WHISTLE_CREDENTIAL_DIR"] = dir
-		for _, name := range []string{"mail.auth", "mail.notification", "events", "purge", "reconcile"} {
+		for _, name := range []string{"mail.auth", "mail.notification", "events", "purge"} {
 			write(t, filepath.Join(dir, name+".push"), []byte(strings.Repeat(name+".push", 4)+"\n"))
 		}
 	}
@@ -95,7 +91,7 @@ func TestWorkerAuth(t *testing.T) {
 	for _, ingress := range []bool{false, true} {
 		s := fixture(t, ingress)
 		c, err := s.load()
-		if err != nil || c.Whistle.TrustedIngress != ingress || c.TLS != nil || len(c.Whistle.Routes) != 5 || c.Whistle.Namespace != c.Base.Namespace || c.Whistle.URL != c.Base.CarabinerURL || c.Whistle.TLS.MinVersion != tls.VersionTLS13 || c.Document.TLS().MinVersion != tls.VersionTLS13 {
+		if err != nil || c.Whistle.TrustedIngress != ingress || c.TLS != nil || len(c.Whistle.Routes) != 4 || c.Whistle.Namespace != c.Base.Namespace || c.Document.TLS().MinVersion != tls.VersionTLS13 {
 			t.Fatalf("loopback/ingress %v: %v", ingress, err)
 		}
 		for name, push := range c.Whistle.Routes {
@@ -121,7 +117,7 @@ func TestHTTPS(t *testing.T) {
 	s["FLINT_TLS_KEY_FILE"] = write(t, filepath.Join(dir, "key.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}))
 
 	c, err := s.load()
-	if err != nil || c.TLS == nil || c.TLS.MinVersion < tls.VersionTLS12 || c.Whistle.TLS.RootCAs == nil || c.Whistle.TrustedIngress {
+	if err != nil || c.TLS == nil || c.TLS.MinVersion < tls.VersionTLS12 || c.Document.TLS().RootCAs == nil || c.Whistle.TrustedIngress {
 		t.Fatalf("HTTPS settings %v", err)
 	}
 	delete(s, "FLINT_TLS_KEY_FILE")
@@ -135,8 +131,6 @@ func TestRejectTransportSettings(t *testing.T) {
 		"LISTEN":    {"", ":8080", "0.0.0.0:8080", "localhost:8080", "127.0.0.1:0", "127.0.0.1:65536"},
 		"PUSH_AUTH": {"", "google", "none", "Ingress"},
 
-		"WHISTLE_KEY_FILE":  {"", "missing"},
-		"WHISTLE_CERT_FILE": {"", "missing"},
 		"CARABINER_CA_FILE": {"", "missing"},
 		"CARABINER_URL":     {"", "http://localhost", "http://127.0.0.1", "https://carabiner/", "http://public.example", "https://user@whistle", "https://whistle/path", "https://whistle?", "https://whistle#", "https://whistle:", "https://whistle:0", "https://whistle:99999"},
 
@@ -152,7 +146,7 @@ func TestRejectTransportSettings(t *testing.T) {
 	}
 	s := fixture(t, false)
 	file := filepath.Join(s["FLINT_WHISTLE_CREDENTIAL_DIR"], "mail.auth.push")
-	for _, v := range []string{"", strings.Repeat("x", 31), strings.Repeat("x", 4097), strings.Repeat("x ", 33), strings.Repeat("events.push", 4)} {
+	for _, v := range []string{"", strings.Repeat("x", 31), strings.Repeat("x", 4097), strings.Repeat("x ", 33), strings.Repeat("events.push", 4), base64.RawURLEncoding.EncodeToString(make([]byte, 32))} {
 		write(t, file, []byte(v))
 		if _, err := s.load(); err == nil || len(v) > 0 && strings.Contains(err.Error(), v) {
 			t.Error("accepted or disclosed invalid credential")
@@ -169,94 +163,6 @@ func TestNoSharedMailRoute(t *testing.T) {
 		}
 		if _, err := s.load(); err == nil {
 			t.Fatalf("accepted shared mail credentials instead of %s", lane)
-		}
-	}
-}
-
-func TestPublisherIdentity(t *testing.T) {
-	s := fixture(t, false)
-	for _, uris := range [][]string{nil, {"spiffe://flint/document"}, {"spiffe://flint/publisher", "spiffe://flint/publisher"}, {"spiffe://flint/*"}, {"spiffe://flint/publisher?role=auth"}} {
-		s["FLINT_WHISTLE_CERT_FILE"], s["FLINT_WHISTLE_KEY_FILE"] = certificate(t, t.TempDir(), "bad", uris...)
-		if _, err := s.load(); err == nil {
-			t.Fatalf("allowed %q", uris)
-		}
-	}
-}
-
-// Each bit selects one input class in CarabinerOracle.lean. Run the real
-// loader and parse the certificates, including when both URI SANs match.
-func TestCarabinerOracle(t *testing.T) {
-	base := fixture(t, false)
-	raw, err := os.ReadFile("testdata/carabiner.tsv")
-	if err != nil {
-		t.Fatal(err)
-	}
-	count := 0
-	for line := range strings.Lines(string(raw)) {
-		row := strings.Fields(line)
-		if len(row) != 3 || row[0] != strconv.Itoa(count) {
-			t.Fatal(line)
-		}
-		mask := count
-		count++
-		set := func(bit uint) bool { return mask&(1<<bit) != 0 }
-		s := maps.Clone(base)
-		if !set(0) {
-			s["FLINT_CARABINER_URL"] = "http://127.0.0.1"
-		}
-		names := []string{"", "flint", "Flint", "flint-dev", "whistle.flint", "f_1", "aé", "1", strings.Repeat("a", 53), strings.Repeat("a", 54)}
-		s["FLINT_NAMESPACE"] = names[mask/64]
-		if !set(3) {
-			for _, part := range []string{"CERT_FILE", "KEY_FILE"} {
-				s["FLINT_WHISTLE_"+part] = s["FLINT_FLASHLIGHT_"+part]
-			}
-		}
-		if !set(1) {
-			delete(s, "FLINT_FLASHLIGHT_CERT_FILE")
-		}
-		if !set(2) {
-			delete(s, "FLINT_WHISTLE_CERT_FILE")
-		}
-		if set(4) {
-			s["FLINT_PUSH_AUTH"] = "ingress"
-		}
-		if !set(5) {
-			delete(s, "FLINT_WHISTLE_CREDENTIAL_DIR")
-		}
-		c, storageErr := shared.Storage(nil, s.lookup)
-		if storageErr == nil {
-			_, storageErr = shared.LoadClientIdentity(c.CAFile, c.CertFile, c.KeyFile)
-		}
-		_, workerErr := s.load()
-		if strconv.FormatBool(storageErr == nil) != row[1] || strconv.FormatBool(workerErr == nil) != row[2] {
-			t.Fatalf("case %s storage=%v worker=%v", line, storageErr, workerErr)
-		}
-	}
-	if count != 640 {
-		t.Fatal(count)
-	}
-}
-
-func TestWakeCredentials(t *testing.T) {
-	for _, ingress := range []bool{true, false} {
-		s := fixture(t, ingress)
-		if !ingress {
-			b, err := os.ReadFile(s["FLINT_WAKE_TOKEN_FILE"])
-			if err != nil {
-				t.Fatal(err)
-			}
-			write(t, filepath.Join(s["FLINT_WHISTLE_CREDENTIAL_DIR"], "mail.auth.push"), b)
-			if _, err = s.load(); err == nil {
-				t.Fatal("reused Push token")
-			}
-		}
-		s["FLINT_WAKE_TOKEN_FILE"] = s["FLINT_DATA_KEY_FILE"]
-		if _, err := s.load(); err == nil {
-			t.Fatal("reused data key")
-		}
-		delete(s, "FLINT_WAKE_TOKEN_FILE")
-		if _, err := s.load(); err == nil {
-			t.Fatal("missing wake token")
 		}
 	}
 }

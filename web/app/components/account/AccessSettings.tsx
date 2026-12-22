@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { accessStatus, codes, external, useAccessOptions, useAccessTask } from "~/lib/client/usecase/access";
 import { accessText } from "~/lib/client/usecase/accessText";
+import { Notice } from "../shared/Notice";
 import { useLanguage } from "~/lib/client/usecase/localization";
 
 export function AccessSettings() {
   const { language } = useLanguage();
   const labels = accessText[language];
-  const { busy, failed, run } = useAccessTask();
+  const { busy, failed, pending, run } = useAccessTask();
   const { issuer } = useAccessOptions();
   const [status, setStatus] = useState<Awaited<ReturnType<typeof accessStatus>>>();
   const [secrets, setSecrets] = useState<string[]>([]);
@@ -52,6 +53,7 @@ export function AccessSettings() {
         {status.linked ? labels.unlink : labels.link}
       </button>
     </section>}
+    <Notice feedback={{ pending }} />
     {failed && <p role="alert">{labels.error}</p>}
   </>;
 }

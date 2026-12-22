@@ -68,7 +68,7 @@ if len({primary, peer, mailpit}) != 3:
     sys.exit("Expected three independent loopback ports")
 
 
-def request(path, payload=None, *, mailbox=False, port=None, bearer=None):
+def request(path, payload=None, *, mailbox=False, port=None, bearer=None, key=None):
     # Route directly to one loopback socket while keeping the single public
     # issuer, Host, TLS name and Origin across both processes.
     headers = {}
@@ -78,6 +78,8 @@ def request(path, payload=None, *, mailbox=False, port=None, bearer=None):
     else:
         conn = http.client.HTTPSConnection("localhost", port or primary, context=tls, timeout=3)
         headers["Host"] = "localhost:8443"
+        if key:
+            headers["Idempotency-Key"] = key
         if bearer:
             headers["Authorization"] = "Bearer " + bearer
     try:
@@ -129,8 +131,8 @@ if status != 200 or appearance["display_name"] != "Anareg ID" or appearance["the
     sys.exit("Unexpected default appearance")
 
 
-def request_signup(address):
-    if request("/api/signup", {"email": address})[0] != 200:
+def request_signup(address, key=None):
+    if request("/api/signup", {"email": address}, key=key)[0] != 202:
         sys.exit("Signup failed")
 
 def confirmation_link(address):
@@ -193,7 +195,7 @@ def pending_mail():
     output = subprocess.check_output(["go", "test", "-mod=readonly", "-count=1", "-v",
                                       "-run", "^TestPendingMail$", "./integration"],
                                      cwd="server", text=True)
-    result = re.search(r"outbox fingerprint ([A-Za-z0-9_-]{43})", output)
+    result = re.search(r"publication fingerprint ([A-Za-z0-9_-]{43})", output)
     if not result:
         sys.exit("Could not inspect the five pending mail jobs")
     return result[1]
@@ -228,8 +230,8 @@ print("Whistle retried mail.auth after SMTP recovery")
 stop("carabiner-worker")
 stop("worker")
 batch = [f"queued-{i}@example.test" for i in range(5)]
-for address in batch:
-    request_signup(address)
+for i, address in enumerate(batch):
+    request_signup(address, f"disposable-mail-{i}")
 stop("flint")
 stop("flint-peer")
 # The five jobs must survive losing both issuer processes, the Worker and
@@ -252,13 +254,13 @@ wait_for(lambda: subprocess.run(["curl", "--silent", "--fail", "--noproxy", "*",
     os.environ["FLINT_CARABINER_URL"] + "/readyz"], stdout=subprocess.DEVNULL).returncode == 0,
     "Carabiner readiness after restart")
 # Preserve the original total including the second fingerprint and both
-# container lookups. Compare before starting either discovery source.
+# container lookups. Compare before starting either delivery process.
 begin = time.monotonic()
 rechecked = pending_mail()
 checked = time.monotonic()
 if rechecked != pending:
-    sys.exit("Pending Outbox jobs changed across restart")
-print("Five Outbox IDs and versions preserved before Worker restart")
+    sys.exit("Pending Whistle publications changed across restart")
+print("Five Whistle IDs preserved without any Outbox records before Worker restart")
 worker_id = stopped_container("worker")
 graph_id = stopped_container("carabiner-worker")
 worker_start = start("worker", worker_id)
@@ -308,9 +310,9 @@ def check_queued_mailbox():
 
 
 check_queued_mailbox()
+stop("worker")
 subprocess.run(["go", "test", "-mod=readonly", "-count=1", "-v", "-run", "^TestIndependentCleanup$", "./integration"],
                cwd="server", check=True)
-stop("worker")
 start("flint")
 start("flint-peer")
 primary = published("flint", 8443)

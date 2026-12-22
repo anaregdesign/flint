@@ -39,6 +39,8 @@ bun run e2e:integrated --browser=webkit --grep @issuer-origin
 
 React Router `clientLoader` and `clientAction` exports delegate to client use cases. Browser adapters use the native WebAuthn JSON codecs in a secure context. The issuer validates every operation and supplies the permitted callback after sign-in or consent. The UI loads no third-party scripts. The SPA's Content Security Policy permits HTTPS images for the optional profile preview.
 
+For [queued changes](../docs/commands.md), HTTP 202 confirms acceptance. The UI shows a localized pending status and withholds success redirects, new codes and retry prompts. It never polls for the result or saves operation receipts. Public signup and recovery keep their account-independent inbox instructions.
+
 Confirmation and recovery links carry their secret in the fragment. The verification page removes it from the address bar and waits for an explicit action. Before exchanging a signup or recovery link the browser checks WebAuthn support. If an in-app browser cannot create a passkey, open the original link in a current browser outside the mail app. Reopen the original link after refreshing the page.
 
 For app-initiated requests, the issuer supplies the registered app name, client ID and destination origin on sign-in, signup and recovery pages. Check the destination before continuing, particularly for unverified applications. Every connected application receives the same public ID for your account at this issuer. A tab can remember its pending application flow in session storage. The server checks its browser binding. When email opens elsewhere, complete enrollment there and return to the original tab to sign in. If the app request has expired, start again at the app with the passkey you just created.
@@ -75,7 +77,7 @@ The first administrator opens the operator-provided `/setup#grant=…` link and 
 
 The [appearance editor](../docs/operations.md#change-the-service-name-and-theme) previews the sign-in page locally. All four languages use the same service name in the interface, accessible labels and page titles. If appearance settings are unavailable, the Web UI can temporarily show the host and Night theme. Reload the editor to retrieve the current settings before saving.
 
-[Pending mail](../docs/admin-storage.md#mail-inspection) lists eligible, outstanding messages with their purpose, deadline, Whistle topic and publication state. Give the topic and confirmed publication ID to a Whistle operator for delivery history, dead letters and Redrive. This page is read-only. **System** shows the most recent SMTP observation separately.
+[Pending mail](../docs/admin-storage.md#mail-inspection) is a read-only view of legacy Flashlight rows. It stays empty in a clean command Namespace even while messages await delivery. Use [Whistle](../docs/operations.md#delivery-and-cleanup) for backlog, delivery history, dead letters and Redrive. **System** shows the most recent SMTP observation separately.
 
 In [Mail settings](../docs/operations.md#change-mail-settings), **Use Gmail settings** copies the From address into the username. **Use Google Workspace SMTP Relay** keeps the sender and leaves the username blank. Enter the relay credentials separately or choose **No SMTP AUTH** if your organization authorizes the source IP and permits unauthenticated connections. Selecting a preset clears pending credentials and uploads. Verify and save the settings with a passkey, then check delivery separately.
 

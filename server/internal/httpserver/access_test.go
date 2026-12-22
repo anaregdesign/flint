@@ -158,4 +158,18 @@ func TestAccessHTTPBoundary(t *testing.T) {
 			t.Fatal("callback replay")
 		}
 	}
+
+	// Once Whistle has accepted a login, a delayed Apply cannot return a
+	// new browser session or expose a provider parameter in the redirect.
+	start = request("/api/external/begin", `{"action":"login"}`, 200)
+	check(json.NewDecoder(start.Body).Decode(&pending))
+	u, err = url.Parse(pending.Redirect)
+	check(err)
+	s.LoginAlerts = true
+	pub := &capture{err: identity.ErrAccepted}
+	s.Commands = pub
+	delayed := request("/external/callback?code=valid&state="+u.Query().Get("state"), "", 303, start.Cookies()[0])
+	if len(pub.jobs) != 1 || delayed.Header.Get("Location") != "/login?external=pending" || len(delayed.Cookies()) != 1 || delayed.Cookies()[0].Name != "__Host-flint-external" || delayed.Cookies()[0].MaxAge >= 0 {
+		t.Fatal("delayed login must clear only the external browser binding")
+	}
 }

@@ -4,39 +4,27 @@ Flint takes **no application arguments**. Set tuning parameters in the process e
 
 ## Process settings
 
-- **Server** runs `/flint` from the Server image. Only this service needs the Web bundle, public TLS identity, management and monitoring credentials, interactive authentication settings and admission limits.
+- **Server** runs `/flint` from the Server image. Only this service needs the Web bundle, Whistle publisher key, management and monitoring credentials, interactive authentication settings and admission limits. Select the issuer TLS mode below.
 - **Checkpoint** runs `/flint-checkpoint` from the same image. Give it the Carabiner origin and CA, explicit Flashlight Namespace name, Document certificate and key, and data key.
 - **Initializer** runs `/flint-init` offline. Add the issuer, history, client and signing files, ID token TTL, receipt TTL and audit TTL to the checkpoint settings. Set the two restore variables only as described under [recovery](operations.md#backup-and-restore). Both serving roles reject these variables, even if empty.
-- **Worker** runs `/flint-worker` from its own image. Use the same issuer, history, client and signing files, storage settings, data key, ID token and receipt TTLs as the initializer. Provide `FLINT_RP_NAME`, SMTP defaults, `FLINT_NOTIFICATION_TTL` and the same optional `FLINT_INVITATION_ONLY` as the Server. The Worker requires a separate listener and the following transport settings. Keep all administrator and restore credentials off the Worker. Keep Whistle operator credentials outside both services.
+- **Worker** runs `/flint-worker` from its own image. Use the same issuer, history, client and signing files, storage settings, data key, ID token and receipt TTLs as the initializer. Provide `FLINT_RP_NAME`, SMTP defaults, `FLINT_NOTIFICATION_TTL` and the same optional `FLINT_INVITATION_ONLY` as the Server. The Worker requires a separate listener and the following transport settings. Keep Whistle publisher, administrator and restore credentials off the Worker. Keep Whistle operator credentials outside both services.
 
 | Worker environment variable | Requirement |
 | --- | --- |
 | `FLINT_LISTEN` | TCP address and port, e.g. `:8443`. Set it explicitly, including behind an authenticated ingress. |
 | `FLINT_TLS_CERT_FILE`, `FLINT_TLS_KEY_FILE` | TLS certificate chain for the Worker host and matching key. Required together except on literal loopback or with private authenticated ingress. |
 | `FLINT_PUSH_AUTH` | Defaults to `bearer`. Select `ingress` only if an exclusive upstream verifies the sender and there is no direct path to the listener. |
-| `FLINT_WHISTLE_CERT_FILE`, `FLINT_WHISTLE_KEY_FILE` | Publisher client PEM chain and key for Publish and LookupPublish. Its one URI SAN must differ from the Document identity. |
-| `FLINT_WHISTLE_CREDENTIAL_DIR` | In bearer mode mount five distinct Push tokens of 32–4096 bytes each as `NAME.push` for `reconcile`, `mail.auth`, `mail.notification`, `events` and `purge`. Omit this directory for authenticated ingress. |
+| `FLINT_WHISTLE_CREDENTIAL_DIR` | In bearer mode mount four distinct Push tokens of 32–4096 bytes each as `NAME.push` for `mail.auth`, `mail.notification`, `events` and `purge`. Omit this directory for authenticated ingress. |
 
-See the [Worker loader](../worker/internal/config/config.go), [shared settings](../core/config/runtime.go) and [Kubernetes Secrets](../deploy/kubernetes/README.md#prepare-the-issuer). A private service can terminate TLS and authenticate the Whistle caller at its ingress. Restrict the Push paths to Whistle and the wake path to the issuer's Server. Do not expose an unauthenticated route to the container. Disable request replay and automatic proxy retries on every Push path. Whistle owns each delivery attempt.
+See the [Worker loader](../worker/internal/config/config.go), [shared settings](../core/config/runtime.go) and [Kubernetes Secrets](../deploy/kubernetes/README.md#prepare-the-issuer). Authenticate Whistle on every Push. Disable request replay and automatic proxy retries. Whistle owns each delivery attempt.
 
-### Worker wake
+### Managed ingress
 
-[Wake delivery](wake.md) requires these settings on the indicated replicas.
-Keep the Worker private. Route the exact `POST /wake` to one healthy replica
-and preserve its Authorization header even with authenticated Push ingress.
-Use a distinct random token per issuer. Keep it out of logs and unrelated
-workloads. Allow the background consumer to run after the response.
+- For a managed TLS endpoint, set `FLINT_TLS_TERMINATION=ingress` on **Server only**. The Server listens for HTTP on the internal hop. Omit both TLS file variables entirely and set `FLINT_LISTEN` to `:PORT` or `0.0.0.0:PORT`, replacing `PORT` with the actual numeric value supplied in `PORT`, for example `:8080`. Preserve the original issuer Host and HTTPS browser Origin. Prevent direct access to the internal listener.
+- For an HTTP listener on the **Worker**, set `FLINT_PUSH_AUTH=ingress`, omit the Worker TLS files and set `FLINT_LISTEN` explicitly to the container port. Only use this mode when the private ingress authenticates the Whistle caller before forwarding and cannot be bypassed. The Worker performs no bearer check in this mode. An externally reachable URL or a forwarded identity header alone is insufficient.
+- With direct Worker TLS use bearer mode and four route tokens. Configure Whistle with the matching tokens and Worker HTTPS endpoints. The Server needs no Worker URL or shared wake credential.
 
-| Environment variable | Requirement |
-| --- | --- |
-| `FLINT_WAKE_TOKEN_FILE` | Server and Worker. Same independent 32 random bytes encoded as unpadded base64url. Keep separate from Push tokens and all other keys. |
-| `FLINT_WORKER_URL` | Server only. Private HTTPS origin of the Worker service, no path, query or trailing slash. |
-| `FLINT_WAKE_CA_FILE` | Server only. PEM trust bundle for the Worker certificate. Its DNS name must match the configured origin. |
-
-A failed hint leaves the committed Outbox intact. The Server never waits
-for the Worker to become healthy. Restart replicas after changing files.
-
-Configure partitions, concurrency, backoff and maximum attempts [per subscription in Whistle](operations.md#configure-whistle). Flint has no retry interval setting. Deploy the [v2 outbox](worker.md#job-and-outbox) with fresh storage and a clean set of topics. Follow the [cutover procedure](operations.md#deploy-the-public-identity-contract) before enabling writers.
+Configure [Whistle subscriptions](operations.md#configure-whistle) with Continue enabled and [Flashlight TTL](operations.md#configure-carabiner) at Namespace initialization. Follow the [cutover procedure](operations.md#deploy-the-public-identity-contract) before enabling writers. See [scale to zero](operations.md#scale-to-zero) for idle and cold-start checks.
 
 ## Session limits
 
@@ -63,12 +51,14 @@ All entries are required unless marked optional. Values in the [local fixture](.
 | `FLINT_PREVIOUS_HISTORY` | Initializer only. Optional distinct previous ID, only during [isolated restore](operations.md#backup-and-restore). No surrounding whitespace on either ID. |
 | `FLINT_LISTEN` | TCP bind address with port 1–65535, for example `:8443` inside a container. |
 | `FLINT_WEB_DIR` | Built SPA directory, `/web` in the image. Includes the four standard translations of the [registration terms](operations.md#publish-registration-terms). |
-| `FLINT_TLS_CERT_FILE`, `FLINT_TLS_KEY_FILE` | Currently valid PEM certificate chain covering the issuer host and matching private key. |
+| `FLINT_TLS_TERMINATION` | Optional. Omit for direct TLS. The only nonempty value is `ingress`, which requires `PORT` and the [managed ingress settings](#managed-ingress). |
+| `FLINT_TLS_CERT_FILE`, `FLINT_TLS_KEY_FILE` | For direct TLS, a currently valid PEM certificate chain covering the issuer host and matching private key. Omit both in ingress mode. |
+| `FLINT_WHISTLE_CERT_FILE`, `FLINT_WHISTLE_KEY_FILE` | Server only. Publisher client PEM chain and matching key for Publish and LookupPublish. Its one URI SAN must differ from the Document identity. |
 | `FLINT_CARABINER_URL`, `FLINT_CARABINER_CA_FILE` | One private HTTPS origin without path, trailing slash, query or fragment and its PEM trust bundle. All roles use this endpoint. For example, `https://carabiner:8080`. |
 | `FLINT_NAMESPACE` | Required on every role. Use one [logical name](flashlight.md#provision-an-issuer) matching `^[a-z][a-z0-9-]{0,52}$`. For example, set `flint` for both products. Empty, physical and padded names fail startup. |
 | `FLINT_FLASHLIGHT_CERT_FILE`, `FLINT_FLASHLIGHT_KEY_FILE` | PEM Document client chain with one authorized URI SAN and its matching private key for mTLS. |
 | `FLINT_CLIENTS_FILE`, `FLINT_SIGNING_KEYS_FILE` | Revisioned [client and signing JSON](integration.md). Keep client credentials and signing keys separate. |
-| `FLINT_DATA_KEY_FILE` | 32 random bytes encoded as unpadded base64url. Used for record encryption and to derive private address indexes and account icon seeds. Back up separately. |
+| `FLINT_DATA_KEY_FILE` | 32 random bytes encoded as unpadded base64url. Used for record encryption and to derive command encryption keys, private address indexes and account icon seeds. Back up separately. |
 | `FLINT_METRICS_TOKEN_FILE` | Independent 32 random bytes encoded as unpadded base64url for private `GET /metrics`. Reuse of the data or operator secret fails startup. |
 | `FLINT_OPERATOR_TOKEN_FILE` | Independent 32 random bytes encoded as unpadded base64url. Use the encoded string as the [management bearer token](operations.md#account-administration). |
 | `FLINT_SMTP_ADDR`, `FLINT_SMTP_FROM` | SMTP host and port 1–65535 with STARTTLS, plus a single sender address without a display name. |
@@ -130,6 +120,8 @@ Use the same syntax and bounds as the session settings. All are required. Set an
 | `FLINT_RATE_WINDOW` | `1m` | Fixed window for request and send limits |
 
 ## Mail admission
+
+For queued operations the Worker checks and charges limits when applying the command. A public HTTP 202 confirms admission to Whistle only. It cannot promise an available send slot, an eligible address or mail delivery. Apply independent request limits at the trusted ingress before Publish.
 
 The example sets `FLINT_SEND_LIMIT=60`, `FLINT_RECOVERY_RESERVE=15` and `FLINT_RATE_WINDOW=1m`. Signup and email changes share 45 admissions. Recovery has 15. The two windows start independently on first admission and cannot borrow from each other. They span all replicas. A valid request for an ineligible address still consumes capacity. Security notifications and SMTP retries need separate relay capacity. See the [admission rules](shared-issuer.md#admission-and-observability).
 

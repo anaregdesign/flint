@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare all flag combinations across the selected Namespace examples with the actual Worker and Core loaders.
+# Compare the same Lean inputs with all three configuration decisions.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
@@ -9,9 +9,15 @@ python3 scripts/check-carabiner.py
     cd formal
     lake env lean -DwarningAsError=true --run CarabinerOracle.lean > "$tmp/carabiner.tsv"
 )
-diff -u worker/internal/config/testdata/carabiner.tsv "$tmp/carabiner.tsv"
-go -C worker test -race -count=1 -v -run '^Test(CarabinerOracle|PublisherIdentity|WorkerAuth|RejectTransportSettings)$' ./internal/config | tee "$tmp/observed"
-for name in TestCarabinerOracle TestPublisherIdentity TestWorkerAuth TestRejectTransportSettings; do
-    grep -q "^--- PASS: $name " "$tmp/observed"
-done
+export FLINT_CARABINER_ORACLE="$tmp/carabiner.tsv"
+check_role() {
+    local role=$1 name
+    shift
+    go -C "$role" test -race -count=1 -v -run '^Test(CarabinerOracle|PublisherIdentity|DocumentIdentity|WorkerAuth|RejectTransportSettings)$' ./internal/config | tee "$tmp/$role"
+    for name in TestCarabinerOracle "$@"; do
+        grep -q "^--- PASS: $name " "$tmp/$role"
+    done
+}
+check_role server TestPublisherIdentity
+check_role worker TestDocumentIdentity TestWorkerAuth TestRejectTransportSettings
 wc -l "$tmp/carabiner.tsv"

@@ -2,7 +2,7 @@
 
 Each Flint issuer uses **one** Namespace for both products. For example, `FLINT_NAMESPACE=flint` selects `flashlight.flint` for the `flint` collection and `whistle.flint` for delivery. Initialize each destination once. An invalid name or failed index probe stops startup.
 
-Use Flashlight Server v0.20.0, Flashlight Go SDK v0.16.0 and Hitch Store v0.23.1 for this [persistence contract](external-specification.md#flashlight-persistence-contract). Both Flashlight components use Protobuf v0.11.0. Revalidate before upgrading any component.
+Use Flashlight Server v0.21.0, Flashlight Go SDK v0.17.0 and Hitch Store v0.23.1 for this [persistence contract](external-specification.md#flashlight-persistence-contract). Both Flashlight components use Protobuf v0.12.0. Revalidate before upgrading any component.
 
 ## Disposable development cluster
 
@@ -34,7 +34,7 @@ Host processes inherit the endpoint and three credential paths below, the select
 1. For a new issuer reserve two empty Keyspaces on a private Hitch cluster. With `FLINT_NAMESPACE=flint` set `FLASHLIGHT_NAMESPACE=flint` for the initializer. Grant the Flashlight coordinator access on every Store. For example, include `coordinator/issuer=flashlight.flint` in `HITCH_STORE_KEYSPACE_GRANTS` for principal `issuer`. Separately authorize the Whistle coordinator for `whistle.flint` and its [messaging policy](operations.md#configure-whistle). Use the same Hitch connection settings for the initializer and servers. Keep Hitch credentials out of Flint.
    - For Direct mode set `FLASHLIGHT_HITCH_MODE=direct`, provide `FLASHLIGHT_HITCH_SEEDS` and mount the Store CA, a coordinator certificate (for example `hitch://coordinator/issuer`) and its key. All advertised Store origins must be reachable.
    - For Gateway mode set `FLASHLIGHT_HITCH_MODE=gateway` and `FLASHLIGHT_HITCH_ENDPOINT` to the Gateway HTTPS origin. Omit the seeds. Mount the Gateway CA, a client certificate (for example `hitch://client/issuer`) and its key. Authorize that client for the selected Keyspace on every Gateway and map it to the same coordinator ID. Mount the coordinator key only on the Gateways.
-2. With the selected Hitch settings and credentials, run the matching image's `/usr/local/bin/flashlight-init` **once**. Pass the following JSON as `FLASHLIGHT_INDEXES`. The catalog is established at initialization. A failed or uncertain initialization requires inspecting that Keyspace before doing anything else.
+2. With the selected Hitch settings and credentials, run the matching image's `/usr/local/bin/flashlight-init` **once**. Set `FLASHLIGHT_TTL_COLLECTIONS='["flint"]'` and pass the following JSON as `FLASHLIGHT_INDEXES`. The catalog is established at initialization. A failed or uncertain initialization requires inspecting that Keyspace before doing anything else.
 
 ```json
 [
@@ -69,7 +69,7 @@ Fence all writers during offline initialization. During offline initialization, 
 ## Data and recovery
 
 - The adapter stores encrypted application bytes in an unpadded base64 field. Opaque record IDs, expiry metadata and version times remain visible to the backend. Keep the data key recoverable separately from the backup.
-- `expires` is the exact cleanup deadline or next reconciliation time. `expiry_ms` selects earlier milliseconds for bounded [Worker discovery](worker.md). Permanent records omit both. The worker rereads the current version before processing each candidate. Authentication checks its own exact deadlines even if cleanup is delayed.
+- Enable TTL on the `flint` collection during initialization. The exact application deadline stays in `expires`. The adapter sets Flashlight TTL only on [eligible versions](commands.md#fj-06--quiescence-and-migration), rounding up to microseconds. Keep the existing `expiry_ms` index for catalog compatibility. No Worker sweep is required.
 - Only audit rows have `audit_order`, the negative expiry in milliseconds. With constant retention the index returns recent events first, using the ID to break ties. Changing retention can change the order relative to event time.
 - A single-key `BatchGet` distinguishes a missing document from an unavailable Namespace. A failed version guard on a missing document and a removed Namespace can both return `NOT_FOUND` on `Apply`. In that case a read-only check verifies routing without retrying the write.
 - One guarded `Apply` includes all effects and dependencies of a decision. Allow for encryption, base64 and Protobuf overhead in the 256 KiB document limit. Synchronous indexes also count against the expanded Hitch transaction budget. The adapter never divides an oversized batch. A missing receipt after a lost reply is inconclusive. See [atomic changes](external-specification.md#atomic-changes).

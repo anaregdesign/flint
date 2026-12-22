@@ -2,7 +2,7 @@ package config
 
 import (
 	"crypto/tls"
-	"crypto/x509"
+
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -17,8 +17,7 @@ import (
 )
 
 type Runtime struct {
-	WorkerURL, WakeToken string
-	WakeRoots            *x509.CertPool
+	Document, Publisher shared.ClientIdentity
 	shared.Runtime
 	Config
 	LoginAlerts                               bool
@@ -55,6 +54,11 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 	}
 	c := Runtime{Config: cfg, Runtime: base}
 	var cert, key, operator, collector string
+	termination, _ := lookup("FLINT_TLS_TERMINATION")
+	if termination != "" && termination != "ingress" {
+		return Runtime{}, errors.New("invalid FLINT_TLS_TERMINATION")
+	}
+	ingress := termination == "ingress"
 	for _, v := range []struct {
 		name string
 		dst  *string
@@ -64,6 +68,12 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 		{"OPERATOR_TOKEN_FILE", &operator}, {"METRICS_TOKEN_FILE", &collector},
 	} {
 		name := "FLINT_" + v.name
+		if ingress && (v.dst == &cert || v.dst == &key) {
+			if _, ok := lookup(name); ok {
+				return Runtime{}, fmt.Errorf("remove %s for FLINT_TLS_TERMINATION=ingress", name)
+			}
+			continue
+		}
 		value, ok := lookup(name)
 		if !ok || strings.TrimSpace(value) == "" || strings.ContainsAny(value, "\n\r") {
 			return Runtime{}, fmt.Errorf("%s is required", name)
@@ -108,10 +118,17 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 		return Runtime{}, errors.New("FLINT_SIGNUP_PAUSED must be true or false")
 	}
 	c.SignupPaused = paused == "true"
-	u, _ := url.Parse(c.Issuer)
-	c.TLS, err = tls.LoadX509KeyPair(cert, key)
-	if err != nil || c.TLS.Leaf == nil || c.TLS.Leaf.VerifyHostname(u.Hostname()) != nil || time.Now().Before(c.TLS.Leaf.NotBefore) || !time.Now().Before(c.TLS.Leaf.NotAfter) {
-		return Runtime{}, errors.New("invalid FLINT_TLS_CERT_FILE or FLINT_TLS_KEY_FILE for issuer")
+	if ingress {
+		port, ok := lookup("PORT")
+		if !ok || !shared.ValidPort(port, false) || (c.Listen != ":"+port && c.Listen != "0.0.0.0:"+port) {
+			return Runtime{}, errors.New("FLINT_LISTEN must bind all addresses on PORT behind managed ingress")
+		}
+	} else {
+		u, _ := url.Parse(c.Issuer)
+		c.TLS, err = tls.LoadX509KeyPair(cert, key)
+		if err != nil || c.TLS.Leaf == nil || c.TLS.Leaf.VerifyHostname(u.Hostname()) != nil || time.Now().Before(c.TLS.Leaf.NotBefore) || !time.Now().Before(c.TLS.Leaf.NotAfter) {
+			return Runtime{}, errors.New("invalid FLINT_TLS_CERT_FILE or FLINT_TLS_KEY_FILE for issuer")
+		}
 	}
 	secret, err := shared.KeyFile(operator)
 	if err != nil || string(secret) == string(c.DataKey) {
@@ -150,21 +167,25 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 		}
 		c.ManagementToken = base64.RawURLEncoding.EncodeToString(b)
 	}
-	c.WakeToken, err = shared.WakeToken(lookup, c.DataKey)
-	if err != nil || c.WakeToken == c.OperatorToken || c.WakeToken == c.MetricsToken || c.WakeToken == c.ManagementToken {
-		return Runtime{}, errors.New("FLINT_WAKE_TOKEN_FILE must contain an independent secret")
-	}
-	c.WorkerURL, _ = lookup("FLINT_WORKER_URL")
-	if !shared.ValidOrigin(c.WorkerURL) {
-		return Runtime{}, errors.New("FLINT_WORKER_URL requires an HTTPS origin")
-	}
-	ca, _ := lookup("FLINT_WAKE_CA_FILE")
-	pem, err := os.ReadFile(ca)
-	c.WakeRoots = x509.NewCertPool()
-	if err != nil || !c.WakeRoots.AppendCertsFromPEM(pem) {
-		return Runtime{}, errors.New("invalid FLINT_WAKE_CA_FILE")
+	c.Document, c.Publisher, err = identities(base, lookup)
+	if err != nil {
+		return Runtime{}, err
 	}
 	return c, nil
+}
+
+func identities(base shared.Runtime, lookup lookupEnv) (shared.ClientIdentity, shared.ClientIdentity, error) {
+	doc, err := shared.LoadClientIdentity(base.CAFile, base.CertFile, base.KeyFile)
+	if err != nil {
+		return shared.ClientIdentity{}, shared.ClientIdentity{}, errors.New("invalid FLINT_CARABINER_CA_FILE, FLINT_FLASHLIGHT_CERT_FILE or FLINT_FLASHLIGHT_KEY_FILE")
+	}
+	cert, _ := lookup("FLINT_WHISTLE_CERT_FILE")
+	key, _ := lookup("FLINT_WHISTLE_KEY_FILE")
+	pub, err := shared.LoadClientIdentity(base.CAFile, cert, key)
+	if err != nil || pub.URI() == doc.URI() {
+		return shared.ClientIdentity{}, shared.ClientIdentity{}, errors.New("FLINT_WHISTLE_CERT_FILE and FLINT_WHISTLE_KEY_FILE require a distinct publisher identity")
+	}
+	return doc, pub, nil
 }
 
 type Bootstrap struct {
