@@ -11,7 +11,7 @@ at the same instant. It need not describe the administrator making the edit.
 namespace Flint.Appearance
 
 inductive Theme where
-  | night | dawn | harbor | sakura
+  | mono | night | dawn | harbor | sakura
   deriving DecidableEq
 
 structure Settings where
@@ -27,6 +27,7 @@ structure Submission where
 def parse (name : String) (safe : Bool) (theme : String) : Option Settings :=
   if safe ∧ 0 < name.length ∧ name.length ≤ 64 then
     match theme with
+    | "mono" => some ⟨name, .mono⟩
     | "night" => some ⟨name, .night⟩
     | "dawn" => some ⟨name, .dawn⟩
     | "harbor" => some ⟨name, .harbor⟩
@@ -37,7 +38,7 @@ def parse (name : String) (safe : Bool) (theme : String) : Option Settings :=
 theorem admitted_name {name theme : String} {safe : Bool} {settings : Settings}
     (h : parse name safe theme = some settings) :
     safe ∧ 0 < name.length ∧ name.length ≤ 64 ∧ settings.name = name ∧
-    theme ∈ ["night", "dawn", "harbor", "sakura"] := by
+    theme ∈ ["mono", "night", "dawn", "harbor", "sakura"] := by
   unfold parse at h
   split at h
   · rename_i valid
@@ -61,7 +62,7 @@ structure State where
   auditActors : List Nat
   queued : List MailSettings.Message
 
-def current (s : State) : Settings := s.saved.getD ⟨s.fallback, .night⟩
+def current (s : State) : Settings := s.saved.getD ⟨s.fallback, .mono⟩
 
 def version (s : State) : Version :=
   ⟨s.view.issuer, s.view.history, s.revision, current s⟩
@@ -82,7 +83,7 @@ variable {s t : State} {r : Administration.Request} {seen : Option Version}
   {input : Submission}
 
 theorem defaults (s : State) (name : String) (value : Settings) :
-    current {s with saved := none} = ⟨s.fallback, .night⟩ ∧
+    current {s with saved := none} = ⟨s.fallback, .mono⟩ ∧
     current {s with saved := some value, fallback := name} = value := ⟨rfl, rfl⟩
 
 theorem can_save {value : Settings} (valid : parse input.name input.safe input.theme = some value)
@@ -142,8 +143,12 @@ theorem mail_snapshot (sender : MailSettings.Sender) (lang : Localization.Langua
   exact List.mem_cons_self
 
 theorem examples :
+    parse "ID" true "mono" = some ⟨"ID", .mono⟩ ∧
+    parse "ID" true "night" = some ⟨"ID", .night⟩ ∧
     parse "アカウント" true "dawn" = some ⟨"アカウント", .dawn⟩ ∧
+    parse "ID" true "harbor" = some ⟨"ID", .harbor⟩ ∧
+    parse "ID" true "sakura" = some ⟨"ID", .sakura⟩ ∧
     parse "" true "night" = none ∧ parse "ID" false "harbor" = none ∧
-    parse "ID" true "custom" = none := by decide
+    parse "ID" true "Mono" = none ∧ parse "ID" true "custom" = none := by decide
 
 end Flint.Appearance
