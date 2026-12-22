@@ -36,7 +36,7 @@ The language switch independently changes the interface and future email request
 
 For the first administrator, keep the fixture running and follow [local administrator enrollment](deploy/compose/README.md#enroll-the-local-administrator). Use the private setup link, register a passkey and sign in to [Administration](https://localhost:8443/admin). A public signup always creates an ordinary account.
 
-Flint is the project name. The local issuer starts as **Anareg ID** with the Night theme. In [Administration → Appearance](https://localhost:8443/admin/appearance), preview a new display name and choose Night, Dawn, Harbor or Sakura. The default typeface is sans-serif, with Gothic fonts for Japanese.
+The local issuer starts as **flint** with the white Monochrome theme. In [Administration → Appearance](https://localhost:8443/admin/appearance), preview a new display name and choose Monochrome, Night, Dawn, Harbor or Sakura. Each uses a different geometric SVG pattern around the centered sign-in controls. The default typeface is sans-serif, with Gothic fonts for Japanese.
 
 Review the [registration terms](docs/operations.md#publish-registration-terms) in all four languages under **Administration → Terms of service**. In **Administration → Mail settings**, choose Gmail, Google Workspace SMTP Relay or a manual configuration. Check the [delivery instructions](docs/operations.md#change-mail-settings) before using a live relay.
 

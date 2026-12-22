@@ -23,6 +23,7 @@
   border: 1px solid var(--stroke);
   background: var(--panel);
 }
+.option:first-child { grid-column: 1 / -1; }
 .option:hover { border-color: var(--border); }
 .option:has(:checked) {
   border-color: var(--accent);

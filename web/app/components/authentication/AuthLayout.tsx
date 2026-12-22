@@ -2,11 +2,13 @@ import { LanguageSwitch } from "../shared/LanguageSwitch";
 import { useLanguage } from "~/lib/client/usecase/localization";
 import { useRef, type ReactNode } from "react";
 import { CircleHelp, LockKeyhole, X } from "lucide-react";
+import { defaultTheme } from "~/lib/client/infrastructure/api/appearance";
+import { ThemePattern } from "./ThemePattern";
 import { Brand } from "../shared/Brand";
 import styles from "./AuthLayout.module.css";
 
 export function AuthLayout({ children }: { children: ReactNode }) {
-  const { t } = useLanguage();
+  const { t, appearance } = useLanguage();
   const help = useRef<HTMLDialogElement>(null);
   return (
     <div className={styles.frame}>
@@ -19,14 +21,14 @@ export function AuthLayout({ children }: { children: ReactNode }) {
           </button>
         </div>
       </header>
-      <div className={styles.landscape} aria-hidden />
+      <ThemePattern theme={appearance?.theme ?? defaultTheme} />
       <main className={styles.body}>
         <section className={styles.panel}>{children}</section>
-        <footer className={styles.foot}>
-          <LockKeyhole size={15} aria-hidden />
-          <span>{typeof window !== "undefined" ? window.location.host : ""}</span>
-        </footer>
       </main>
+      <footer className={styles.foot}>
+        <LockKeyhole size={14} aria-hidden />
+        <span>{typeof window !== "undefined" ? window.location.host : ""}</span>
+      </footer>
       <dialog ref={help} aria-labelledby="help-title">
         <form method="dialog"><button className="plain" aria-label={t("Close help")}><X size={22} /></button></form>
         <h2 id="help-title">{t("Sign-in help")}</h2>

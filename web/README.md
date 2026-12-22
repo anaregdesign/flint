@@ -1,6 +1,6 @@
 # Flint Web UI
 
-The [Go server](../server/) serves this React Router SPA, its local fonts and artwork, the browser JSON API and OIDC endpoints on the same HTTPS origin. Use the [architecture](../docs/architecture.md) and [external specification](../docs/external-specification.md) for the deployment and authentication contracts. The original browser work is tracked in [Issue #19](https://github.com/anaregdesign/flint/issues/19). [Issue #28](https://github.com/anaregdesign/flint/issues/28) adds the administrator console and language selection.
+The [Go server](../server/) serves this React Router SPA, its local fonts, the browser JSON API and OIDC endpoints on the same HTTPS origin. Use the [architecture](../docs/architecture.md) and [external specification](../docs/external-specification.md) for the deployment and authentication contracts. The original browser work is tracked in [Issue #19](https://github.com/anaregdesign/flint/issues/19). [Issue #28](https://github.com/anaregdesign/flint/issues/28) adds the administrator console and language selection.
 
 ## Build and check
 
@@ -75,7 +75,9 @@ The language switch updates the current page in place. Its cookie is independent
 
 The first administrator opens the operator-provided `/setup#grant=…` link and registers a passkey, then signs in. Active administrators can open `/admin` from their account. The [administration contract](../docs/administration.md) defines the server checks on every read and write. Every change requires fresh passkey verification. Email filters and continuation cursors travel in same-origin JSON POST bodies.
 
-The [appearance editor](../docs/operations.md#change-the-service-name-and-theme) previews the sign-in page locally. All four languages use the same service name in the interface, accessible labels and page titles. If appearance settings are unavailable, the Web UI can temporarily show the host and Night theme. Reload the editor to retrieve the current settings before saving.
+The local issuer uses **flint** as its initial display name. All four languages use the same service name in the interface, accessible labels and page titles. The [appearance editor](../docs/operations.md#change-the-service-name-and-theme) shows how the draft name will appear in the sign-in instructions. Discarding changes restores the saved name and theme.
+
+[Issue #85](https://github.com/anaregdesign/flint/issues/85) centers sign-in on a white background by default. The authentication pages and preview share an inline SVG pattern. Monochrome uses layered squares, Night uses orbits, Dawn uses arches, Harbor uses waves and Sakura uses petals. Only the selected pattern is drawn, with no background image request. If appearance settings are unavailable, the Web UI can temporarily show the host and Monochrome theme. Reload the editor to retrieve the current settings before saving.
 
 [Pending mail](../docs/admin-storage.md#mail-inspection) is a read-only view of legacy Flashlight rows. It stays empty in a clean command Namespace even while messages await delivery. Use [Whistle](../docs/operations.md#delivery-and-cleanup) for backlog, delivery history, dead letters and Redrive. **System** shows the most recent SMTP observation separately.
 

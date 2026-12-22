@@ -16,7 +16,7 @@ test.beforeEach(async ({ page }) => {
     if (pathname.startsWith("/api/")) {
       const fixtures: Record<string, object> = {
         "/api/account": account,
-        "/api/appearance": { display_name: "Anareg ID", theme: "night", version: "initial" },
+        "/api/appearance": { display_name: "flint", theme: "mono", version: "initial" },
         "/api/terms": { default_language: "", texts: {} },
         "/api/clients": { issuer: origin, clients: [] },
         "/api/consents": { clients: [client] },
@@ -39,10 +39,27 @@ async function fits(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }
 
+async function centeredLogin(page: Page) {
+  for (const action of [
+    page.getByRole("button", { name: "Sign in with a passkey" }),
+    page.getByRole("link", { name: "Create an account" }),
+  ]) {
+    await expect(action).toBeVisible();
+    const offset = await action.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      return (rect.left + rect.right - document.documentElement.clientWidth) / 2;
+    });
+    expect(Math.abs(offset)).toBeLessThan(1);
+  }
+}
+
 test("sign-in, keyboard help and narrow deep links", async ({ page }, testInfo) => {
   await page.goto("/login");
-  await expect(page.getByRole("button", { name: "Sign in with a passkey" })).toBeVisible();
+  await centeredLogin(page);
+  await expect(page).toHaveTitle("Sign in · flint");
+  await expect(page.locator(".brand")).toHaveText("flint");
   await fits(page);
+  await expect(page.locator("html")).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await page.screenshot({ path: testInfo.outputPath("login.png") });
   await page.getByRole("button", { name: "Help" }).press("Enter");
   await expect(page.getByRole("dialog")).toBeVisible();
@@ -50,12 +67,14 @@ test("sign-in, keyboard help and narrow deep links", async ({ page }, testInfo) 
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(page.getByRole("button", { name: "Help" })).toBeFocused();
   await page.setViewportSize({ width: 320, height: 650 });
-  for (const path of ["/login", "/signup", "/recovery", "/verify-email", "/account", "/account/apps", "/account/clients",
+  for (const path of ["/login", "/signup", "/recovery", "/verify-email", "/setup", "/account", "/account/apps", "/account/clients",
     "/account/profile", "/account/passkeys", "/account/sessions", "/consent?flow=f", "/logout"]) {
     await page.goto(path);
     await expect(page.locator("h1")).toBeVisible();
     await expect(page.getByText("Page unavailable")).toHaveCount(0);
     await fits(page);
+    if (path === "/login") await centeredLogin(page);
+    if (!path.startsWith("/account")) await expect(page.locator('svg[data-pattern="mono"]')).toBeVisible();
     if (path === "/login" || path === "/account/profile") {
       await page.screenshot({ path: testInfo.outputPath(basename(path) + "-narrow.png"), fullPage: true });
     }
@@ -220,7 +239,7 @@ test("signup shows all four complete terms without sending mail or losing the OI
   ]) {
     await page.locator("select[data-language]").selectOption(lang);
     await expect(body).toHaveAttribute("lang", lang);
-    await expect(body).toContainText("Anareg ID");
+    await expect(body).toContainText("flint");
     await expect(body).toContainText("7. " + notice);
     await expect(body).toContainText(ads);
     await expect(body).toContainText("8. " + contact);
@@ -770,7 +789,11 @@ test("admin filters post an email and carry it across an empty page without chan
 test("appearance drafts, Japanese labels and the Gothic font across themes", async ({ page }, testInfo) => {
   await page.route("**/api/account", route => route.fulfill({ json: { ...account, admin: true } }));
   await page.route("**/api/language", route => route.fulfill({ json: { language: "ja" } }));
-  let theme = "night";
+  const photos: string[] = [];
+  page.on("request", req => {
+    if (/\.(webp|png|jpe?g|avif)$/i.test(new URL(req.url()).pathname)) photos.push(req.url());
+  });
+  let theme = "mono";
   const publicName = "月明かり ID";
   await page.route("**/api/appearance", route => route.fulfill({
     json: { theme, display_name: publicName, version: "v1" },
@@ -785,20 +808,36 @@ test("appearance drafts, Japanese labels and the Gothic font across themes", asy
     await expect(field).toHaveAttribute("aria-invalid", "true");
     await expect(save).toBeDisabled();
   }
-  await field.fill("🌸".repeat(64));
+  const draft = "🌸".repeat(64);
+  await field.fill(draft);
   await expect(save).toBeEnabled();
-  await page.getByRole("radio", { name: "桜" }).check();
-  await expect(page.locator("figure [data-theme]")).toHaveAttribute("data-theme", "sakura");
-  await expect(page.locator("figure")).not.toContainText("メールアドレス");
+  const preview = page.locator("figure");
+  const instruction = (name: string) => `指紋や顔、端末の PIN、セキュリティキーで ${name} にログインできます。`;
+  await expect(preview).toContainText(instruction(draft));
+  await expect(preview).not.toContainText("メールアドレス");
+  const themes = { mono: "モノクロ", night: "夜景", dawn: "夜明け", harbor: "港", sakura: "桜" };
+  for (const [id, name] of Object.entries(themes)) {
+    await page.getByRole("radio", { name, exact: true }).check();
+    await expect(preview.locator("[data-theme]")).toHaveAttribute("data-theme", id);
+    await expect(preview.locator("svg[data-pattern]")).toHaveAttribute("data-pattern", id);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "mono");
+  }
   await page.getByRole("button", { name: "変更を取り消す" }).click();
   await expect(field).toHaveValue(publicName);
-  await expect(page.getByRole("radio", { name: "夜景" })).toBeChecked();
+  await expect(preview).toContainText(instruction(publicName));
+  await expect(preview.locator("svg[data-pattern]")).toHaveAttribute("data-pattern", "mono");
+  await expect(page.getByRole("radio", { name: "モノクロ" })).toBeChecked();
   await expect(save).toBeDisabled();
   const colors = new Set<string>();
-  for (theme of ["night", "dawn", "harbor", "sakura"]) {
+  for (theme of Object.keys(themes)) {
     await page.goto("/login");
     await expect(page).toHaveTitle("ログイン · " + publicName);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await expect(page.locator("main")).toContainText(instruction(publicName));
+    const pattern = page.locator("svg[data-pattern]");
+    await expect(pattern).toBeVisible();
+    await expect(pattern).toHaveAttribute("data-pattern", theme);
+    await expect(pattern).toHaveAttribute("aria-hidden", "true");
     await expect(page.locator("body")).not.toContainText("Flint");
     colors.add(await page.locator("html").evaluate(node => getComputedStyle(node).backgroundColor));
     for (const selector of [".brand", "h1", "main button"]) {
@@ -809,7 +848,8 @@ test("appearance drafts, Japanese labels and the Gothic font across themes", asy
     await fits(page);
     await page.screenshot({ path: testInfo.outputPath(theme + "-login.png") });
   }
-  expect(colors.size).toBe(4);
+  expect(colors.size).toBe(5);
+  expect(photos).toEqual([]);
 });
 
 test("issuer names are plain text in titles, prompts and narrow headers", async ({ page }) => {
@@ -823,6 +863,9 @@ test("issuer names are plain text in titles, prompts and narrow headers", async 
     await page.goto(path);
     await expect(page.locator(".brand bdi")).toHaveText(name);
     await expect(page.locator(".brand strong")).toHaveCount(0);
+    if (path === "/admin/appearance") {
+      await expect(page.locator("figure")).toContainText("Sign in to " + name + " with your fingerprint, face, device PIN or security key.");
+    }
     await fits(page);
   }
   await page.goto("/login");
@@ -840,7 +883,7 @@ test("appearance failures cannot overwrite the issuer with a fallback", async ({
   await page.goto("/admin/appearance");
   await expect(page.getByRole("alert")).toContainText("Couldn’t load");
   await expect(page.getByRole("textbox")).toHaveCount(0);
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "mono");
   await expect(page.locator(".brand")).toHaveText("localhost:48572");
 });
 
@@ -896,7 +939,7 @@ test("Spanish and French cover setup, consent, errors and administration without
   await page.goto("/login?flow=f");
   await page.getByRole("combobox", { name: "Display language" }).selectOption("es");
   await expect(page.locator("html")).toHaveAttribute("lang", "es");
-  await expect(page.getByText("Inicia sesión en Anareg ID", { exact: false })).toBeVisible();
+  await expect(page.getByText("Inicia sesión en flint", { exact: false })).toBeVisible();
   await fits(page);
   await page.getByRole("link", { name: "Crear una cuenta" }).click();
   await expect(page).toHaveURL("/signup?flow=f");

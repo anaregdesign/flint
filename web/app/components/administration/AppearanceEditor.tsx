@@ -11,7 +11,7 @@ import { SignInPreview } from "./SignInPreview";
 import styles from "./AppearanceEditor.module.css";
 
 const names = {
-  night: "Night", dawn: "Dawn", harbor: "Harbor", sakura: "Sakura",
+  mono: "Monochrome", night: "Night", dawn: "Dawn", harbor: "Harbor", sakura: "Sakura",
 } satisfies Record<Theme, Message>;
 
 type Props = { saved: Appearance; feedback?: Feedback };

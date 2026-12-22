@@ -1,3 +1,4 @@
+import { SignInInstructions } from "~/components/authentication/SignInInstructions";
 import { LoginOptions } from "~/components/authentication/AccessOptions";
 import { useLanguage } from "~/lib/client/usecase/localization";
 import { Form, Link, useSearchParams } from "react-router";
@@ -27,8 +28,7 @@ export default function Login({ loaderData, actionData }: Route.ComponentProps) 
     <AppContext app={loaderData}>
       <title>{pageTitle(t("Sign in"))}</title>
       <h1>{t(select ? "Choose an account" : "Welcome back")}</h1>
-      <p>{t(select ? "Select the passkey for the account you want to use." :
-        "Sign in to {service} with your fingerprint, face, device PIN or security key.")}</p>
+      {select ? <p>{t("Select the passkey for the account you want to use.")}</p> : <SignInInstructions />}
       <Form method="post" className="stack">
         <Notice feedback={actionData} />
         <Submit pending="Waiting for your passkey…"><Fingerprint size={23} />{t("Sign in with a passkey")}</Submit>

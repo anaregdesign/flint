@@ -3,7 +3,7 @@ module github.com/anaregdesign/flint/worker
 go 1.26.11
 
 require (
-	github.com/anaregdesign/flint/core v0.15.0
+	github.com/anaregdesign/flint/core v0.16.0
 	github.com/anaregdesign/whistle/pb v0.7.0
 	github.com/anaregdesign/whistle/sdks/go v0.11.0
 	google.golang.org/protobuf v1.36.12

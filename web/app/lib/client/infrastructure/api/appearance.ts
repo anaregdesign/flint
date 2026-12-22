@@ -1,6 +1,7 @@
 import { api, RequestError, text } from "./http";
 
-export const themes = ["night", "dawn", "harbor", "sakura"] as const;
+export const defaultTheme = "mono";
+export const themes = [defaultTheme, "night", "dawn", "harbor", "sakura"] as const;
 export type Theme = typeof themes[number];
 export type Appearance = { displayName: string; theme: Theme; version: string };
 

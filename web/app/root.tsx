@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { type ShouldRevalidateFunctionArgs, Links, Meta, Outlet, Scripts, useLocation, useRouteLoaderData } from "react-router";
 import { LoaderCircle } from "lucide-react";
+import { defaultTheme } from "~/lib/client/infrastructure/api/appearance";
 import { initialAppearance } from "~/lib/client/usecase/appearance";
 import { initialLanguage, LanguageContext, useLanguage } from "~/lib/client/usecase/localization";
 import { rememberLanguage, type Language } from "~/lib/client/infrastructure/browser/language";
@@ -31,7 +32,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <html lang={language} data-theme={initial?.appearance?.theme ?? "night"}>
+    <html lang={language} data-theme={initial?.appearance?.theme ?? defaultTheme}>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -57,7 +58,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
 export function HydrateFallback() {
   const { t } = useLanguage();
-  return <main className="loading" role="status" aria-label={t("Loading…")}><LoaderCircle className="spin" aria-hidden /></main>;
+  return (
+    <main className="loading" role="status" aria-label={t("Loading…")}>
+      <title>flint</title>
+      <LoaderCircle className="spin" aria-hidden />
+    </main>
+  );
 }
 
 export default function App() {
