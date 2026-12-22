@@ -382,13 +382,24 @@ PY
 
 "${compose[@]}" logs worker | grep -E 'worker push route=' | tail -10 || true
 
-# All issuer writers are stopped. Read the entire fenced store twice, with no
-# writes in between. Never print a checkpoint or store it in the fixture.
+# The issuer is stopped, but Flashlight can still reclaim expired versions.
+# Bound both reads by the first verified interval with no eligible records.
+# Never print a checkpoint, retry a mismatch or omit any stored versions.
+interval=$(go -C server test -mod=readonly -count=1 -v -run '^TestCheckpointInterval$' ./integration) || {
+    echo "$interval" >&2
+    exit 1
+}
+until_epoch=$(awk '/checkpoint interval ends/ {print $NF}' <<<"$interval")
+[[ "$until_epoch" =~ ^[0-9]+$ ]] || { echo 'Missing TTL interval evidence' >&2; exit 1; }
 checkpoint() {
     "${compose[@]}" run --rm --no-deps -T --entrypoint /flint-checkpoint flint
 }
 before=$(checkpoint)
 after=$(checkpoint)
+if (( $(date +%s) >= until_epoch )); then
+    echo 'Offline reads exceeded the verified TTL interval' >&2
+    exit 1
+fi
 if [[ ! "$before" =~ ^[a-zA-Z0-9_-]{43}$ || "$before" != "$after" ]]; then
     echo 'Offline checkpoint verification failed' >&2
     exit 1

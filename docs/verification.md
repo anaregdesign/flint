@@ -77,7 +77,12 @@ The [live fixture](../scripts/flashlight-test.sh) with
 `scripts/local.sh scripts/compose-smoke.sh` checks five unapplied
 business changes against their durable Whistle publications across
 a restart, delivers with both Servers stopped and checks Flashlight TTL
-with both services stopped. It exercises one-use links, rejection,
+with both services stopped. A 1×2 run exposed unequal offline checkpoints
+after successful delivery. Stopping Flint alone cannot fence TTL cleanup.
+`TestCheckpointInterval` inserts a short-lived record, requires its
+removal and checks the expiry index through a fixed upper bound. Both
+full reads must finish strictly inside that interval and agree. A
+mismatch fails the run. It exercises one-use links, rejection,
 retries, Redrive and disposal of synthetic invalid messages. Run
 `scripts/scale-smoke.sh` for the separate 1×2, 2×2 and 2×9 matrices.
 

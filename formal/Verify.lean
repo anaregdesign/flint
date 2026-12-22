@@ -41,7 +41,7 @@ run_cmd do
       ("wake", "8ce5314990f6425d2f2f9f022477aa141a0aacd3"),
       ("namespace", "27449ebe290506632a835ffcbf62a48e6551f73c"),
       ("carabiner", "0778b64bd30b91ef431508e15d604b9bff809ba9"),
-      ("platform", "eb936702e11b18098b8548e7b2db674429514d9e")] do
+      ("platform", "dd4af820818cd403ac8d7ee74969568413bb799a")] do
     let actual ← IO.Process.output {cmd := "git", args := #["hash-object", "../docs/" ++ name ++ ".md"]}
     unless actual.exitCode == 0 && actual.stdout.trimAscii.toString == expected do
       throwError "Review {name}.md against the implementation contract and proofs."
