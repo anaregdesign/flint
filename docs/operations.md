@@ -137,15 +137,19 @@ Use [offline checkpoints](platform.md#offline-checkpoint) to compare the fenced 
 ## Publish a container image
 
 1. Choose a commit on `main` with successful CI and Specification runs. Choose an unused stable version such as `v0.1.0`. Use three decimal components without leading zeroes. Keep released tags fixed.
-2. Push the new tag to GitHub. Substitute the chosen version and reviewed commit below.
+2. Publish `core/$version` from the reviewed Core commit. Verify the exact origin and checksum with `GOWORK=off` from a fresh consumer. Pin that version in Server and Worker. After the consumer update reaches `main` and passes CI and Specification, publish both dependents and verify them from another clean consumer. Publish the image tag last. Use the same version for the client artifact.
 
    ```sh
    git fetch origin main --tags
    version=v0.1.0
    commit=$(git rev-parse origin/main)
+   for module in server worker; do
+       test "$(GOWORK=off go -C "$module" list -mod=readonly -m -f '{{.Version}}' github.com/anaregdesign/flint/core)" = "$version"
+       git tag "$module/$version" "$commit"
+   done
+   git push --atomic origin "refs/tags/server/$version" "refs/tags/worker/$version"
+   # After verifying both published modules
    git tag -a "$version" "$commit" -m "Flint $version"
-   for module in core server worker; do git tag "$module/$version" "$commit"; done
-   git push --atomic origin "refs/tags/core/$version" "refs/tags/server/$version" "refs/tags/worker/$version"
    git push origin "refs/tags/$version"
    ```
 
