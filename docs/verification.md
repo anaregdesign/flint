@@ -277,6 +277,9 @@ Repeat the [pre-launch checks](operations.md#before-launch) with the chosen oper
 
 | Safety property | Lean theorems |
 | --- | --- |
+| FLINT-SCALE-01. Every intended partition has an observed operation under the admission bound. | `Scale.coverage` |
+| FLINT-SCALE-02. Distinct identities, positions and terminal actions with complete delivery evidence. | `Scale.unique`, `Scale.coverage` |
+| FLINT-SCALE-03. Matching stopped fingerprints, ordered launches, five distinct confirmations before expiry. | `Scale.preserved`, `Scale.examples` |
 | FL-MANY-02. Both partition heads start before either retry. Every observed offset settles independently. | `PartitionProgress.settled_both`, `PartitionProgress.both_before_retry`, `PartitionProgress.progress_examples` |
 | FL-WAKE-01. Confirmed Outbox writes set one pending bit without interrupting current work. | `Wake.commit_exact`, `Wake.offers_exact`, `Wake.unresolved`, `Wake.coalesce` |
 | FL-WAKE-02. A busy consumer cannot take a second wake. A pending signal survives completion, and a new event can recover after a missed hint. | `Wake.single_consumer`, `Wake.wake_during_scan`, `Wake.recovery_example` |
