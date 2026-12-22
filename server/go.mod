@@ -3,7 +3,7 @@ module github.com/anaregdesign/flint/server
 go 1.26.11
 
 require (
-	github.com/anaregdesign/flint/core v0.16.0
+	github.com/anaregdesign/flint/core v0.17.0
 	github.com/coreos/go-oidc/v3 v3.18.0
 	github.com/go-jose/go-jose/v4 v4.1.4
 	golang.org/x/oauth2 v0.38.0

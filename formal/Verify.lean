@@ -3,7 +3,7 @@ import Flint
 
 open Lean Elab Command System
 
-private def reviewedSpec := "831bf3b4144c01b50f34932f62c9db0e107f3ac7"
+private def reviewedSpec := "4c21deeb30dd11ab53dac84da016fbbbbd8613f5"
 
 private partial def sourceModules (dir : FilePath) (parent : Name) : IO (Array Name) := do
   let mut result := #[]
@@ -22,6 +22,7 @@ run_cmd do
   unless hash.exitCode == 0 && hash.stdout.trimAscii.toString == reviewedSpec do
     throwError "Review the changed specification against the proofs before updating reviewedSpec."
   for (name, expected) in [
+      ("health", "3d2f52727058d67ada7318eb03ea3cc795f5543f"),
       ("administration", "885c41542a808b5617449a7154aaf87ec9e29b81"),
       ("admin-storage", "613f3c42aa9206bb28af1daeaa9aa246c784dee0"),
       ("client-administration", "a9666fcffacf49376453492a56f5b6c88ee5d80d"),

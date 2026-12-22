@@ -15,7 +15,7 @@ function environment(workload) {
 }
 
 for (const [deployment, service, live] of [
-  [server, issuerService, "/healthz"], [worker, pushService, "/livez"],
+  [server, issuerService, "/livez"], [worker, pushService, "/livez"],
 ]) {
   test(deployment.metadata.name + " has a private HTTPS Service and per-replica probes", () => {
     const template = deployment.spec.template;
@@ -25,11 +25,15 @@ for (const [deployment, service, live] of [
     expect(service.spec.selector).toEqual(template.metadata.labels);
     expect(service.spec.type).toBe("ClusterIP");
     expect(service.spec.ports).toEqual([{ name: "https", port: 443, targetPort: "https" }]);
-    expect(container.ports).toEqual([{ name: "https", containerPort: 8443 }]);
+    expect(container.ports).toEqual([{ name: "https", containerPort: 8443 }, { name: "health", containerPort: 8081 }]);
+    const healthConfig = configs.find(c => c.data.FLINT_HEALTH_ADDR);
+    expect(healthConfig.immutable).toBe(true);
+    expect(healthConfig.metadata.name).toBe("flint-replicas-v4");
+    expect(environment(deployment).FLINT_HEALTH_ADDR).toBe(":8081");
     expect(environment(deployment).FLINT_LISTEN).toBe(":8443");
     for (const probe of ["startupProbe", "livenessProbe", "readinessProbe"]) {
       expect(container[probe].httpGet).toEqual({
-        scheme: "HTTPS", port: "https", path: probe === "readinessProbe" ? "/readyz" : live,
+        scheme: "HTTP", port: "health", path: probe === "readinessProbe" ? "/readyz" : live,
       });
     }
     expect(container.command).toBeUndefined();

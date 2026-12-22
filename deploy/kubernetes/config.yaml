@@ -21,10 +21,11 @@ data:
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: flint-replicas-v3
+  name: flint-replicas-v4
 immutable: true
 data:
   FLINT_RP_NAME: "Example"
+  FLINT_HEALTH_ADDR: ":8081"
   FLINT_LISTEN: ":8443"
   FLINT_TLS_CERT_FILE: "/keys/tls.crt"
   FLINT_TLS_KEY_FILE: "/keys/tls.key"

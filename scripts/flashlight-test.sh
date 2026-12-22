@@ -34,10 +34,10 @@ if [[ "$host" != unix://* ]]; then
     exit 1
 fi
 
-# Multi-platform indexes for Carabiner v0.6.0, Flashlight v0.21.0 and Hitch Store v0.23.1.
-flashlight=${FLINT_TEST_INIT_IMAGE:-ghcr.io/anaregdesign/flashlight@sha256:39e7060a9c8f481cc876f01139e58da556525b1c9554897ef7ff9f628c014959}
-export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:edc709a9e1a45c82822650dfe19916552dcc7c0b47a94ea6beebeb138d69898e}
-store=ghcr.io/anaregdesign/hitch-store@sha256:0d3f2a8920b3e4d1c63bfec1a3bd72142f0368c76413bdcb5024010b125d0328
+# Multi-platform indexes for Carabiner v0.7.0, Flashlight v0.22.0 and Hitch Store v0.24.0.
+flashlight=${FLINT_TEST_INIT_IMAGE:-ghcr.io/anaregdesign/flashlight@sha256:9897e610ae33fa731e344537a76454955f4049cfd31de195ff5674b0e1a537e2}
+export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:c09dd475a0b49c6d6bc6e3c15336401106da72c05146302622e70d2df4b02ba6}
+store=ghcr.io/anaregdesign/hitch-store@sha256:0af45d2edc42ff36050e1817cfb1a91df72153be376328857b5c8579f3d0fe27
 seeds=1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
 name="flint-test-$(openssl rand -hex 8)"
 work=$(mktemp -d "${TMPDIR:-/tmp}/flint-test.XXXXXXXX")
@@ -121,7 +121,6 @@ hitch store-3 serverAuth,clientAuth DNS:store-3,URI:hitch://store/3
 hitch coordinator clientAuth URI:hitch://coordinator/flint-fixture
 hitch whistle-coordinator clientAuth URI:hitch://coordinator/whistle-fixture
 flashlight server serverAuth IP:127.0.0.1,DNS:carabiner,DNS:carabiner-peer
-flashlight probe clientAuth URI:spiffe://flint.test/probe
 flashlight document clientAuth URI:spiffe://flint.test/document
 $extra
 EOF
@@ -200,7 +199,7 @@ export FLINT_FLASHLIGHT_CERT_FILE="$work/document/cert.pem"
 export FLINT_FLASHLIGHT_KEY_FILE="$work/document/key.pem"
 start_server() {
     local role=$1 alias=$2
-    "${namespace[@]}" --detach --name "$name-$role" --network-alias "$alias" --publish 127.0.0.1::8080 \
+    "${namespace[@]}" --detach --name "$name-$role" --network-alias "$alias" --publish 127.0.0.1::8080 --publish 127.0.0.1::8081 \
         --mount "type=bind,source=$work/server,target=/tls,readonly" \
         --mount "type=bind,source=$WHISTLE_FIXTURE_DIR/coordinator,target=/coordinator,readonly" \
         --mount "type=bind,source=$WHISTLE_FIXTURE_DIR/credentials,target=/credentials,readonly" \
@@ -208,8 +207,7 @@ start_server() {
         --env CARABINER_MODE=serve --env CARABINER_PRODUCTS=whistle,flashlight \
         --env CARABINER_LISTEN_ADDR=:8080 \
         --env CARABINER_TLS_CERT_FILE=/tls/cert.pem --env CARABINER_TLS_KEY_FILE=/tls/key.pem \
-        --env CARABINER_TLS_PROBE_CA_FILE=/tls/ca.pem \
-        --env 'CARABINER_TLS_PROBE_CLIENT_URIS=["spiffe://flint.test/probe"]' \
+        --env CARABINER_HEALTH_ADDR=:8081 \
         --env FLASHLIGHT_NAMESPACES="$namespaces" --env FLASHLIGHT_TLS_CLIENT_CA_FILE=/tls/ca.pem \
         --env 'FLASHLIGHT_TLS_DOCUMENT_CLIENT_URIS=["spiffe://flint.test/document"]' \
         --env WHISTLE_HITCH_SEEDS="$seeds" \
@@ -220,15 +218,15 @@ start_server() {
     wait_server "$role"
 }
 wait_server() {
-    local role=$1 url
+    local role=$1 url health
+    health="http://$(docker port "$name-$role" 8081/tcp)" || return 1
     url="https://$(docker port "$name-$role" 8080/tcp)" || {
         docker logs "$name-$role" >&2
         return 1
     }
     for _ in {1..60}; do
-        if curl --silent --fail --noproxy '*' --max-time 1 --output /dev/null \
-            --cacert "$FLINT_CARABINER_CA_FILE" --cert "$work/probe/cert.pem" \
-            --key "$work/probe/key.pem" "$url/readyz"; then
+        if [[ $(curl -q --silent --noproxy '*' --max-time 3 --output /dev/null \
+            --write-out '%{http_code}' "$health/readyz") == 204 ]]; then
             echo "$url"
             return
         fi

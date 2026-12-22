@@ -17,6 +17,7 @@ import (
 )
 
 type Runtime struct {
+	HealthAddr          string
 	Document, Publisher shared.ClientIdentity
 	shared.Runtime
 	Config
@@ -53,6 +54,12 @@ func runtimeSettings(args []string, lookup lookupEnv) (Runtime, error) {
 		return Runtime{}, err
 	}
 	c := Runtime{Config: cfg, Runtime: base}
+	if addr, ok := lookup("FLINT_HEALTH_ADDR"); ok {
+		if _, port, e := net.SplitHostPort(addr); e != nil || !shared.ValidPort(port, false) {
+			return Runtime{}, errors.New("FLINT_HEALTH_ADDR must be host:port")
+		}
+		c.HealthAddr = addr
+	}
 	var cert, key, operator, collector string
 	termination, _ := lookup("FLINT_TLS_TERMINATION")
 	if termination != "" && termination != "ingress" {

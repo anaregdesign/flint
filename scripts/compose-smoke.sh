@@ -11,7 +11,11 @@ override=$(mktemp "$FLINT_TEST_SECRETS_DIR/../smoke.XXXXXXXX")
 cat > "$override" <<'EOF'
 services:
   flint:
-    ports: !override ["127.0.0.1::8443"]
+    ports: !override ["127.0.0.1::8443", "127.0.0.1::8081"]
+  flint-peer:
+    ports: !override ["127.0.0.1::8443", "127.0.0.1::8081"]
+  worker:
+    ports: ["127.0.0.1::8081"]
   mailpit:
     ports: !override ["127.0.0.1::8025"]
 EOF
@@ -109,7 +113,27 @@ def wait_for(check, name, interval=0.5):
     sys.exit(f"Timed out waiting for {name}")
 
 
-wait_for(lambda: request("/readyz")[0] == 204, "Flint readiness")
+def check_port(port, path):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        conn.request("GET", path)
+        res = conn.getresponse()
+        if res.read() or res.getheader("Cache-Control") != "no-store":
+            sys.exit("Unexpected private probe response")
+        return res.status
+    finally:
+        conn.close()
+
+
+def probe(service, path="/readyz"):
+    return check_port(published(service, 8081), path)
+
+
+wait_for(lambda: probe("flint") == 204, "Flint readiness")
+wait_for(lambda: probe("worker") == 204, "Worker readiness")
+for path in ("/livez", "/readyz", "/healthz"):
+    if request(path)[0] != 404:
+        sys.exit("Probe exposed on the public issuer")
 secrets = Path(sys.argv[1]).parent
 metrics = (secrets / "metrics-token").read_text().strip()
 operator = (secrets / "operator-token").read_text().strip()
@@ -120,7 +144,7 @@ if (request("/metrics")[0] != 403 or request("/metrics", bearer=operator)[0] != 
         request("/operator", {"action": "audit"}, bearer=metrics)[0] != 403):
     sys.exit("Monitoring and operator credentials must be separate")
 print("Read-only monitoring credential and operator separation passed")
-if request("/healthz")[0] != 204 or request("/")[0] != 200:
+if probe("flint", "/livez") != 204 or request("/")[0] != 200:
     sys.exit("Liveness or web UI check failed")
 status, data = request("/.well-known/openid-configuration")
 if status != 200 or json.loads(data)["issuer"] != issuer:
@@ -244,14 +268,19 @@ label = subprocess.check_output(["docker", "inspect", "--format",
 if label != network:
     sys.exit("Expected a disposable Carabiner replica")
 subprocess.run(["docker", "restart", rpc], check=True, stdout=subprocess.DEVNULL)
-binding = subprocess.check_output(["docker", "port", rpc, "8080/tcp"], text=True).strip()
-if not re.fullmatch(r"127\.0\.0\.1:[0-9]+", binding):
-    sys.exit("Expected a loopback port after restart")
-os.environ["FLINT_CARABINER_URL"] = "https://" + binding
-probe = Path(os.environ["FLINT_TEST_FLASHLIGHT_TLS_DIR"]).parent / "probe"
-wait_for(lambda: subprocess.run(["curl", "--silent", "--fail", "--noproxy", "*", "--max-time", "2",
-    "--cert", probe / "cert.pem", "--key", probe / "key.pem", "--cacert", os.environ["FLINT_CARABINER_CA_FILE"],
-    os.environ["FLINT_CARABINER_URL"] + "/readyz"], stdout=subprocess.DEVNULL).returncode == 0,
+
+def rebound(target):
+    binding = subprocess.check_output(["docker", "port", rpc, f"{target}/tcp"], text=True).strip()
+    if not re.fullmatch(r"127\.0\.0\.1:[0-9]+", binding):
+        sys.exit("Expected a loopback port after restart")
+    # Docker Desktop may briefly return port zero while rebinding.
+    return int(binding.split(":")[1])
+
+
+rpc_port = wait_for(lambda: rebound(8080), "Carabiner RPC port")
+health_port = wait_for(lambda: rebound(8081), "Carabiner health port")
+os.environ["FLINT_CARABINER_URL"] = f"https://127.0.0.1:{rpc_port}"
+wait_for(lambda: check_port(health_port, "/readyz") == 204,
     "Carabiner readiness after restart")
 # Preserve the original total including the second fingerprint and both
 # container lookups. Compare before starting either delivery process.
@@ -317,8 +346,8 @@ start("flint")
 start("flint-peer")
 primary = published("flint", 8443)
 peer = published("flint-peer", 8443)
-wait_for(lambda: request("/readyz")[0] == 204, "primary restart")
-wait_for(lambda: request("/readyz", port=peer)[0] == 204, "peer restart")
+wait_for(lambda: probe("flint") == 204, "primary restart")
+wait_for(lambda: probe("flint-peer") == 204, "peer restart")
 grant_names = []
 for confirmation in queued:
     signup_grant = verify(confirmation, primary)
@@ -346,17 +375,17 @@ link.unlink()
 
 # Issue a fresh link on A, redeem it with only B alive, and present B's
 # enrollment grant to a restarted A after B has shut down.
-wait_for(lambda: request("/readyz", port=peer)[0] == 204, "peer readiness")
+wait_for(lambda: probe("flint-peer") == 204, "peer readiness")
 address = "failover@example.test"
 verification = signup(address)
 stop("flint")
-wait_for(lambda: request("/readyz", port=peer)[0] == 204, "independent peer readiness")
+wait_for(lambda: probe("flint-peer") == 204, "independent peer readiness")
 grant = verify(verification, peer)
 start("flint")
 primary = published("flint", 8443)
-wait_for(lambda: request("/readyz")[0] == 204, "primary recovery")
+wait_for(lambda: probe("flint") == 204, "primary recovery")
 stop("flint-peer")
-if request("/readyz")[0] != 204 or request("/api/verify", verification)[0] != 401:
+if probe("flint") != 204 or request("/api/verify", verification)[0] != 401:
     sys.exit("The restarted replica must reject a link already used on its peer")
 status, data = request("/api/passkeys/begin", {"mode": "signup", "grant": grant})
 if status != 200:

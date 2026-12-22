@@ -42,7 +42,7 @@ Review the [registration terms](docs/operations.md#publish-registration-terms) i
 
 ## Container releases
 
-The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. Run the Server and Worker from the same release. For command delivery, [configure Carabiner v0.6.0](docs/operations.md#configure-carabiner), provision four [Whistle Push subscriptions](docs/operations.md#configure-whistle) and follow the [cutover procedure](docs/operations.md#deploy-the-public-identity-contract).
+The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. Run the Server and Worker from the same release. Configure [private HTTP probes](docs/health.md) separately from the application port on both roles. For command delivery, [configure Carabiner v0.7.0](docs/operations.md#configure-carabiner), provision four [Whistle Push subscriptions](docs/operations.md#configure-whistle) and follow the [cutover procedure](docs/operations.md#deploy-the-public-identity-contract).
 
 For a compatible release, set the shell variable `version` to the reviewed Git tag and pull both images at that version.
 
@@ -79,6 +79,7 @@ worker/check-sdk.sh
 (cd formal && lake build && lake env lean -DwarningAsError=true Verify.lean && lake env leanchecker -v Flint)
 scripts/check-delivery.sh
 scripts/check-carabiner.sh
+scripts/check-probes.sh
 (cd web && bun install --frozen-lockfile && bun run typecheck && bun run build && bunx playwright install chromium webkit && bun run e2e && bun run e2e:integrated && bun run e2e:integrated --browser=webkit --grep @issuer-origin)
 (cd sdk/typescript && bun install --frozen-lockfile && bun run test)
 bun test deploy/kubernetes/manifest.test.ts

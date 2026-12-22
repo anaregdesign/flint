@@ -128,7 +128,7 @@ func TestHTTPS(t *testing.T) {
 
 func TestRejectTransportSettings(t *testing.T) {
 	for key, values := range map[string][]string{
-		"LISTEN":    {"", ":8080", "0.0.0.0:8080", "localhost:8080", "127.0.0.1:0", "127.0.0.1:65536"},
+		"HEALTH_ADDR": {"", ":0", "localhost", ":65536"}, "LISTEN": {"", ":8080", "0.0.0.0:8080", "localhost:8080", "127.0.0.1:0", "127.0.0.1:65536"},
 		"PUSH_AUTH": {"", "google", "none", "Ingress"},
 
 		"CARABINER_CA_FILE": {"", "missing"},

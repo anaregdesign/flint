@@ -134,8 +134,12 @@ format changes. Retain verification keys through token expiry.
   configured external providers and DNS as needed. Only the Server needs
   Publish and LookupPublish. Only the Worker needs SMTP access. No workload needs a
   Kubernetes API credential for service discovery.
-- Both roles expose `/readyz` for Namespace and policy validation. Server
-  liveness uses `/healthz`, Worker liveness uses `/livez`. Verify certificates
+- Both roles expose [private probes](../../docs/health.md) on HTTP port 8081 only.
+  Use `/readyz` for Namespace and policy validation and `/livez` for liveness.
+  Permit node probes and restrict other traffic to this port. Keep it out of
+  the Services. Create the immutable `flint-replicas-v4` ConfigMap first.
+  Roll out each Deployment with its new image and probes together. Keep
+  `flint-replicas-v3` for rollback until both rollouts finish. Verify certificates
   through the actual callers. Monitor Whistle backlog,
   retries and dead letters per route, and check the last SMTP observation
   separately from Server process counters.

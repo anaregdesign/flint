@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,6 +18,7 @@ import (
 	"github.com/anaregdesign/flint/core/oidc"
 	"github.com/anaregdesign/flint/worker/internal/config"
 	"github.com/anaregdesign/flint/worker/internal/events"
+	"github.com/anaregdesign/flint/worker/internal/health"
 	"github.com/anaregdesign/flint/worker/internal/mail"
 	"github.com/anaregdesign/flint/worker/internal/whistle"
 )
@@ -71,53 +73,42 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	h := routes(push, func(ctx context.Context) bool {
-		return s.Ready(ctx) == nil && protocol.Ready(ctx) == nil
-	})
+	h := routes(push)
 	server := &http.Server{Addr: worker.Listen, Handler: h, TLSConfig: worker.TLS, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 22 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10}
-	done := make(chan error, 1)
-	go func() {
-		if server.TLSConfig != nil {
-			done <- server.ListenAndServeTLS("", "")
-		} else {
-			done <- server.ListenAndServe()
-		}
-	}()
-	select {
-	case <-done:
-		return errors.New("Worker listener failed")
-	case <-ctx.Done():
-		drain, finish := context.WithTimeout(context.Background(), 21*time.Second)
-		defer finish()
-		return server.Shutdown(drain)
+	ln, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return err
 	}
+	defer ln.Close()
+	return health.Run(ctx, worker.HealthAddr, func(ctx context.Context) bool {
+		return s.Ready(ctx) == nil && protocol.Ready(ctx) == nil
+	}, func(ctx context.Context) error {
+		done := make(chan error, 1)
+		go func() {
+			if server.TLSConfig != nil {
+				done <- server.ServeTLS(ln, "", "")
+			} else {
+				done <- server.Serve(ln)
+			}
+		}()
+		select {
+		case <-done:
+			return errors.New("Worker listener failed")
+		case <-ctx.Done():
+			drain, finish := context.WithTimeout(context.Background(), 21*time.Second)
+			defer finish()
+			return server.Shutdown(drain)
+		}
+	})
 }
 
-func routes(push http.Handler, ready func(context.Context) bool) http.Handler {
+func routes(push http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := r.URL.EscapedPath()
-		if strings.HasPrefix(path, "/push/") {
+		if strings.HasPrefix(r.URL.EscapedPath(), "/push/") {
 			push.ServeHTTP(w, r)
 			return
 		}
-		if path != "/livez" && path != "/readyz" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		if path == "/readyz" {
-			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-			defer cancel()
-			if !ready(ctx) {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				return
-			}
-		}
-		w.WriteHeader(http.StatusNoContent)
+		w.WriteHeader(http.StatusNotFound)
 	})
 }
