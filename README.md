@@ -40,7 +40,7 @@ Review the [registration terms](docs/operations.md#publish-registration-terms) i
 
 ## Container releases
 
-The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. Run the Server and Worker from the same release. For `v0.13.0`, [configure Carabiner v0.4.0](docs/operations.md#configure-carabiner), set up the [private Worker wake endpoint](docs/configuration.md#worker-wake) and follow the [fresh deployment procedure](docs/operations.md#deploy-the-public-identity-contract).
+The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. Run the Server and Worker from the same release. For `v0.14.0`, [configure Carabiner v0.5.0](docs/operations.md#configure-carabiner), set up the [private Worker wake endpoint](docs/configuration.md#worker-wake) and follow the [fresh deployment procedure](docs/operations.md#deploy-the-public-identity-contract).
 
 For a compatible release, set the shell variable `version` to the reviewed Git tag and pull both images at that version.
 
@@ -82,4 +82,16 @@ scripts/check-carabiner.sh
 bun test deploy/kubernetes/manifest.test.ts
 FLINT_TEST_OTHER_NAMESPACE=preview scripts/flashlight-test.sh
 FLINT_NAMESPACE=ci scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
+```
+
+Run the [scale checks](docs/scale.md) on fresh fixtures with Docker, Go,
+Python 3 and OpenSSL 3. Select one of `1x2`, `2x2`, `2x9` or run all
+three in sequence. Each profile specifies worker replicas and event
+partitions. The last also uses nine Hitch Store leaders. Set
+`FLINT_TEST_SERVER_IMAGE` and `FLINT_TEST_WORKER_IMAGE` to published
+image digests for release checks. To isolate simultaneous test networks,
+set `HITCH_FIXTURE_SUBNET` to a free private /27.
+
+```sh
+FLINT_NAMESPACE=ci scripts/scale-smoke.sh all
 ```

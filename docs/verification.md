@@ -277,6 +277,9 @@ Repeat the [pre-launch checks](operations.md#before-launch) with the chosen oper
 
 | Safety property | Lean theorems |
 | --- | --- |
+| FLINT-SCALE-01. Every intended partition has an observed operation under the admission bound. | `Scale.coverage` |
+| FLINT-SCALE-02. Distinct identities, positions and terminal actions with complete delivery evidence. | `Scale.unique`, `Scale.coverage` |
+| FLINT-SCALE-03. Matching stopped fingerprints, ordered launches, five distinct confirmations before expiry. | `Scale.preserved`, `Scale.grants_match`, `Scale.swapped`, `Scale.examples` |
 | FL-MANY-02. Both partition heads start before either retry. Every observed offset settles independently. | `PartitionProgress.settled_both`, `PartitionProgress.both_before_retry`, `PartitionProgress.progress_examples` |
 | FL-WAKE-01. Confirmed Outbox writes set one pending bit without interrupting current work. | `Wake.commit_exact`, `Wake.offers_exact`, `Wake.unresolved`, `Wake.coalesce` |
 | FL-WAKE-02. A busy consumer cannot take a second wake. A pending signal survives completion, and a new event can recover after a missed hint. | `Wake.single_consumer`, `Wake.wake_during_scan`, `Wake.recovery_example` |
@@ -435,3 +438,39 @@ module graph for FL-MANY-01. FL-MANY-03 keeps the #75 mail sample separate
 from this workload. Lean takes the counts, clocks and identities as given.
 It does not prove that the service will produce the observations or that
 the topology or scheduler satisfies a fairness guarantee.
+
+## Scale checks
+
+[FLINT-SCALE-01 through FLINT-SCALE-03](scale.md) use
+[the Lean model](../formal/Flint/Scale.lean) and
+[the executable checker](../scripts/scale_evidence.py).
+CI compares 473 generated cases in `scripts/check-delivery.sh`.
+These include missing partitions, duplicate effects, crossed identities,
+stale fingerprints and equality at expiry. The independent live matrix
+runs `scripts/scale-smoke.sh` against isolated Stores using the public
+Whistle and Flashlight APIs and a separate operator tool.
+
+- **FLINT-SCALE-01** checks every offset and terminal action, including
+  repeated publication of one immutable ID and several distinct IDs on
+  one partition. Different IDs may use different partitions even with
+  a common correlation ID. There is no cross-partition order. Reservation
+  timestamps can precede admission. Report interval overlap separately
+  from the observed in-flight count. The nine-leader test
+  requires all three shared slots to remain occupied during two observations
+  while the isolated Push target is suspended. No throughput ratio or
+  universal bound follows from the observations.
+- **FLINT-SCALE-02** checks observed owners and epochs on join, graceful
+  handoff and abrupt loss. Read the `target_first_ms` observation for the
+  queued partition. Other partitions can deliver earlier. On abrupt loss
+  partition zero remains unmanaged. The successor must wait for lease
+  expiry. The test assumes a common Docker clock and gives each operation
+  one observed terminal effect. Retried Push requests remain separate.
+- **FLINT-SCALE-03** checks the stopped records before both launches.
+  Restart timestamps are seconds from the original pre-check origin.
+  Each confirmation refers to a distinct expected mailbox. Verify one
+  message per recipient, a matching WebAuthn username for each grant,
+  one link consumption and rejection of replay.
+  Wall times include Docker startup and observation costs. These finite
+  runs do not establish fairness, an SLA or delivery under indefinite
+  failure. The release evidence records image digests, routes, intervals
+  and failed attempts separately on [Issue 78](https://github.com/anaregdesign/flint/issues/78).

@@ -4,9 +4,9 @@ go 1.26.11
 
 require (
 	connectrpc.com/connect v1.21.1
-	github.com/anaregdesign/flint/core v0.13.0
+	github.com/anaregdesign/flint/core v0.14.0
 	github.com/anaregdesign/whistle/pb v0.6.0
-	github.com/anaregdesign/whistle/sdks/go v0.9.0
+	github.com/anaregdesign/whistle/sdks/go v0.10.0
 	google.golang.org/protobuf v1.36.12
 )
 

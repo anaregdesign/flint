@@ -9,12 +9,14 @@ trap 'rm -rf "$tmp"' EXIT
 (
   cd formal
   lake env lean -DwarningAsError=true --run PartitionOracle.lean > "$tmp/partitions.tsv"
+  lake env lean -DwarningAsError=true --run ScaleOracle.lean > "$tmp/scale.tsv"
   lake env lean -DwarningAsError=true --run WakeOracle.lean > "$tmp/wake.tsv"
   lake env lean -DwarningAsError=true --run OutboxOracle.lean > "$tmp/outbox.tsv"
   lake env lean -DwarningAsError=true --run JobsOracle.lean > "$tmp/jobs.tsv"
   lake env lean -DwarningAsError=true --run ConformanceOracle.lean "$tmp"
 )
 python3 -B scripts/partition_progress.py < "$tmp/partitions.tsv"
+python3 -B scripts/scale_evidence.py < "$tmp/scale.tsv"
 diff -u core/wake/testdata/wake.tsv "$tmp/wake.tsv"
 for name in outbox jobs claims receipts; do
   diff -u "core/identity/testdata/$name.tsv" "$tmp/$name.tsv"

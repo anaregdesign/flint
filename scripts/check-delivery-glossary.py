@@ -145,6 +145,19 @@ terminal test three-second timers timestamps traffic two unchanged underlying un
 """.split())
 
 
+SCALE_WORDS = MANY_WORDS | set("""
+78 Capture Coverage FLINT-SCALE-01 FLINT-SCALE-02 FLINT-SCALE-03 IDs Leave Measure Namespace Observation
+Operator Recovery Repeat Report Restart S01 S02 S03 S04 S05 SDKs Separate Store Time Verify abrupt action
+active actual addresses administration blocked concurrency confirmation correlation coverage crossed
+deduplication defaults fingerprints gaps github.com/anaregdesign/flint/issues/78 global graceful hot
+identifiers identities image infer intended issuer launches leaders loss match matched monotonic nine
+observations offsets ordering owner period position positions print processes production raw redeliveries
+reject rejects replacement replay replica replicas reuse routing separate shutdown slots speedup
+subscribe-many.md timeout timings tooling totals trigger using versions worker
+Confirm belongs briefly during exceed isolated nine-partition occupied recipient resume suspend testing three
+""".split())
+
+
 def appendix(text, filename, prefix, count, first, words):
     terms = {}
     for number, line in enumerate(text.splitlines(), 1):
@@ -176,7 +189,20 @@ def check_many(text):
     return appendix(text, "subscribe-many.md", "M", 5, "FL-MANY-01", MANY_WORDS)
 
 
+def check_scale(text):
+    return appendix(text, "scale.md", "S", 5, "FLINT-SCALE-01", SCALE_WORDS)
+
+
 if __name__ == "__main__":
+    scale = (ROOT / "scale.md").read_text()
+    print(f"Checked {check_scale(scale)} scale terms.")
+    for change, replacement in [("hot key", "hot partition"), ("S04", "S05"),
+                                ("Observation", "unspecified"), ("FLINT-SCALE-02", "Worker")]:
+        try:
+            check_scale(scale.replace(change, replacement, 1))
+        except ValueError:
+            continue
+        raise ValueError(f"Undetected scale glossary mutation: {change}")
     many = (ROOT / "subscribe-many.md").read_text()
     print(f"Checked {check_many(many)} partition terms.")
     for change, replacement in [("settlement", "baseline"), ("M04", "M05"),

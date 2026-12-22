@@ -88,7 +88,7 @@ def check_auth_mail():
 
 def set_paused(paused):
     before = call("GetSubscription", {"subscription": group})
-    check(before.get("paused", False) != paused and before["maxInFlight"] == 2
+    check(before.get("paused", False) != paused and before["maxInFlight"] == (3 if os.getenv("FLINT_SCALE_PARTITIONS") == "9" else 2)
           and not before.get("inFlight"), "Unexpected Whistle subscription state")
     request = {"subscription": group, "paused": paused, "operationId": secrets.token_hex(16),
                "expectedRevision": before.get("revision", "0")}
@@ -130,6 +130,8 @@ def resolve(probe, cycle, method, reason, outcome):
     result = call(method, request)
     check(result == call(method, request) and result["action"]["outcome"] == outcome
           and result["action"]["actor"] == "ops", f"Unconfirmed Whistle {method}")
+    check(result["action"]["operationId"] == request["operationId"], "Crossed resolution")
+    return result["action"]
 
 
 check_auth_mail()
@@ -233,4 +235,8 @@ def check_partition_progress():
 
 # Independent of the mail timing and the single-publication redrive test.
 deadline = time.monotonic() + 120
-check_partition_progress()
+if os.getenv("FLINT_SCALE_PARTITIONS"):
+    import scale_probe
+    scale_probe.run(sys.modules[__name__])
+else:
+    check_partition_progress()

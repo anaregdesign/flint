@@ -15,10 +15,22 @@ services:
   mailpit:
     ports: !override ["127.0.0.1::8025"]
 EOF
+if [[ -n ${FLINT_SCALE_PARTITIONS:-} ]]; then
+    cat >> "$override" <<'EOF'
+  carabiner-worker:
+    environment:
+      WHISTLE_CONSUMER_ID: scale-1
+EOF
+fi
 compose=(docker compose --project-name "$FLINT_TEST_FLASHLIGHT_NETWORK" -f deploy/compose/compose.yaml -f "$override" --profile failover)
 "${compose[@]}" config --quiet
 cleanup() {
-    if (( $? )); then
+    local status=$?
+    if [[ -n ${FLINT_SCALE_PARTITIONS:-} ]]; then
+        "${compose[@]}" unpause worker >/dev/null 2>&1 || true
+        docker rm -fv "$FLINT_TEST_FLASHLIGHT_NETWORK-scale-2" >/dev/null 2>&1 || true
+    fi
+    if (( status )); then
         "${compose[@]}" logs --tail 20 flint-init flint worker carabiner-worker >&2
     fi
     "${compose[@]}" down --timeout 30 --volumes
@@ -242,7 +254,9 @@ wait_for(lambda: subprocess.run(["curl", "--silent", "--fail", "--noproxy", "*",
 # Preserve the original total including the second fingerprint and both
 # container lookups. Compare before starting either discovery source.
 begin = time.monotonic()
-if pending_mail() != pending:
+rechecked = pending_mail()
+checked = time.monotonic()
+if rechecked != pending:
     sys.exit("Pending Outbox jobs changed across restart")
 print("Five Outbox IDs and versions preserved before Worker restart")
 worker_id = stopped_container("worker")
@@ -270,10 +284,30 @@ wait_for(collect_confirmations, "all distinct queued confirmations", 0.02)
 queued = [observed[address] for address in batch]
 if len({link["token"] for link in queued}) != len(batch):
     sys.exit("Repeated confirmation link")
+sys.path.insert(0, "scripts")
+sys.dont_write_bytecode = True
+from scale_evidence import recipients as grants_match, timed
+if not timed(int.from_bytes(pending.encode(), "big"), int.from_bytes(rechecked.encode(), "big"),
+             begin, checked, worker_start, graph_start,
+             arrival[0], arrival[-1], graph_start + 90, list(observed)):
+    sys.exit("Rejected restart evidence")
 print(f"Carabiner worker restart to {len(batch)} deliveries with both Servers stopped {arrival[-1]-begin:.2f}s (legacy total including pending check)")
+observation_times = ", ".join(f"{t-begin:.6f}" for t in arrival)
+print(f"Scale restart checked={checked-begin:.6f}s worker={worker_start-begin:.6f}s "
+      f"graph={graph_start-begin:.6f}s observations_s=[{observation_times}]", flush=True)
 for name, origin in [("legacy", begin), ("flint-worker", worker_start), ("carabiner-worker", graph_start)]:
     print(f"Stopped Servers origin={name} first_s={arrival[0]-origin:.3f} all_5_s={arrival[-1]-origin:.3f}", flush=True)
 
+def check_queued_mailbox():
+    status, data = request("/api/v1/messages", mailbox=True)
+    if status != 200:
+        sys.exit("Missing final confirmation evidence")
+    recipients = [to["Address"] for msg in json.loads(data)["messages"] for to in msg["To"]]
+    if any(recipients.count(address) != 1 for address in batch):
+        sys.exit("Missing or duplicate queued confirmation")
+
+
+check_queued_mailbox()
 subprocess.run(["go", "test", "-mod=readonly", "-count=1", "-v", "-run", "^TestIndependentCleanup$", "./integration"],
                cwd="server", check=True)
 stop("worker")
@@ -283,10 +317,18 @@ primary = published("flint", 8443)
 peer = published("flint-peer", 8443)
 wait_for(lambda: request("/readyz")[0] == 204, "primary restart")
 wait_for(lambda: request("/readyz", port=peer)[0] == 204, "peer restart")
+grant_names = []
 for confirmation in queued:
-    verify(confirmation, primary)
+    signup_grant = verify(confirmation, primary)
+    status, data = request("/api/passkeys/begin", {"mode": "signup", "grant": signup_grant}, port=primary)
+    if status != 200:
+        sys.exit("Could not verify queued recipient")
+    grant_names.append(json.loads(data)["publicKey"]["user"]["name"])
     if request("/api/verify", confirmation, port=peer)[0] != 401:
         sys.exit("Link reuse succeeded with Worker stopped")
+if not grants_match(list(batch), grant_names):
+    sys.exit("Crossed queued confirmation")
+print("Five confirmation grants matched their queued recipients")
 print("Five links consumed once and replays rejected on the peer with Worker stopped")
 start("worker")
 
@@ -325,8 +367,14 @@ if not options["challenge"] or not pk["challenge"] or pk["rp"]["id"] != "localho
     sys.exit("Unexpected WebAuthn challenge after failover")
 stop("flint")
 binding = os.environ["FLINT_CARABINER_URL"].removeprefix("https://")
+if os.getenv("FLINT_SCALE_PARTITIONS"):
+    os.environ["FLINT_SCALE_COMPOSE"] = json.dumps(compose)
+    print("Flint scale images", os.environ.get("FLINT_TEST_SERVER_IMAGE", "local"),
+          os.environ.get("FLINT_TEST_WORKER_IMAGE", "local"), flush=True)
 subprocess.run([sys.executable, "-B", "scripts/whistle-smoke.py", binding], check=True)
 stop("worker")
+check_queued_mailbox()
+print("Final mailbox contains exactly one confirmation for each queued signup")
 print("Cross-replica link, replay rejection, WebAuthn begin and graceful shutdown passed")
 PY
 

@@ -44,6 +44,13 @@ func decodeCases(t *testing.T, check func(*testing.T, []byte, bool)) {
 	msg := &pb.Message{Topic: "flint.mail.auth", Id: "test", Data: []byte("ok")}
 	d := envelope(msg)
 	raw := wire(t, d)
+	t.Run("wide partition", func(t *testing.T) {
+		for _, part := range []uint32{256, 8192, ^uint32(0) - 1} {
+			wide := proto.CloneOf(d)
+			wide.Origin.Partition, wide.Partition = part, part
+			check(t, wire(t, wide), true)
+		}
+	})
 	t.Run("normal", func(t *testing.T) { check(t, raw, true) })
 	redrive(d)
 	t.Run("redrive", func(t *testing.T) { check(t, wire(t, d), true) })
@@ -60,7 +67,7 @@ func decodeCases(t *testing.T, check func(*testing.T, []byte, bool)) {
 		"subscription":     func(d *pb.Delivery) { d.Subscription = "a b" },
 		"publication":      func(d *pb.Delivery) { d.PublicationId = "a b" },
 		"delivery":         func(d *pb.Delivery) { d.DeliveryId = "" },
-		"partition":        func(d *pb.Delivery) { d.Origin.Partition, d.Partition = 256, 256 },
+		"partition":        func(d *pb.Delivery) { d.Origin.Partition, d.Partition = ^uint32(0), ^uint32(0) },
 		"origin":           func(d *pb.Delivery) { d.Origin = nil },
 		"offset":           func(d *pb.Delivery) { d.Offset++ },
 		"ids":              func(d *pb.Delivery) { d.TransportEventId[3]++ },

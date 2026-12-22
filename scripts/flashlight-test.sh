@@ -34,10 +34,10 @@ if [[ "$host" != unix://* ]]; then
     exit 1
 fi
 
-# Multi-platform indexes for Carabiner v0.4.0, Flashlight v0.19.0 and Hitch Store v0.22.0.
-flashlight=${FLINT_TEST_INIT_IMAGE:-ghcr.io/anaregdesign/flashlight@sha256:b6de986d036b001d354284db0e131d523de10ebbab0e70214dc02d95dde8f937}
-export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:248b601a5f1584c542a020bb39002a0f7bc8fb6ac429771b18e43eb6f988132c}
-store=ghcr.io/anaregdesign/hitch-store@sha256:7edea250b094cd0192b836593a7e47c1a346f97d0a0b29e5f102b074f2b7532d
+# Multi-platform indexes for Carabiner v0.5.0, Flashlight v0.20.0 and Hitch Store v0.23.1.
+flashlight=${FLINT_TEST_INIT_IMAGE:-ghcr.io/anaregdesign/flashlight@sha256:ae46ae8c98de37d34865c0a14ddfc3a6345e8ce902dedfe305d6647116ff91e3}
+export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:25b35e2f8f87033cb144d50158acf9706fc35d72bf521f9b8e66187646622898}
+store=ghcr.io/anaregdesign/hitch-store@sha256:0d3f2a8920b3e4d1c63bfec1a3bd72142f0368c76413bdcb5024010b125d0328
 seeds=1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
 name="flint-test-$(openssl rand -hex 8)"
 work=$(mktemp -d "${TMPDIR:-/tmp}/flint-test.XXXXXXXX")
@@ -59,6 +59,37 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+stores=3
+extra=
+if [[ -n ${FLINT_SCALE_PARTITIONS:-} ]]; then
+    case "$FLINT_SCALE_REPLICAS:$FLINT_SCALE_PARTITIONS" in
+        1:2|2:2) ;;
+        2:9) stores=9 ;;
+        *) echo 'Invalid disposable scale profile' >&2; exit 2 ;;
+    esac
+    extra='hitch roster clientAuth URI:hitch://operator/ops'
+    grants+=",operator/ops=whistle.$selected"
+    if ((stores==9)); then
+        for id in {4..9}; do
+            extra+=$'\n'"hitch store-$id serverAuth,clientAuth DNS:store-$id,URI:hitch://store/$id"
+        done
+    fi
+    # Keep this public SDK consumer outside every Flint module.
+    mkdir "$work/roster-tool"
+    cp "$repo/scripts/testdata/roster.go" "$work/roster-tool/"
+    (
+        cd "$work/roster-tool"
+        export GOWORK=off
+        go mod init example.org/flint-scale
+        go mod edit -require=github.com/anaregdesign/hitch/sdk@v0.18.0
+        go mod tidy
+        CGO_ENABLED=0 GOOS=linux GOARCH="$(docker version --format '{{.Server.Arch}}')" go build -mod=readonly -o "$work/roster-tool/check" .
+        chmod 755 "$work/roster-tool/check"
+    )
+    export FLINT_SCALE_STORE="$store"
+    echo "Flint scale Store=$store Carabiner=$CARABINER_IMAGE Flashlight=$flashlight"
+fi
+
 certificates() {
     local authority role usage san dir
     for authority in hitch flashlight; do
@@ -67,6 +98,7 @@ certificates() {
             -addext keyUsage=critical,keyCertSign -keyout "$work/$authority.key" -out "$work/$authority.pem"
     done
     while read -r authority role usage san; do
+        [[ -n $role ]] || continue
         dir="$work/$role"
         mkdir "$dir"
         cp "$work/$authority.pem" "$dir/ca.pem"
@@ -91,6 +123,7 @@ hitch whistle-coordinator clientAuth URI:hitch://coordinator/whistle-fixture
 flashlight server serverAuth IP:127.0.0.1,DNS:carabiner,DNS:carabiner-peer
 flashlight probe clientAuth URI:spiffe://flint.test/probe
 flashlight document clientAuth URI:spiffe://flint.test/document
+$extra
 EOF
 }
 
@@ -103,17 +136,33 @@ fi
 network=$(docker "${network_args[@]}" "$name")
 run=(docker run --network "$name" --label "flint.fixture=$name")
 incarnation=$(openssl rand -hex 16)
-for id in 1 2 3; do
+splits="flashlight.$selected:03"
+if ((stores==9)); then
+    positions=("whistle.$selected/flint.events/"{0..8})
+    fixture=(python3 -B "$repo/scripts/testdata/leaders.py")
+    splits=$("${fixture[@]}" splits "${positions[@]}")
+fi
+for ((id=1; id<=stores; id++)); do
+    args=()
+    if ((id<=3)); then
+        args+=(--env HITCH_STORE_BOOTSTRAP=true --env HITCH_CLUSTER_INCARNATION="$incarnation" --env HITCH_STORE_SPLITS="$splits")
+        if ((stores==9)); then args+=(-p 127.0.0.1::8443); fi
+    elif ((id==4)); then
+        "${fixture[@]}" ready --name "$name" --tls "$work/roster" "${positions[@]}"
+    fi
     "${run[@]}" --detach --network-alias "store-$id" --name "$name-store-$id" \
         --mount type=volume,target=/var/lib/hitch \
         --mount "type=bind,source=$work/store-$id,target=/tls,readonly" \
         --env HITCH_STORE_ID="$id" --env HITCH_STORE_DATA_DIR=/var/lib/hitch \
         --env HITCH_STORE_KEYSPACE_GRANTS="$grants" --env HITCH_STORE_MESSAGING="$WHISTLE_FIXTURE_POLICY" \
-        --env HITCH_STORE_SEEDS="$seeds" --env HITCH_STORE_BOOTSTRAP=true \
-        --env HITCH_CLUSTER_INCARNATION="$incarnation" --env HITCH_STORE_SPLITS="flashlight.$selected:03" \
+        --env HITCH_STORE_SEEDS="$seeds" "${args[@]}" \
         --env HITCH_TLS_CA_FILE=/tls/ca.pem --env HITCH_TLS_CERT_FILE=/tls/cert.pem \
         --env HITCH_TLS_KEY_FILE=/tls/key.pem "$store" >/dev/null
 done
+
+if ((stores==9)); then
+    "${fixture[@]}" spread --name "$name" --tls "$work/roster" "${positions[@]}"
+fi
 
 namespace=("${run[@]}" --mount "type=bind,source=$work/coordinator,target=/hitch,readonly"
     --env FLASHLIGHT_HITCH_MODE=direct --env FLASHLIGHT_HITCH_SEEDS="$seeds"
@@ -196,6 +245,9 @@ if [[ $# -gt 0 ]]; then
     export FLINT_TEST_CARABINER_INTERNAL_URL=https://carabiner:8080
     export FLINT_TEST_FLASHLIGHT_TLS_DIR="$work/document"
     "$@"
+    if ((stores==9)); then
+        "${fixture[@]}" check --name "$name" --tls "$work/roster" "${positions[@]}"
+    fi
 else
     if [[ -n ${FLINT_TEST_OTHER_NAMESPACE:-} ]]; then
         publication() {

@@ -41,7 +41,7 @@ for lane, partitions, attempts, first, maximum in (
     ("reconcile", 1, 5, "1s", "8s"),
     ("mail.auth", 4, 6, "1s", "15s"),
     ("mail.notification", 2, 8, "2s", "60s"),
-    ("events", 2, 10, "5s", "5m"),
+    ("events", int(os.getenv("FLINT_SCALE_PARTITIONS", "2")), 10, "5s", "5m"),
     ("purge", 2, 12, "5s", "10m"),
 ):
     source = "flint." + lane
@@ -89,6 +89,8 @@ events, = (item for item in topics if item["name"] == "flint.events")
 route, = events["subscriptions"]
 # Keep the same two HTTP failures and leave room to observe both heads
 # before either retries. This affects only synthetic events after timing.
+if os.getenv("FLINT_SCALE_PARTITIONS") == "9":
+    route["max_in_flight"] = 3
 route["retry"] = dict(max_attempts=2, initial_backoff="3s", max_backoff="3s")
 route["operators"][0]["discard"] = True
 print(json.dumps(scopes))
