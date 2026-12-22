@@ -225,7 +225,7 @@ func TestConsoleBoundary(t *testing.T) {
 	before := request(public, "", "", 200)
 	var initial identity.Appearance
 	check(json.Unmarshal([]byte(before), &initial))
-	if initial.DisplayName != "Anareg ID" || initial.Theme != "night" || initial.Version == "" {
+	if initial.DisplayName != "flint" || initial.Theme != "mono" || initial.Version == "" {
 		t.Fatal("incorrect initial appearance")
 	}
 	request(settings, "", "{}", 401)

@@ -586,13 +586,19 @@ test.describe("administrator", () => {
       await page.setViewportSize({ width: 1360, height: 900 });
       await follow("Appearance");
       const displayName = page.getByLabel("Display name", { exact: true });
-      await expect(displayName).toHaveValue("Anareg ID");
+      const englishSignIn = "Sign in to 月明かり ID with your fingerprint, face, device PIN or security key.";
+      const japaneseSignIn = "指紋や顔、端末の PIN、セキュリティキーで 月明かり ID にログインできます。";
+      await expect(displayName).toHaveValue("flint");
+      await expect(page.getByRole("radio", { name: "Monochrome" })).toBeChecked();
       await displayName.fill("  月明かり ID  ");
       await page.getByRole("radio", { name: "Harbor" }).check();
-      await expect(page.locator("figure")).toContainText("月明かり ID");
-      await expect(page.locator("html")).toHaveAttribute("data-theme", "night");
-      await expect(page.locator(".brand")).toHaveText("Anareg ID");
+      await expect(page.locator("figure")).toContainText(englishSignIn);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", "mono");
+      await expect(page.locator(".brand")).toHaveText("flint");
+      expect(await (await target.request.get("/api/appearance")).json())
+        .toMatchObject({ display_name: "flint", theme: "mono" });
       await page.locator("select[data-language]").selectOption("ja");
+      await expect(page.locator("figure")).toContainText(japaneseSignIn);
       await page.screenshot({ path: testInfo.outputPath("appearance-preview.png"), fullPage: true });
       await click("本人確認して保存");
       await expect(page.getByRole("status")).toHaveText("外観を保存しました。");
@@ -761,8 +767,13 @@ test.describe("administrator", () => {
       // A different browser with no session sees the public settings.
       await target.goto("/login");
       await expect(target.locator("html")).toHaveAttribute("data-theme", "harbor");
+      await expect(target.locator("svg[data-pattern]")).toHaveAttribute("data-pattern", "harbor");
       await expect(target.getByRole("link", { name: "月明かり ID home" })).toBeVisible();
       await expect(target).toHaveTitle("Sign in · 月明かり ID");
+      await expect(target.locator("main")).toContainText(englishSignIn);
+      await target.locator("select[data-language]").selectOption("ja");
+      await expect(target.locator("main")).toContainText(japaneseSignIn);
+      await target.locator("select[data-language]").selectOption("en");
       await target.getByRole("button", { name: "Sign in with a passkey" }).click();
       await expect(target.getByText(address)).toBeVisible();
 

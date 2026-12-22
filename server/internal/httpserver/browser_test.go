@@ -32,7 +32,7 @@ func (m *mailbox) Send(_ context.Context, msg identity.Message) error {
 func service(t *testing.T) *identity.Service {
 	t.Helper()
 	const origin = "https://localhost:48572"
-	const displayName = "Anareg ID"
+	const displayName = "flint"
 	auth, err := webauthn.New(origin, displayName, time.Minute)
 	if err != nil {
 		t.Fatal(err)

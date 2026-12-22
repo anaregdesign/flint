@@ -1,5 +1,23 @@
 /* Apply the same tokens to the document and to individual theme previews. */
-:root, [data-theme="night"] {
+:root, [data-theme="mono"] {
+  color-scheme: light;
+  --paper: #fff;
+  --panel: #f8f8f8;
+  --field: #fff;
+  --ink: #171717;
+  --secondary: #606060;
+  --stroke: #dedede;
+  --border: #888;
+  --accent: #171717;
+  --accent-hover: #363636;
+  --on-accent: #fff;
+  --hover: #f5f5f5;
+  --active: #ebebeb;
+  --good: #256343;
+  --danger: #ab2424;
+}
+
+[data-theme="night"] {
   color-scheme: dark;
   --paper: #071f19;
   --panel: #0b271f;
@@ -15,10 +33,6 @@
   --active: #173a2d;
   --good: #a0dfbd;
   --danger: #ffa48d;
-  --photo-shadow: #031812;
-  --photo-accent: #ffb357;
-  --photo-tint: transparent, transparent;
-  --photo-position: 55%;
 }
 
 [data-theme="dawn"] {
@@ -37,10 +51,6 @@
   --active: #fae6cc;
   --good: #26634a;
   --danger: #a32424;
-  --photo-shadow: #301504;
-  --photo-accent: #ffbe76;
-  --photo-tint: #cf5e18dc, #ffb2449c;
-  --photo-position: 70%;
 }
 
 [data-theme="harbor"] {
@@ -59,10 +69,6 @@
   --active: #123b4d;
   --good: #8ee2b9;
   --danger: #ffaba6;
-  --photo-shadow: #03132b;
-  --photo-accent: #64e6da;
-  --photo-tint: #416bd4ef, #00c4c1bf;
-  --photo-position: 78%;
 }
 
 [data-theme="sakura"] {
@@ -81,18 +87,4 @@
   --active: #f8dfeb;
   --good: #21634d;
   --danger: #a22129;
-  --photo-shadow: #2a0d28;
-  --photo-accent: #ffabc8;
-  --photo-tint: #9b4db7e8, #f05c84d9;
-  --photo-position: 38%;
-}
-
-:root, [data-theme] {
-  --photo-ink: #fffaf3;
-  --artwork:
-    linear-gradient(var(--photo-shadow),
-      color-mix(in srgb, var(--photo-shadow) 77%, transparent) min(60%, 7rem),
-      transparent min(100%, 15rem)),
-    linear-gradient(145deg, var(--photo-tint)),
-    var(--photo-shadow) url("../components/authentication/night.webp") var(--photo-position) 68% / cover no-repeat;
 }

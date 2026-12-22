@@ -10,6 +10,7 @@ export const adminText = {
   "Appearance": "外観",
   "Display name": "表示名",
   "Theme": "テーマ",
+  "Monochrome": "モノクロ",
   "Night": "夜景",
   "Dawn": "夜明け",
   "Harbor": "港",

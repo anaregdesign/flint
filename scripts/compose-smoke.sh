@@ -127,7 +127,7 @@ if status != 200 or json.loads(data)["issuer"] != issuer:
     sys.exit("Discovery returned the wrong issuer")
 status, data = request("/api/appearance")
 appearance = json.loads(data)
-if status != 200 or appearance["display_name"] != "Anareg ID" or appearance["theme"] != "night" or not appearance["version"]:
+if status != 200 or appearance["display_name"] != "flint" or appearance["theme"] != "mono" or not appearance["version"]:
     sys.exit("Unexpected default appearance")
 
 

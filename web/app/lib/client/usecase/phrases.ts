@@ -70,7 +70,7 @@ export const phrases = {
   "Choose an account": "アカウントを選択",
   "Welcome back": "おかえりなさい",
   "Select the passkey for the account you want to use.": "利用するアカウントのパスキーを選んでください。",
-  "Sign in to {service} with your fingerprint, face, device PIN or security key.": "指紋や顔、端末の PIN、セキュリティキーで {service} にログインできます。",
+  "Sign in to {value} with your fingerprint, face, device PIN or security key.": "指紋や顔、端末の PIN、セキュリティキーで {value} にログインできます。",
   "Waiting for your passkey…": "パスキーを確認中…",
   "Sign in with a passkey": "パスキーでログイン",
   "Create an account": "アカウントを作成",

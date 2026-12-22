@@ -62,7 +62,7 @@ func checkAppearance(t *testing.T, first, peer *identity.Service) {
 		return setting
 	}
 	initial := read(peer)
-	if initial.Theme != "night" || initial.DisplayName != "Example ID" || initial != read(first) {
+	if initial.Theme != "mono" || initial.DisplayName != "Example ID" || initial != read(first) {
 		t.Fatal("replicas do not agree on the initial appearance")
 	}
 
