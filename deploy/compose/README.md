@@ -82,3 +82,22 @@ The Worker rejects the invalid job bodies. The observer checks each
 publication's attempts, terminal status and offset and waits for both
 settled and acknowledged positions to reach their exact exclusive ends.
 See the [finite progress contract](../../docs/subscribe-many.md).
+
+### Scale matrix
+
+To compare worker replica counts and event partitions independently, run
+`FLINT_NAMESPACE=ci scripts/scale-smoke.sh all` from the repository root.
+Select `1x2` or `2x2` for two slots on three Stores, then `2x9` for nine
+slots with nine different Store leaders. The script prints actual routes
+before the delivery checks. It uses a temporary Go module and a separate
+operator certificate only in the test fixture. No application depends on
+Hitch or holds this certificate.
+
+`Scale restart` prints seconds from the legacy start, immediately before
+the stopped fingerprint check. Subtract `worker` for time since Flint
+Worker launch or `graph` for time since Carabiner Worker launch. The
+five values record first observation of each distinct message, with
+duplicate checks after observation and at the end. See the
+[verification notes](../../docs/verification.md#scale-checks) for the
+separate assignment and retry clock. The normal smoke still uses two
+partitions with no operator setup.

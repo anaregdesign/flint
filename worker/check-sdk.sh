@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export GOWORK=off
-for spec in whistle/sdks/go@v0.9.0 whistle/pb@v0.6.0 flashlight/sdks/go@v0.16.0 flashlight/pb@v0.11.0; do
+for spec in whistle/sdks/go@v0.10.0 whistle/pb@v0.6.0 flashlight/sdks/go@v0.16.0 flashlight/pb@v0.11.0; do
     module="github.com/anaregdesign/${spec%@*}"
     test "$(go list -mod=readonly -m -f '{{if .Replace}}replaced{{else}}{{.Version}}{{end}}' "$module")" = "${spec#*@}"
 done
