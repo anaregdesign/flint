@@ -88,7 +88,7 @@ def check_auth_mail():
 
 def set_paused(paused):
     before = call("GetSubscription", {"subscription": group})
-    check(before.get("paused", False) != paused and before["maxInFlight"] == int(os.getenv("FLINT_SCALE_PARTITIONS", "2"))
+    check(before.get("paused", False) != paused and before["maxInFlight"] == (3 if os.getenv("FLINT_SCALE_PARTITIONS") == "9" else 2)
           and not before.get("inFlight"), "Unexpected Whistle subscription state")
     request = {"subscription": group, "paused": paused, "operationId": secrets.token_hex(16),
                "expectedRevision": before.get("revision", "0")}

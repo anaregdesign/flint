@@ -36,6 +36,10 @@ def timed(before, after, start, checked, worker, graph, first, fifth, deadline, 
             and len(ids) == len(set(ids)) == 5)
 
 
+def recipients(expected, actual):
+    return len(expected) == len(set(expected)) == 5 and expected == actual
+
+
 def numbers(text):
     return [int(cell) for cell in text.split(",")] if text else []
 
@@ -48,6 +52,8 @@ def compare(rows):
         if category == "ops":
             ops = [Operation(*numbers(v)) for v in values.split(";") if v]
             result = accept(*numbers(params), ops)
+        elif category == "grants":
+            result = recipients(numbers(params), numbers(values))
         elif category == "clock":
             result = timed(*numbers(params), numbers(values))
         else:
@@ -56,7 +62,7 @@ def compare(rows):
             raise ValueError(f"Oracle mismatch at {line!r}")
         seen.add((category, result))
         count += 1
-    if count != 466 or len(seen) != 4:
+    if count != 473 or len(seen) != 6:
         raise ValueError("missing scale traces")
     print(f"Checked {count} scale traces, including invalid timing and offset evidence.")
 

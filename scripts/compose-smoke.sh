@@ -27,6 +27,7 @@ compose=(docker compose --project-name "$FLINT_TEST_FLASHLIGHT_NETWORK" -f deplo
 cleanup() {
     local status=$?
     if [[ -n ${FLINT_SCALE_PARTITIONS:-} ]]; then
+        "${compose[@]}" unpause worker >/dev/null 2>&1 || true
         docker rm -fv "$FLINT_TEST_FLASHLIGHT_NETWORK-scale-2" >/dev/null 2>&1 || true
     fi
     if (( status )); then
@@ -285,7 +286,7 @@ if len({link["token"] for link in queued}) != len(batch):
     sys.exit("Repeated confirmation link")
 sys.path.insert(0, "scripts")
 sys.dont_write_bytecode = True
-from scale_evidence import timed
+from scale_evidence import recipients as grants_match, timed
 if not timed(int.from_bytes(pending.encode(), "big"), int.from_bytes(rechecked.encode(), "big"),
              begin, checked, worker_start, graph_start,
              arrival[0], arrival[-1], graph_start + 90, list(observed)):
@@ -316,10 +317,18 @@ primary = published("flint", 8443)
 peer = published("flint-peer", 8443)
 wait_for(lambda: request("/readyz")[0] == 204, "primary restart")
 wait_for(lambda: request("/readyz", port=peer)[0] == 204, "peer restart")
+grant_names = []
 for confirmation in queued:
-    verify(confirmation, primary)
+    signup_grant = verify(confirmation, primary)
+    status, data = request("/api/passkeys/begin", {"mode": "signup", "grant": signup_grant}, port=primary)
+    if status != 200:
+        sys.exit("Could not verify queued recipient")
+    grant_names.append(json.loads(data)["publicKey"]["user"]["name"])
     if request("/api/verify", confirmation, port=peer)[0] != 401:
         sys.exit("Link reuse succeeded with Worker stopped")
+if not grants_match(list(batch), grant_names):
+    sys.exit("Crossed queued confirmation")
+print("Five confirmation grants matched their queued recipients")
 print("Five links consumed once and replays rejected on the peer with Worker stopped")
 start("worker")
 

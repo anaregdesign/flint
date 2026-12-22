@@ -40,7 +40,7 @@ def run(api):
         limit = time.monotonic() + 55
         while time.monotonic() < limit:
             rows = state()
-            if all(r["Owner"] == owner and r["Epoch"] > 0 for r, owner in zip(rows, owners, strict=True)):
+            if all(r["Owner"] == owner and r["Epoch"] > 0 and r["LeaseActive"] for r, owner in zip(rows, owners, strict=True)):
                 print(f"Scale {label} assignment_s={time.monotonic() - origin:.6f} "
                       f"owners={[r['Owner'] for r in rows]} epochs={[r['Epoch'] for r in rows]}", flush=True)
                 return rows
@@ -69,7 +69,7 @@ def run(api):
             time.sleep(.05)
 
     budget = api.call("GetSubscription", {"subscription": api.group})["maxInFlight"]
-    check(budget == n, "Mismatched global admission budget")
+    check(budget == (3 if n == 9 else 2), "Mismatched global admission budget")
     first_owner = ["scale-1"] * n
     settled()
     state("first")
@@ -78,6 +78,29 @@ def run(api):
         current = split()
     print(f"Scale sample replicas={replicas} partitions={n} max_in_flight={budget}", flush=True)
     time.sleep(1)
+
+    def hold_first_attempts():
+        # Only suspend this fixture's delivery target. The broker and its
+        # shared, durable admission counter remain live on both replicas.
+        worker = command(*compose, "ps", "-q", "worker")
+        project = command("docker", "inspect", "-f", '{{index .Config.Labels "com.docker.compose.project"}}', worker)
+        check(project == network, "Refusing to suspend a foreign worker")
+        command("docker", "pause", worker)
+        try:
+            api.set_paused(False)
+            limit = time.monotonic() + 2
+            held = 0
+            while time.monotonic() < limit:
+                count = api.call("GetSubscription", {"subscription": api.group}).get("inFlight", 0)
+                check(0 <= count <= budget, "Exceeded global admission")
+                held = held + 1 if count == budget else 0
+                if held == 2:
+                    print(f"Scale admission slots={count}/{budget} partitions={n} held_samples=2", flush=True)
+                    return count
+                time.sleep(.15 if held else .02)
+            raise RuntimeError("Did not observe the configured global limit")
+        finally:
+            command("docker", "unpause", worker)
 
     # Learn offsets at append time. A paused, isolated subscription and a
     # single sequential publisher let each increment identify its operation.
@@ -116,9 +139,12 @@ def run(api):
                 raise RuntimeError("Incomplete partition coverage")
             if while_queued:
                 while_queued()
-        finally:
+        except BaseException:
             if full:
                 api.set_paused(False)
+            raise
+        if full:
+            occupied = hold_first_attempts()
 
         ids = {item[1]: i + 1 for i, (item, _, _) in enumerate(probes)}
         check(len(ids) == len(probes), "Crossed publication identities")
@@ -133,12 +159,15 @@ def run(api):
             records = history["records"]
             effects = [r for r in records if r.get("outcome") == "STATE_DISCARDED"]
             pair = [r for r in records if r.get("reasonCode") == "REASON_HTTP_REJECTED"]
-            check([r["attempt"] for r in pair] == [1, 2] and effects == [action], "Invalid terminal history")
+            check([r["attempt"] for r in pair] == [1, 2] and effects == [action]
+                  and not history.get("nextPageToken"), "Invalid terminal history")
             check(all(r["publicationId"] == pub and r["subscription"] == api.group
                       and r["lane"] == "LANE_NORMAL" and r["httpStatus"] == 400
                       and r.get("partition", 0) == part and int(r.get("offset", 0)) == offset
                       for r in pair), "Operation and delivery identity diverged")
-            check(action["publicationId"] == pub, "Crossed terminal identity")
+            check(action["publicationId"] == pub and action["subscription"] == api.group
+                  and action["lane"] == "LANE_NORMAL" and action.get("partition", 0) == part
+                  and int(action.get("offset", 0)) == offset, "Crossed terminal identity")
             rows = [(int(row["reservedAt"]), int(row["finishedAt"])) for row in pair]
             check(all(entered <= start <= end for start, end in rows)
                   and rows[0][1] <= rows[1][0], "Invalid attempt clock")
@@ -153,12 +182,12 @@ def run(api):
             check([offset for offset, _ in events] == list(range(baseline[i], cursor[i])), "Missing offset")
             for (_, left), (_, right) in zip(events, events[1:]):
                 check(left[-1][1] <= right[0][0], "Hot partition overtook a blocked head")
-        # Count simultaneous half-open attempts. Millisecond ties with zero
-        # duration cannot establish overlap, so the observed peak is a lower bound.
+        # Reservation timestamps can precede actual slot admission. Keep
+        # interval overlap diagnostic and use the shared counter for admission.
         peak = max([1] + [sum(a <= start < b for a, b in attempts) for start, _ in attempts])
-        check(peak <= budget and time.monotonic() < api.deadline, "Invalid peak or expired sample")
+        check(time.monotonic() < api.deadline, "Expired sample")
         if full:
-            check(accept(n, budget, peak, expires_ms, ops), "Rejected scale evidence")
+            check(accept(n, budget, occupied, expires_ms, ops), "Rejected scale evidence")
             heads = [events[0][1] for events in histories]
             check(max(head[0][0] for head in heads) < min(head[1][0] for head in heads),
                   "A partition stalled behind another retry")
@@ -170,7 +199,7 @@ def run(api):
                   f"target_final_attempt_ms={rows[-1][1]}", flush=True)
         print(f"Scale {label} submitted={len(probes)} redeliveries={len(attempts)-len(ops)} "
               f"first_ms={min(op.first for op in ops)} settled_s={time.monotonic()-origin:.6f} "
-              f"settled_ms={int(time.time()*1000)} baseline={baseline} settled={cursor} peak={peak}/{budget} "
+              f"settled_ms={int(time.time()*1000)} baseline={baseline} settled={cursor} interval_overlap={peak} "
               f"attempts_ms={histories}", flush=True)
 
     # The post-idle publish and queued handoffs have no resume signal.
@@ -206,7 +235,7 @@ def run(api):
     lost = state()[0]
 
     def abrupt():
-        check(lost["Owner"] == "scale-1" and lost["Lease"] > int(time.time() * 1000),
+        check(lost["Owner"] == "scale-1" and lost["LeaseActive"] and lost["Lease"] > int(time.time() * 1000),
               "Lost assignment was released or expired before observation")
         command("docker", "start", b)
         state("second")

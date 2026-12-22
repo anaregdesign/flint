@@ -40,10 +40,11 @@ func config(name string) hitch.DirectConfig {
 }
 
 type sample struct {
-	Owner     string
-	Epoch     uint64
-	Lease     int64
-	Next, End uint64
+	Owner       string
+	Epoch       uint64
+	Lease       int64
+	LeaseActive bool
+	Next, End   uint64
 }
 
 func main() {
@@ -115,7 +116,7 @@ func main() {
 	out := make([]sample, n)
 	for i, v := range states {
 		s := v.State
-		out[i] = sample{s.Owner, s.Epoch, s.LeaseUntilMillis, s.NextOffset, s.EndOffset}
+		out[i] = sample{s.Owner, s.Epoch, s.LeaseUntilMillis, s.LeaseActive, s.NextOffset, s.EndOffset}
 	}
 	check(json.NewEncoder(os.Stdout).Encode(out))
 }
