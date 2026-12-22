@@ -12,6 +12,8 @@ import (
 const SessionCookie = "__Host-flint-session"
 
 type Service struct {
+	CommandMode                 bool
+	Commands                    CommandPublisher
 	OutboxWake                  *wake.Signal
 	InvitationOnly, LoginAlerts bool
 	SupportURL, ManagementToken string
@@ -160,6 +162,7 @@ func (s *Service) newSession(tx *Tx, a *Account, prior string) (string, error) {
 	}
 	now := s.Now().UTC()
 	sess := Session{Key("session", raw), a.ID, s.History, a.Epoch, now, now, s.Idle, s.Lifetime}
+	tx.disclosureSession = raw
 	tx.Before(sess.deadline())
 	return raw, tx.Create(sess.ID, sess, sess.deadline())
 }
@@ -191,6 +194,14 @@ func (s *Service) Limit(ctx context.Context, group, label string) (result error)
 		End   time.Time
 	}
 	k := Key("rate", s.History, group, label)
+	if r := request(ctx); r != nil {
+		q := Charge{Key: k, Limit: s.RateLimit, Window: s.RateWindow}
+		if err := q.take(s.Begin(ctx), s.Now().UTC()); err != nil {
+			return err
+		}
+		r.charges = append(r.charges, q)
+		return nil
+	}
 	for range 3 {
 		tx := s.Begin(ctx)
 		var b bucket

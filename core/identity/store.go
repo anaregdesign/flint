@@ -62,11 +62,13 @@ func Key(kind string, parts ...string) string {
 // Tx retains the exact version of each observed key. A commit sends one guard
 // per key even for read-only decisions, which can span independent point reads.
 type Tx struct {
-	s        *Service
-	ctx      context.Context
-	ops      map[string]*Change
-	deadline time.Time
-	done     bool
+	queued, anonymous bool
+	disclosureSession string // never serialized or carried into a Worker
+	s                 *Service
+	ctx               context.Context
+	ops               map[string]*Change
+	deadline          time.Time
+	done              bool
 }
 
 func (s *Service) Begin(ctx context.Context) *Tx {
@@ -108,6 +110,9 @@ func (t *Tx) Put(k string, v any, expires time.Time) error {
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
 		return err
+	}
+	if jobKind(k) != "" {
+		t.queued = true
 	}
 	op.Kind = "put"
 	op.Data = bytes.TrimSpace(data.Bytes())
@@ -190,6 +195,9 @@ func (t *Tx) Commit() (result error) {
 		return ErrConflict
 	}
 	t.done = true
+	if handled, err := t.route(); handled {
+		return err
+	}
 	outbox, confirmed := false, false
 	defer func() {
 		if result == nil && !t.deadline.IsZero() && !t.s.Now().Before(t.deadline) {

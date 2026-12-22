@@ -33,6 +33,7 @@ run_cmd do
       ("account-center", "d2f5eda73b7e33242994ac4b368864ab873cb13d"),
       ("access-options", "75766e923289bb11365727af30fb82b96ed09720"),
       ("oauth", "cd468be74cc102abd382119ccad1b4a6b152f254"),
+      ("commands", "3763f4a40aabefddd5d97b8b2cddd97382d7dd18"),
       ("worker", "4b47669b55169d089721d90a0e1736d19a09518e"),
       ("scale", "e218a51f8349b7291bafa30736a14c3227597e9a"),
       ("subscribe-many", "5a17d3f25ff99537ae84fb9eeb2b6d1203c50122"),
@@ -82,3 +83,38 @@ run_cmd do
               throwError "{name} uses an unexpected axiom: {ax}"
   unless proofs > 0 ∧ !cited.isEmpty do throwError "Missing Flint proofs or references"
   logInfo m!"Audited {proofs} theorem declarations, {cited.toList.length} named proofs in {sources.size} modules."
+
+-- #82 is a proposal. Require the intended statements even if a later
+-- change preserves the names but weakens one of the safety properties.
+section
+open Flint.CommandAdmission
+
+example {r : Route} {xs : List Write} (valid : accepts r xs) (sent : Write.publish ∈ xs) :
+    ∀ w ∈ xs, w = Write.publish := single_destination valid sent
+
+example (key : Intent) (v now limit : Nat) (original live : Bool) (r : Option Result) :
+    disclose key v now limit original live r ↔
+      ∃ row, r = some row ∧ original ∧ live ∧ now < limit ∧ key = row.key ∧
+        v = row.commitment ∧ (row.status = .applied ∨ row.status = .completed) :=
+  disclosure_iff key v now limit original live r
+
+example {k : Retention} {ns due now : Nat}
+    (saved : ttl k (some ns) = some due) (arrived : due ≤ now) :
+    ns ≤ now * 1000 := no_early_delete saved arrived
+
+end
+
+section
+open Flint.Command
+
+example (j : Job) (xs : List Event) : (run j xs).applications ≤ 1 := at_most_once j xs
+
+example (j : Job) (xs : List Event) (n : Nat) (h : respond (run j xs) n = .ack) :
+    (run j xs).applications = 1 ∧ ∀ id ∈ j.required, Event.confirm j.intent id ∈ xs :=
+  ack_requires_success j xs n h
+
+example (s : Flint.Command.State) (n p : Nat) :
+    respond s n = .more p ↔ s.phase = .applied ∧ n < p ∧ p = s.done.length ∧ p < 2^64 :=
+  continuation_iff s n p
+
+end

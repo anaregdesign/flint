@@ -180,7 +180,14 @@ func operation(c identity.Change) (sdk.Operation, error) {
 		if err != nil {
 			return sdk.Operation{}, err
 		}
-		return sdk.TypedPutOperation(key, body, guard), nil
+		op := sdk.TypedPutOperation(key, body, guard)
+		if deadline, ok := disposal(c); ok {
+			op, err = op.WithTTL(deadline)
+			if err != nil {
+				return sdk.Operation{}, identity.ErrInvalid
+			}
+		}
+		return op, nil
 	default:
 		return sdk.Operation{}, identity.ErrInvalid
 	}

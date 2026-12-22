@@ -74,6 +74,7 @@ func endsSessions(kind string) bool {
 func (tx *Tx) AccountEvent(account, kind string) error { return tx.ClientEvent(account, "", kind) }
 
 func (tx *Tx) ClientEvent(account, client, kind string) error {
+	tx.queued = true
 	key := Key("subscriptions", account)
 	var subs map[string]subscriber
 	found, err := tx.Get(key, &subs)

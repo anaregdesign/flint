@@ -110,6 +110,7 @@ func (s *Service) ReplaceRecoveryCodes(ctx context.Context, raw, proof string, r
 	var codes []string
 	a.RecoveryCodes = nil
 	if !revoke {
+		tx.disclosureSession = raw
 		for range 8 {
 			var secret [16]byte
 			rand.Read(secret[:])

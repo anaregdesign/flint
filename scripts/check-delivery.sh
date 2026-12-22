@@ -47,3 +47,4 @@ run_tests worker ./cmd/flint-worker TestStartupWakeAndPageExclusion TestWakeOnly
   TestAssignmentAndStartupResumeThroughFreshCutoff
 run_tests server ./cmd/flint TestWakeDispatcher
 wc -l "$tmp"/*.tsv
+scripts/check-commands.sh

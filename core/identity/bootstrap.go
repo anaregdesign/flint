@@ -11,6 +11,7 @@ import (
 // A distinct marker prevents either generation from binding the other's
 // database. Attempt distinguishes concurrent offline initializers.
 type deployment struct {
+	CommandMode             bool `json:",omitempty"`
 	Issuer, DeliveryHistory string
 	Ready                   bool
 	Attempt                 string `json:",omitempty"`
@@ -53,7 +54,7 @@ func (s *Service) BeginBootstrap(ctx context.Context, previous string) error {
 	}
 	if found {
 		history := old.DeliveryHistory
-		if old.Issuer != s.Issuer || history != cmp.Or(previous, s.History) {
+		if old.CommandMode != s.CommandMode || old.Issuer != s.Issuer || history != cmp.Or(previous, s.History) {
 			return ErrUnavailable
 		}
 		if err := reservedHistory(tx, history); err != nil {
@@ -67,7 +68,7 @@ func (s *Service) BeginBootstrap(ctx context.Context, previous string) error {
 			return err
 		}
 	}
-	target := deployment{Issuer: s.Issuer, DeliveryHistory: s.History, Attempt: Random()}
+	target := deployment{CommandMode: s.CommandMode, Issuer: s.Issuer, DeliveryHistory: s.History, Attempt: Random()}
 	if err := tx.Put("deployment", target, time.Time{}); err != nil {
 		return err
 	}
@@ -110,7 +111,7 @@ func (s *Service) FinishBootstrap(ctx context.Context) error {
 	if _, err := s.ClientIDsTx(tx); err != nil {
 		return err
 	}
-	if err := tx.Put("deployment", deployment{Issuer: s.Issuer, DeliveryHistory: s.History, Ready: true}, time.Time{}); err != nil {
+	if err := tx.Put("deployment", deployment{CommandMode: s.CommandMode, Issuer: s.Issuer, DeliveryHistory: s.History, Ready: true}, time.Time{}); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -133,7 +134,7 @@ func (s *Service) OpenReplica(ctx context.Context) error {
 	if _, err := tx.Get("deployment", &d); err != nil {
 		return err
 	}
-	if d != (deployment{Issuer: s.Issuer, DeliveryHistory: s.History, Ready: true}) {
+	if d != (deployment{CommandMode: s.CommandMode, Issuer: s.Issuer, DeliveryHistory: s.History, Ready: true}) {
 		return ErrUnavailable
 	}
 	if err := reservedHistory(tx, s.History); err != nil {

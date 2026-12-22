@@ -119,16 +119,27 @@ func (s *Service) RequestLink(ctx context.Context, purpose, email, raw, proof st
 	if err != nil {
 		return err
 	}
+	// Public requests publish the same kind of command for ineligible
+	// recipients. A no-op charges the same budget without disclosing membership.
+	if request(ctx) != nil && (purpose == "signup" || purpose == "recovery") {
+		tx.queued, tx.anonymous = true, true
+	}
+	noLink := func() error {
+		if tx.anonymous {
+			return tx.Commit()
+		}
+		return nil
+	}
 	var proposed string
 	switch purpose {
 	case "signup":
 		if held {
-			return nil
+			return noLink()
 		}
 		a, err = s.pending(tx, email, false, expires)
 	case "recovery":
 		if !held {
-			return nil
+			return noLink()
 		}
 		var old Account
 		found, e := tx.Get(Key("account", owner), &old)
@@ -136,7 +147,7 @@ func (s *Service) RequestLink(ctx context.Context, purpose, email, raw, proof st
 			return e
 		}
 		if !found || old.ID != owner || old.Email != email || old.Status != "active" || old.recoveryPurpose() != "recovery" {
-			return nil
+			return noLink()
 		}
 		a = &old
 	case "email":

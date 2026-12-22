@@ -32,6 +32,9 @@ func (w *sendWindow) take(now time.Time, limit int, window time.Duration) bool {
 // Charge requests independently of account existence. A denied request
 // changes neither counter. Losing an admission response never sends a link.
 func (s *Service) admitLink(ctx context.Context, purpose, email string) (result error) {
+	if s.CommandMode && request(ctx) == nil {
+		return ErrUnavailable
+	}
 	if purpose == "signup" && s.SignupPaused {
 		return ErrSignupPaused
 	}
@@ -50,6 +53,10 @@ func (s *Service) admitLink(ctx context.Context, purpose, email string) (result 
 	}()
 	dest := Key("rate", s.History, "address", pool, s.privateKey("addr", email))
 	shared := Key("rate", s.History, "pool", pool)
+	if r := request(ctx); r != nil {
+		r.charges = append(r.charges, Charge{dest, s.RateLimit, s.RateWindow, s.SendCooldown}, Charge{shared, limit, s.RateWindow, 0})
+		return nil
+	}
 	for range 3 {
 		tx := s.Begin(ctx)
 		var address, total sendWindow

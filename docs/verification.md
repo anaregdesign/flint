@@ -17,6 +17,55 @@ When changing the contract, first try to reproduce the ambiguous or conflicting 
 
 Names in the tables are relative to the `Flint` namespace. Theorems quantify over their stated inputs. Rows marked “Examples” use concrete values to check that acceptable paths exist and representative invalid inputs are rejected.
 
+### Proposed asynchronous operations
+
+[Flint #82](https://github.com/anaregdesign/flint/issues/82) ·
+[Draft](commands.md) · [Server](../formal/Flint/CommandAdmission.lean) ·
+[Worker](../formal/Flint/Command.lean). These models stand alongside the
+current delivery contract. The existing Go and oracle checks still
+exercise Outbox admission and wake discovery.
+
+| Obligation | Lean theorems |
+| --- | --- |
+| FJ-01. An admissible request containing Publish has no other persistent destination. Reject hidden middleware writes. | `CommandAdmission.single_destination`, `CommandAdmission.middleware` |
+| FJ-02. Disclosure requires a live original request, exact evidence and time strictly before the bound. Results take precedence over acceptance. | `CommandAdmission.disclosure_iff`, `CommandAdmission.status_precedence`, `CommandAdmission.suspended_before_reply` |
+| FJ-03. Resubmission requires an exact message and confirmed absence inside the time budget. Include collision, uncertainty and equality. | `CommandAdmission.resend_iff`, `CommandAdmission.publish_boundary` |
+| FJ-04. Fresh authorized application with distinct obligations. Guarded result creation fences another first writer. The invariant holds across arbitrary traces. | `Command.apply_iff`, `Command.concurrent_first_write`, `Command.preserve`, `Command.trace`, `Command.at_most_once`, `Command.refusal` |
+| FJ-04. Durable successes have matching confirmation events and persist. A successful ACK requires one application and evidence for each required effect. | `Command.evidence`, `Command.progress_persists`, `Command.ack_iff`, `Command.ack_requires_success`, `Command.finish_iff` |
+| FJ-05. Exact checkpoint, lost response, rollback and restart. | `Command.continuation_iff`, `Command.repeat_checkpoint`, `Command.rollback_fence`, `Command.resumption` |
+| FJ-05. Fencing beyond 32 attempts, previous rank collision and numeric bounds. | `Command.stale_cycle`, `Command.rank_collision`, `Command.attempt_bound`, `Command.extended_boundary` |
+| FJ-06. Only an authenticated Push dispatches work in the trigger model. No early rounding or TTL for replayable and protected records. | `CommandAdmission.quiet`, `CommandAdmission.cold_start`, `CommandAdmission.no_early_delete`, `CommandAdmission.retained`, `CommandAdmission.rounding` |
+
+**Assumed.** The adapter supplies complete write traces, truthful clock,
+identity and eligibility observations, an injective effect inventory,
+durable confirmations and an authenticated current lease. The trace is
+for one bound publication in one uninterrupted history. Preserve its
+result throughout replay. A lost reply does not erase a committed write.
+The first-writer proof uses the existing Apply projection. A progress
+confirmation represents a separate durable decision after external I/O.
+The admission clock uses seconds, the TTL conversion uses nonnegative
+nanoseconds and the other clocks are ordered samples in one unit.
+
+**Tested in Core.** Run `scripts/check-commands.sh` after `lake build`.
+`CommandOracle.lean` generates 96 first-application and replay cases
+for `TestCommandOracle` (FJ-04/05) and 175 family and rounding vectors
+for `TestDisposalOracle` (FJ-06). FJ-01–03 have independent regressions
+in `TestCommandAdmission`, `TestCommandSuspendedBeforeReply`,
+`TestCommandRevokeAll` and `TestCommandEnvelope`. FJ-04/05 also cover
+eight competing suspension deliveries, an ambiguous Apply, a lost ACK,
+stale versions, expired claims, independent recipients and paged deletion
+in `core/identity/command*_test.go`. The deployment format fence prevents
+a legacy replica from opening a command history and vice versa.
+
+**Unverified.** These proofs do not show that the current handlers follow
+the proposal. Compare actual middleware, anonymous responses, budget
+checks, identity encoding, disclosure, fixed-width clock conversion,
+stale claims and restore with the model before rollout. Test delayed
+commit, crash between sending and recording, a slow RP, 33 continuations,
+DLQ recovery, interrupted deletion and two idle services on Cloud Run.
+Eventual delivery, bounded latency and duplicate-free SMTP are outside
+the safety proof.
+
 ### [Public identity](external-specification.md#public-identity) · [Identity.lean](../formal/Flint/Identity.lean)
 
 | Obligation | Lean theorems |
