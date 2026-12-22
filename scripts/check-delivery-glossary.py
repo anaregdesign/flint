@@ -5,7 +5,7 @@ import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "docs"
-WORKER = "worker.md"
+WORKER = "legacy-delivery.md"
 SPEC = "external-specification.md"
 WORD = re.compile(r"\w+(?:[./-]\w+)*")
 # Reviewed prose and existing domain vocabulary outside the glossary's scope.
@@ -108,6 +108,7 @@ def check(worker, spec):
 # Additional tools, protocol tokens and ordinary prose reviewed for the
 # entire wake appendix. Domain spellings come from its glossary.
 WAKE_WORDS = REVIEWED | set("""
+Archived This commands commands.md contract ended event-driven legacy-delivery.md v0.14.0 v0.15.0
 20 Limit eight older resumes unfinished 204 75 Accept Apply Business CA Cancel Carries Checks Close Compose Definition Do Elapsed Empty
 End Event-driven Eventual Evidence FL-WAKE-01 FL-WAKE-02 FL-WAKE-03 Final Glossary HTTPS ID
 Issue Measurement N No Observe Outbox POST Periodic Process Push Queue Repeated Requirement
@@ -131,6 +132,7 @@ verify visible wait waiting wake walk while whistle.tick.v1/assignment/N workers
 
 
 MANY_WORDS = WAKE_WORDS | set("""
+command commands.md flint-scale-03 scale.md
 10 15 25 400 76 Camp Check Delivery Each Exclusive FL-MANY-01 FL-MANY-02 FL-MANY-03 Flint HTTP Hitch
 Independent M01 M02 M03 M04 M05 Meaning Missing Remote Resume Run SDK SubscribeMany Tarp This add
 affect afterwards aggregate assignments authorized awaiting baseline bodies boundary carrying
@@ -236,3 +238,36 @@ if __name__ == "__main__":
             continue
         raise ValueError(f"Undetected glossary mutation: {mutation}")
     print(f"Checked {count} delivery terms in D1, D2 and guarded writes.")
+
+
+def check_commands(text):
+    if unicodedata.normalize("NFKC", text) != text:
+        raise ValueError("commands.md: noncanonical text")
+    rows = re.findall(r"^\| (CJ\d+) \| (.*?) \| (.*?) \| (.*?) \|$", text, re.M)
+    ids = [key for key, _, meaning, use in rows if meaning and use]
+    if ids != [f"CJ{i:02}" for i in range(1, 19)] or len({row[1].casefold() for row in rows}) != 18:
+        raise ValueError("commands.md: incomplete or duplicate definition")
+    if re.findall(r"^## (FJ-\d+)", text, re.M) != [f"FJ-0{i}" for i in range(1, 7)]:
+        raise ValueError("commands.md: missing requirement")
+    body = " ".join(text[text.index("## FJ-01"):].split())
+    for key, term, _, _ in rows:
+        if not re.search(r"\b" + re.escape(term) + r"s?\b", body, re.I):
+            raise ValueError(f"commands.md: unused definition {key}")
+    for term in ("Whistle-Continue", "Whistle-Progress", "Idempotency-Key",
+                 "Flint-Operation-Receipt", "Flint-Operation-Status", "operation ID"):
+        occurrences = re.findall(r"\b" + term + r"\b", text, re.I)
+        if not occurrences or any(value != term for value in occurrences):
+            raise ValueError(f"commands.md: review spelling of {term}")
+    return len(rows)
+
+
+if __name__ == "__main__":
+    commands = (ROOT / "commands.md").read_text()
+    print(f"Checked {check_commands(commands)} command terms.")
+    for original, mutation in [("CJ03", "CJ02"), ("FJ-06 ·", "FJ-07 ·"),
+                               ("Whistle-Continue", "Whistle-continue"), ("operation ID", "operation id")]:
+        try:
+            check_commands(commands.replace(original, mutation, 1))
+        except ValueError:
+            continue
+        raise ValueError(f"Undetected command mutation: {mutation}")

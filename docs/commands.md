@@ -1,11 +1,9 @@
-# Proposed asynchronous operations
+# Asynchronous operations
 
-[Flint #82](https://github.com/anaregdesign/flint/issues/82) targets
-[main at 2eb7d27](https://github.com/anaregdesign/flint/tree/2eb7d27958add640921eda281d2e6ff7c5e293cf).
-This is a proposed replacement for [Outbox admission](worker.md#job-and-outbox)
-and [wake discovery](wake.md). Both remain in the running contract. The
-[verification record](verification.md#proposed-asynchronous-operations)
-separates proofs about this proposal from tests of that implementation.
+[Flint #82](https://github.com/anaregdesign/flint/issues/82) governs the
+Server and Worker from v0.15.0. Use a clean command history. See the
+[Push boundary](worker.md) and the [verification record](verification.md#asynchronous-operations).
+The deployment format rejects a mixed rollout.
 
 ## Glossary
 
@@ -17,7 +15,7 @@ not describe how a new command advances. Keep the separate clocks below.
 | ID | Term | Meaning | Use |
 | --- | --- | --- | --- |
 | CJ01 | command | One immutable Whistle job for a whole business operation, including its required effects. | FJ-01–05, `Command.Job` |
-| CJ02 | operation ID | Client-selected key fixed before the first submission. Scope to the issuer history and actor. | FJ-02–04, `Intent.operation` |
+| CJ02 | operation ID | Digest of issuer, history, actor scope and request key, fixed before Publish. | FJ-02–04, `Intent.operation` |
 | CJ03 | intent | Authenticated operation ID, actor, history and canonical input including kind, target and expected version. | FJ-02–04, `CommandAdmission.Intent` |
 | CJ04 | operation result | Guarded record of an application or rejection, bound to the exact intent and accepted publication. Distinct from the operation receipt for a single Apply. | FJ-02–06, `Result`, `State` |
 | CJ05 | effect | One required external delivery or bounded cleanup unit. Identify by kind, destination and unit within the command. | FJ-04–05, `Job.required` |
@@ -32,6 +30,8 @@ not describe how a new command advances. Keep the separate clocks below.
 | CJ14 | replay horizon | All times at which a command could be admitted again, delivered, redriven or restored. | FJ-03, FJ-06 |
 | CJ15 | DLQ | Whistle's durable holding area for deliveries that exhausted their failure budget. | FJ-04–06 |
 | CJ16 | Redrive | Authorized delivery of a held publication in a new cycle. | FJ-05–06 |
+| CJ17 | request key | Client nonce supplied in `Idempotency-Key` or generated for one request. | FJ-02, `Request.Key` |
+| CJ18 | result receipt | Digest binding one command to its publication for a scoped status query. | FJ-02, `Request.Receipt` |
 
 ## FJ-01 · One destination per Server request
 
@@ -63,7 +63,7 @@ operation and settings, even when the current subscriber set is empty.
 | Queued | Suspend, reinstate or delete an account | `account.suspended`, `account.reinstated` or `account.deleted`. Deletion also includes `purge` and any required `termspurge` |
 | Queued | Open a deletion case, revoke all sessions, report a lost key, change a role, withdraw consent or disconnect | `account.deletion_requested`, `session.revoked`, `consent.withdrawn` or `connection.disconnected` |
 
-Include every applicable obligation from the [existing rules](worker.md).
+Include every applicable obligation from the [lifecycle rules](platform.md#lifecycle-delivery).
 For example, loss combines key removal with session revocation. Event
 and Back-Channel Logout deliveries to one RP have different effect IDs.
 Do not publish additional jobs for the same operation.
@@ -77,6 +77,30 @@ Do not publish additional jobs for the same operation.
 | `completed` | All mandatory successes and durable completion | Another Push can answer 204 without sending again, subject to the checkpoint check. |
 | `rejected` | Durable refusal before application | A stale actor or target cannot authorize the change. |
 | `unknown` | Missing, unreadable or mismatched evidence | No success, rollback or fresh submission inferred. |
+
+Set a unique request key before sending a POST. Use 16–64 ASCII letters,
+digits, underscores or hyphens. Reuse it only for the same intent. Without
+a caller key the Server generates a fresh key for that request. Scope the
+operation ID to the authenticated session, operator or public route class.
+The same key can reach different Topics. One guarded operation result
+prevents both commands from applying. Conflicting publications cannot
+obtain one another's results.
+
+For authenticated operations retain the returned `Idempotency-Key` and
+`Flint-Operation-Receipt` together. Send both to POST `/api/operation`
+with the same live session and browser origin, or `/operator/operation`
+with operator authorization. A mismatched result receipt returns
+`unknown`. Missing headers are invalid. An anonymous caller cannot
+retrieve a result. The result receipt is distinct from G10 and grants no
+authority. Never return a secret from either status endpoint.
+
+Public link requests return 202 after confirmation. Other queued requests
+may wait for Apply for at most ten seconds within the request deadline.
+Use `Flint-Operation-Status` for the observed state. A timeout after
+admission can return 202. A delayed external callback clears the provider binding and redirects to a pending page without issuing a session. A confirmed change can return its ordinary
+success response while delivery remains pending. Revalidate a new
+session or recovery codes immediately before disclosure. Revoking the
+current session needs no secret in the response.
 
 Prefer a matching result over an admission notice. A DLQ entry does not
 undo an applied suspension. The [RP freshness bound](shared-issuer.md)
@@ -105,6 +129,12 @@ and purpose. Keep transport credentials and keys out of messages. Bound
 the sealed input to the broker limit before admission. For recovery bind
 the original owner and revision so a later owner cannot receive the link.
 Read current eligibility in the Worker. Do not trust an arbitrary URL.
+The encrypted command contains versioned checks, puts and deletes, rate
+policies and an ordered plan of effects. Cap the sealed data at 262144
+bytes. Allow at most 30 business keys including charges, reserving one
+key each for the operation result and G10. Reject a command exceeding
+the limit before Publish. Set the application deadline to the earliest
+authorization bound or 24 hours after preparation, whichever comes first.
 
 Fix the producer ID, Topic and immutable bytes for the attempt. Reusing
 an operation ID with different input is a conflict. LookupPublish reports
@@ -171,10 +201,9 @@ from `Whistle-Progress` with durable progress.
   increment. An unsupported sender can charge a failure for 409.
 * Compare cycle and attempt lexicographically. For enabled Push allow
   attempts through the configured sum of continuation and failure limits,
-  at most 65,567. The [current model](../formal/Flint/Jobs.lean) packs only
-  attempts through 32. Cycle 0 attempt 33 collides with cycle 1 attempt 1.
-  Replace both [32-attempt checks](../core/identity/jobs.go) and coordinate
-  SDK rollout before enabling Continue. Redrive retains application progress.
+  at most 65,567. Use the pair directly. The former rank with a stride
+  of 32 aliases cycle 0 attempt 33 and cycle 1 attempt 1. Redrive retains
+  application progress.
 
 One inaccessible RP cannot stop progress on other ready recipients.
 Keep the same command through retries and cleanup. Do not set the broker

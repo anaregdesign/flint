@@ -137,7 +137,7 @@ def resolve(probe, cycle, method, reason, outcome):
 check_auth_mail()
 
 # A valid Whistle message containing {} cannot name a business job. Only
-# the isolated events subscription is paused. Periodic reconciliation runs on.
+# the isolated events subscription is paused. No ticks are configured.
 set_paused(True)
 try:
     probe = publish_probe()

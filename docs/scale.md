@@ -1,7 +1,7 @@
 # Delivery across replicas
 
 [Issue 78](https://github.com/anaregdesign/flint/issues/78) extends
-[the partition contract](subscribe-many.md) and [the restart sample](wake.md).
+[the partition contract](subscribe-many.md) and [command delivery](commands.md).
 Use the public Remote SDKs from Flint and independent disposable tooling
 for Hitch administration.
 
@@ -46,7 +46,7 @@ work. Keep discovery and polling out of Flint.
 ## FLINT-SCALE-03 · Restart
 
 Preserve the five-confirmation restart interval from Issue 76. Require the
-same five pending IDs and versions across the restart while both Servers
+same five pending IDs and publication IDs across the restart while both Servers
 and both delivery processes are stopped. Measure both launches, the first
 and fifth distinct confirmations and the original total using the same
 monotonic clock. Reject stale fingerprints, missing or repeated confirmations,

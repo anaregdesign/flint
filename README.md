@@ -2,7 +2,9 @@
 
 Flint is a self-hosted OpenID Connect Provider for server-side Web applications and native clients. All clients of an issuer receive the same opaque public subject for an account. Each app needs its own user approval, even for identifier-only sign-in. Each issuer controls its own accounts, passkeys and keys.
 
-The Go server and React Router UI run together on one HTTPS origin. Flint commits issuer state and pending jobs together in Flashlight. A separate [Worker](docs/worker.md) processes HTTP Push for mail, RP notifications and cleanup. Flint reaches Flashlight and Whistle through [one Carabiner origin](docs/carabiner.md) using two distinct mTLS identities. Whistle schedules delivery attempts, handles retries and keeps delivery history and dead letters. The initial implementation is for local development. [Production enrollment](docs/operations.md#before-launch) has separate acceptance checks. `id.anareg.design` is a provisional choice for Anareg.
+The Go Server and React Router UI share one HTTPS origin. The Server writes synchronous changes to Flashlight. For each [asynchronous operation](docs/commands.md) it publishes one encrypted command directly to Whistle. The [Worker](docs/worker.md) runs only on authenticated HTTP Push, applies the changes in Flashlight, sends any required mail or RP notifications and completes cleanup. Whistle retains the command and schedules retries until settlement or dead-letter handling.
+
+Both Flint services are stateless and can [scale to zero](docs/operations.md#scale-to-zero). Flashlight and Whistle own independent storage behind [one Carabiner origin](docs/carabiner.md). Each uses its own mTLS client identity. The initial implementation is for local development. [Production enrollment](docs/operations.md#before-launch) has separate acceptance checks. `id.anareg.design` is a provisional choice for Anareg.
 
 For [shared sign-in](docs/shared-issuer.md), start each application with its own client and `scope=openid`. Sign-in leaves membership, publication rights and public names to the application. Users can [review connected apps](docs/connections.md), withdraw claim sharing, disconnect one service and [manage sessions and lost passkeys](docs/self-service.md). The [Go application example](core/examples/relyingparty/) illustrates the revalidation needed for revocation to reach local sessions.
 
@@ -40,7 +42,7 @@ Review the [registration terms](docs/operations.md#publish-registration-terms) i
 
 ## Container releases
 
-The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. Run the Server and Worker from the same release. For `v0.14.0`, [configure Carabiner v0.5.0](docs/operations.md#configure-carabiner), set up the [private Worker wake endpoint](docs/configuration.md#worker-wake) and follow the [fresh deployment procedure](docs/operations.md#deploy-the-public-identity-contract).
+The [Flint package](https://github.com/orgs/anaregdesign/packages/container/package/flint) on GHCR includes the Go server and Web UI for Linux amd64 and arm64. The [Worker package](https://github.com/orgs/anaregdesign/packages/container/package/flint-worker) runs independently on the same platforms. Run the Server and Worker from the same release. For command delivery, [configure Carabiner v0.6.0](docs/operations.md#configure-carabiner), provision four [Whistle Push subscriptions](docs/operations.md#configure-whistle) and follow the [cutover procedure](docs/operations.md#deploy-the-public-identity-contract).
 
 For a compatible release, set the shell variable `version` to the reviewed Git tag and pull both images at that version.
 
@@ -56,8 +58,8 @@ For [Kubernetes](deploy/kubernetes/README.md), pin each index digest from the in
 ## Guides
 
 - [Connect a client](docs/integration.md) explains shared identity, client authentication, PKCE, UserInfo and key rotation.
-- [Administration](docs/administration.md) covers roles, [client management](docs/client-administration.md), [audit and pending mail](docs/admin-storage.md) and [language selection](docs/localization.md).
-- [Configure Whistle](docs/operations.md#configure-whistle) and [troubleshoot delivery](docs/operations.md#delivery-and-cleanup) cover the five subscriptions, SMTP health and Redrive.
+- [Administration](docs/administration.md) covers roles, [client management](docs/client-administration.md), [audit inspection](docs/admin-storage.md) and [language selection](docs/localization.md).
+- [Configure Whistle](docs/operations.md#configure-whistle) and [troubleshoot delivery](docs/operations.md#delivery-and-cleanup) cover the four subscriptions, SMTP health and Redrive.
 - [Configure Flint](docs/configuration.md) lists the environment variables. Flint takes no arguments.
 - [Provision Flashlight](docs/flashlight.md) and [operate Flint](docs/operations.md) cover storage, account administration and recovery.
 - [Architecture](docs/architecture.md) and [Web development](web/README.md) describe the code and build.

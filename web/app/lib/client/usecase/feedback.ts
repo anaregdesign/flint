@@ -3,9 +3,14 @@ import type { Message } from "./localization";
 import { RequestError } from "../infrastructure/api/http";
 import { UnsupportedBrowser } from "../infrastructure/browser/passkeys";
 
-export type Feedback = { error?: Message; message?: Message };
+export type Feedback = { error?: Message; message?: Message; pending?: boolean };
+
+export function isPending(error: unknown) {
+  return error instanceof RequestError && error.status === 202;
+}
 
 export function failure(error: unknown, fallback: Message): Feedback {
+  if (isPending(error)) return { pending: true };
   if (error instanceof UnsupportedBrowser) {
     return { error: "Open this page over HTTPS in an up-to-date browser that supports passkeys." };
   }

@@ -123,6 +123,7 @@ input::placeholder { color: var(--secondary); opacity: 1; }
   padding: .9rem;
   font-size: .95rem;
 }
+.notice.pending { color: var(--ink); }
 .notice svg { margin-top: .14rem; }
 .warning { color: var(--danger); }
 .permissions { padding: 0; }

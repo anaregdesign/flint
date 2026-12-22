@@ -1,7 +1,8 @@
 namespace Flint.Carabiner
 
--- Raw strings and PEM files are classified at the Go boundary. Only Worker
--- loads the publisher and push credentials. The operator supplies the same name for every role.
+-- Raw strings and PEM files are classified at the Go boundary.
+-- Server publishes. Worker authenticates incoming Push requests.
+-- The operator supplies the same logical name for every role.
 structure Input where
   origin : Bool
   name : String
@@ -44,23 +45,35 @@ theorem rejectPhysical : validName "flashlight.flint" = false := by decide
 
 def storage (s : Input) := s.origin && validName s.name && s.document
 
-def worker (s : Input) :=
-  storage s && s.publisher && s.distinct && (s.ingress || s.lanes)
+def server (s : Input) := storage s && s.publisher && s.distinct
+
+def worker (s : Input) := storage s && (s.ingress || s.lanes)
 
 theorem storage_iff (s : Input) :
     storage s = true ↔ s.origin ∧ validName s.name ∧ s.document := by
   simp [storage, and_assoc]
 
+theorem server_iff (s : Input) : server s = true ↔
+    storage s ∧ s.publisher ∧ s.distinct := by
+  simp [server, and_assoc]
+
 theorem worker_iff (s : Input) : worker s = true ↔
-    storage s ∧ s.publisher ∧ s.distinct ∧ (s.ingress ∨ s.lanes) := by
-  simp [worker, and_assoc]
+    storage s ∧ (s.ingress ∨ s.lanes) := by
+  simp [worker]
 
 theorem shared_rejected (s : Input) (h : s.distinct = false) :
-    worker s = false := by simp [worker, h]
+    server s = false := by simp [server, h]
 
 theorem ingress_only_for_push (s : Input) (h : s.ingress = true) :
-    worker s = true ↔ storage s ∧ s.publisher ∧ s.distinct := by
-  simp [worker, h, and_assoc]
+    worker s = storage s := by simp [worker, h]
 
-theorem supported : worker ⟨true,"flint",true,true,true,false,true⟩ = true := by decide
+theorem worker_ignores_publisher (s : Input) (p d : Bool) :
+    worker { s with publisher := p, distinct := d } = worker s := rfl
+
+theorem server_ignores_push (s : Input) (i l : Bool) :
+    server { s with ingress := i, lanes := l } = server s := rfl
+
+theorem supported :
+    server ⟨true,"flint",true,true,true,false,false⟩ = true ∧
+    worker ⟨true,"flint",true,false,false,false,true⟩ = true := by decide
 end Flint.Carabiner

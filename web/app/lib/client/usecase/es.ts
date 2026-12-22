@@ -184,6 +184,7 @@ export const es = {
   "Open this page over HTTPS in an up-to-date browser that supports passkeys.": "Abre esta página por HTTPS en un navegador actualizado que admita llaves de acceso.",
   "The passkey prompt closed or timed out. Try again and choose a passkey for {service}.": "Se ha cerrado la ventana de la llave de acceso o se ha agotado el tiempo de espera. Inténtalo de nuevo y elige una llave de acceso para {service}.",
   "This device already has that passkey. Choose a different passkey provider.": "Este dispositivo ya tiene esa llave de acceso. Elige otro proveedor de llaves de acceso.",
+  "Request accepted. Please don’t submit it again. Check the result later.": "Solicitud recibida. No la vuelvas a enviar. Consulta el resultado más tarde.",
   "Too many attempts. Wait a few minutes and try again.": "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.",
   "This service is temporarily unavailable. Please try again later.": "El servicio no está disponible temporalmente. Inténtalo más tarde.",
   "Set up the first administrator": "Configurar el primer administrador",

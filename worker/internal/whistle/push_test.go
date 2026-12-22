@@ -3,13 +3,17 @@ package whistle
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/anaregdesign/flint/core/commandwire"
 	"github.com/anaregdesign/flint/core/identity"
+	"github.com/anaregdesign/flint/core/teststore"
 	"github.com/anaregdesign/flint/worker/internal/config"
 	pb "github.com/anaregdesign/whistle/pb/whistle/v1"
 	"google.golang.org/protobuf/proto"
@@ -17,157 +21,10 @@ import (
 
 func testConfig() config.Whistle {
 	cfg := config.Whistle{Namespace: "flint", Routes: make(map[string]string)}
-	for _, name := range []string{"mail.auth", "mail.notification", "events", "purge", "reconcile"} {
+	for _, name := range []string{"mail.auth", "mail.notification", "events", "purge"} {
 		cfg.Routes[name] = name + "-push"
 	}
 	return cfg
-}
-
-func client() *Client {
-	return &Client{codec: newCodec(make([]byte, 32), "https://issuer.example", "history-one"), config: testConfig()}
-}
-
-func job(kind string) identity.JobRef {
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	ref := identity.JobRef{Key: identity.Key(kind, "sensitive@example.com"), History: "history-one", DueAt: now.Add(-time.Minute)}
-	if kind == "mail" || kind == "event" {
-		ref.Deadline = now.Add(2 * time.Minute)
-	}
-	return ref
-}
-
-func TestImmutableReference(t *testing.T) {
-	c := client()
-	for kind, name := range map[string]string{"mail": "mail.notification", "event": "events", "purge": "purge", "termspurge": "purge"} {
-		t.Run(kind, func(t *testing.T) {
-			ref := job(kind)
-			ref.DueAt = ref.DueAt.Add(time.Nanosecond)
-			if !ref.Deadline.IsZero() {
-				ref.Deadline = ref.Deadline.Add(time.Nanosecond)
-			}
-			m, err := c.message(ref)
-			if err != nil || m.Topic != topic(name) || !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$`).MatchString(m.Id) || bytes.Contains(m.Data, []byte("@")) || bytes.Contains(m.Data, []byte(ref.History)) {
-				t.Fatalf("invalid publication: %v, %v", m, err)
-			}
-			fields := `{"key":"` + ref.Key + `","scope":"` + c.scope + `"`
-			if m.Type != "flint.job.v2" || string(m.Data) != fields+"}" {
-				t.Fatal("ordinary jobs must carry only key and scope")
-			}
-			copy, err := c.message(ref)
-			if err != nil || !proto.Equal(copy, m) {
-				t.Fatal("non-deterministic retry")
-			}
-			want := ref
-			want.DueAt = want.DueAt.Truncate(time.Millisecond).Add(time.Millisecond)
-			want.Deadline = want.Deadline.Truncate(time.Millisecond)
-			got, current, err := c.parseJob(m)
-			if got != want || !current || err != nil {
-				t.Fatalf("projection %+v %v %v, want %+v", got, current, err, want)
-			}
-			if kind == "mail" {
-				ref.AuthMail = true
-			} else {
-				ref.Step++
-			}
-			next, err := c.message(ref)
-			if err != nil || next.Id == m.Id {
-				t.Fatal("new class or step reused producer key")
-			}
-			if kind == "mail" {
-				if next.Topic != topic("mail.auth") || !bytes.Equal(m.Data, next.Data) {
-					t.Fatal("wrong mail route or mutable job data")
-				}
-				m.Topic = next.Topic
-				if _, _, err := c.parseJob(m); err == nil {
-					t.Fatal("changed topic without updating authenticated producer key")
-				}
-			} else {
-				if string(next.Data) != fields+`,"step":1}` {
-					t.Fatal("missing or malformed continuation step")
-				}
-				ref.AuthMail = true
-				if _, err := c.message(ref); err == nil {
-					t.Fatal("sent a non-mail job to mail.auth")
-				}
-			}
-		})
-	}
-	for _, mutate := range []func(*identity.JobRef){
-		func(r *identity.JobRef) { r.Key = "purge-secret" },
-		func(r *identity.JobRef) { r.Key = identity.Key("arbitrary", "key") },
-		func(r *identity.JobRef) { r.History = "other" },
-		func(r *identity.JobRef) { r.Step = 1 },
-		func(r *identity.JobRef) { r.DueAt = r.Deadline.Add(-time.Nanosecond) },
-		func(r *identity.JobRef) { r.Deadline = time.Time{} },
-		func(r *identity.JobRef) { r.Key = identity.Key("purge", "key") },
-	} {
-		ref := job("mail")
-		mutate(&ref)
-		if _, err := c.message(ref); err == nil {
-			t.Fatalf("invalid ref %+v", ref)
-		}
-	}
-}
-
-// Cover Flint.Push.boundary_examples at the production wire boundary.
-func TestPositiveDispatchWindow(t *testing.T) {
-	c := client()
-	for _, tc := range []struct {
-		dueNs, stopNs, firstMs, endMs int64
-	}{
-		{0, 1000000, 0, 0},
-		{0, 0, 0, 0},
-		{1, 2000000, 1, 2},
-		{1, 0, 1, 0},
-		{1, 1999999, 0, 0},
-		{1000000, 1000000, 0, 0},
-		{1000001, 3000001, 2, 3},
-		{-1, 2000000, 0, 0},
-	} {
-		ref := job("purge")
-		if tc.stopNs != 0 {
-			ref = job("mail")
-			ref.Deadline = time.Unix(0, tc.stopNs)
-		}
-		ref.DueAt = time.Unix(0, tc.dueNs)
-		m, err := c.message(ref)
-		if tc.firstMs == 0 {
-			if err != identity.ErrInvalid {
-				t.Fatalf("accepted empty or nonpositive dispatch %+v", tc)
-			}
-		} else if err != nil || m.NotBefore != tc.firstMs || m.ExpiresAt != tc.endMs {
-			t.Fatalf("window %+v: %v %v", tc, m, err)
-		}
-	}
-	ref := job("purge")
-	ref.Deadline = time.Unix(0, 1)
-	if _, err := c.message(ref); err != identity.ErrInvalid {
-		t.Fatal("rounded a real deadline to the no-expiry sentinel")
-	}
-}
-
-type fakeRunner struct {
-	jobs, scans int
-	fresh       int
-	ref         identity.JobRef
-	end         time.Time
-	more        bool
-	err         error
-}
-
-func (f *fakeRunner) RunJob(ctx context.Context, ref identity.JobRef, _ identity.Sender) error {
-	f.jobs++
-	f.ref = ref
-	f.end, _ = ctx.Deadline()
-	return f.err
-}
-func (f *fakeRunner) ReconcileSince(ctx context.Context, _ identity.Publisher, since time.Time) (bool, error) {
-	if !since.IsZero() {
-		f.fresh++
-	}
-	f.scans++
-	f.end, _ = ctx.Deadline()
-	return f.more, f.err
 }
 
 func request(t *testing.T, name string, d *pb.Delivery) *http.Request {
@@ -175,16 +32,18 @@ func request(t *testing.T, name string, d *pb.Delivery) *http.Request {
 	r := httptest.NewRequestWithContext(t.Context(), "POST", "/push/"+name, bytes.NewReader(wire(t, d)))
 	r.Header.Set("Authorization", "Bearer "+name+"-push")
 	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Whistle-Progress", "0")
 	return r
 }
 
-func serve(t *testing.T, h http.Handler, r *http.Request, want int) {
+func serve(t *testing.T, h http.Handler, r *http.Request, want int) http.Header {
 	t.Helper()
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != want || w.Body.Len() != 0 {
 		t.Fatalf("response %d, body %q, expected %d", w.Code, w.Body.String(), want)
 	}
+	return w.Header()
 }
 
 type forbiddenBody struct{}
@@ -193,13 +52,14 @@ func (forbiddenBody) Read([]byte) (int, error) { panic("read before authorizatio
 func (forbiddenBody) Close() error             { return nil }
 
 func TestPushAuthenticationBeforeRead(t *testing.T) {
-	c := client()
-	h := c.Handler(nil, nil)
+	h := testHandler(t, nil)
 	for _, test := range []struct {
 		want int
 		edit func(*http.Request)
 	}{
 		{404, func(r *http.Request) { r.URL.Path = "/push/unknown" }},
+		{404, func(r *http.Request) { r.URL.Path = "/push/reconcile" }},
+		{404, func(r *http.Request) { r.URL.ForceQuery = true }},
 		{404, func(r *http.Request) { r.URL.RawPath = "/push/%6dail.notification" }},
 		{404, func(r *http.Request) { r.URL.RawQuery = "token=secret" }},
 		{405, func(r *http.Request) { r.Method = "GET" }},
@@ -219,48 +79,87 @@ func TestPushAuthenticationBeforeRead(t *testing.T) {
 	}
 }
 
-func TestPushOutcomeAndDeadline(t *testing.T) {
-	c := client()
-	ref := job("mail")
-	m, err := c.message(ref)
+const issuer = "https://issuer.example"
+const history = "history-one"
+
+func testHandler(t *testing.T, f runner) http.Handler {
+	t.Helper()
+	h, err := New(testConfig(), make([]byte, 32), issuer, history, f, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := envelope(m)
-	ref.PublicationID, ref.DeliveryID = d.PublicationId, d.DeliveryId
-	ref.Cycle, ref.Attempt = d.Cycle, d.Attempt
-	f := &fakeRunner{}
-	h := c.Handler(f, nil)
-	serve(t, h, request(t, "mail.notification", d), 204)
-	if f.jobs != 1 || f.ref != ref || !f.end.Equal(time.UnixMilli(d.PushDeadline).Add(-250*time.Millisecond)) {
+	return h
+}
+
+func message(t *testing.T, c identity.Command) *pb.Message {
+	t.Helper()
+	codec, err := commandwire.New(make([]byte, 32), issuer, history, "flint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := codec.Seal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &pb.Message{Topic: "flint." + c.Route(), Id: c.ID, Data: body, Type: "flint.command.v1", Source: "flint", ContentType: "application/octet-stream"}
+}
+
+func eventMessage(t *testing.T) *pb.Message {
+	t.Helper()
+	return message(t, identity.Command{Issuer: issuer, History: history, ID: identity.Key("operation", "one")})
+}
+
+type fakeRunner struct {
+	jobs       int
+	command    identity.Command
+	delivery   identity.CommandDelivery
+	end        time.Time
+	checkpoint uint64
+	complete   bool
+	err        error
+}
+
+func (f *fakeRunner) RunCommand(ctx context.Context, c identity.Command, d identity.CommandDelivery, _ identity.Sender) (uint64, bool, error) {
+	f.jobs++
+	f.command, f.delivery = c, d
+	f.end, _ = ctx.Deadline()
+	return f.checkpoint, f.complete, f.err
+}
+
+func TestPushOutcomeAndDeadline(t *testing.T) {
+	d := envelope(eventMessage(t))
+	f := &fakeRunner{complete: true}
+	h := testHandler(t, f)
+	serve(t, h, request(t, "events", d), 204)
+	if f.jobs != 1 || f.command.ID != d.Message.Id || f.delivery.PublicationID != d.PublicationId || f.delivery.DeliveryID != d.DeliveryId || f.delivery.Attempt != d.Attempt || !f.end.Equal(time.UnixMilli(d.PushDeadline).Add(-250*time.Millisecond)) {
 		t.Fatalf("job %+v", f)
 	}
 	redrive(d)
 	d.DeliveryId = "redrive-delivery"
-	ref.DeliveryID = d.DeliveryId
-	ref.Cycle, ref.Attempt = d.Cycle, d.Attempt
 	parent := time.Now().Add(6 * time.Second)
 	ctx, cancel := context.WithDeadline(t.Context(), parent)
 	defer cancel()
-	serve(t, h, request(t, "mail.notification", d).WithContext(ctx), 204)
-	if f.jobs != 2 || f.ref != ref || !f.end.Equal(parent.Add(-250*time.Millisecond)) {
+	serve(t, h, request(t, "events", d).WithContext(ctx), 204)
+	if f.jobs != 2 || f.delivery.DeliveryID != d.DeliveryId || f.delivery.Cycle != d.Cycle || f.delivery.Attempt != d.Attempt || !f.end.Equal(parent.Add(-250*time.Millisecond)) {
 		t.Fatal("redrive or parent deadline")
 	}
 	cancel()
-	serve(t, h, request(t, "mail.notification", d).WithContext(ctx), 503)
+	serve(t, h, request(t, "events", d).WithContext(ctx), 503)
+	d.PushDeadline = time.Now().Add(-time.Second).UnixMilli()
+	serve(t, h, request(t, "events", d), 503)
 	if f.jobs != 2 {
-		t.Fatal("canceled request reached storage")
+		t.Fatal("cancelled or expired request reached storage")
 	}
+	d.PushDeadline = d.Deadline
 	f.err = identity.ErrInvalid
-	serve(t, h, request(t, "mail.notification", d), 400)
+	serve(t, h, request(t, "events", d), 400)
 	for _, failure := range []error{identity.ErrUnknown, identity.ErrUnavailable, identity.ErrConflict} {
 		f.err = failure
-		serve(t, h, request(t, "mail.notification", d), 503)
+		serve(t, h, request(t, "events", d), 503)
 	}
 	f.err = nil
-	c.config.TrustedIngress = true
-	d.PushDeadline = d.Deadline
-	r := request(t, "mail.notification", d)
+	h.(*handler).config.TrustedIngress = true
+	r := request(t, "events", d)
 	r.Header.Del("Authorization")
 	before := time.Now()
 	serve(t, h, r, 204)
@@ -269,68 +168,167 @@ func TestPushOutcomeAndDeadline(t *testing.T) {
 	}
 }
 
-func TestAuthMailRoute(t *testing.T) {
-	c := client()
+func TestPushContinue(t *testing.T) {
+	d := envelope(eventMessage(t))
+	d.Attempt = 33
 	f := &fakeRunner{}
-	h := c.Handler(f, nil)
-	ref := job("mail")
-	ref.AuthMail = true
-	m, err := c.message(ref)
-	if err != nil {
-		t.Fatal(err)
+	h := testHandler(t, f)
+	for _, invalid := range [][]string{nil, {""}, {"01"}, {"-1"}, {"0", "0"}, {"18446744073709551616"}} {
+		r := request(t, "events", d)
+		r.Header["Whistle-Progress"] = invalid
+		serve(t, h, r, 400)
 	}
-	d := envelope(m)
-	ref.PublicationID, ref.DeliveryID = d.PublicationId, d.DeliveryId
-	ref.Cycle, ref.Attempt = d.Cycle, d.Attempt
-	serve(t, h, request(t, "mail.auth", d), 204)
-	serve(t, h, request(t, "mail.notification", d), 400)
-	d.Message.Topic, d.Subscription = topic("mail.notification"), subscription("mail.notification")
-	serve(t, h, request(t, "mail.notification", d), 400)
-	if f.jobs != 1 || f.ref != ref {
-		t.Fatalf("wrong mail delivery: %+v", f)
+	if f.jobs != 0 {
+		t.Fatal("missing or malformed checkpoint reached worker")
 	}
-}
-
-func TestPushRejectsForgedJobsAndSkipsOldHistory(t *testing.T) {
-	c := client()
-	h := c.Handler(nil, nil)
-	ref := job("mail")
-	m, _ := c.message(ref)
-	serve(t, h, request(t, "events", envelope(m)), 400)
-	serve(t, h, request(t, "mail.notification", &pb.Delivery{}), 400)
-	for _, edit := range []func(*pb.Delivery){
-		func(d *pb.Delivery) { d.Subscription = "flint.purge.worker" },
-		func(d *pb.Delivery) { d.Message.Id = "unknown" },
-		func(d *pb.Delivery) { d.Message.Type = "flint.job.v1" },
-		func(d *pb.Delivery) { d.Message.NotBefore-- },
-		func(d *pb.Delivery) { d.Message.ExpiresAt++ },
-		func(d *pb.Delivery) { d.Message.ContentType = "text/plain" },
-		func(d *pb.Delivery) {
-			d.Message.Data = bytes.ReplaceAll(d.Message.Data, []byte(ref.Key), []byte(identity.Key("mail", "other")))
-		},
-		func(d *pb.Delivery) { d.Message.Data = append(d.Message.Data, ' ') },
-		func(d *pb.Delivery) {
-			d.Message.Data = bytes.ReplaceAll(d.Message.Data, []byte(c.scope), []byte(identity.Digest(nil)))
-		},
+	for _, tc := range []struct {
+		checkpoint uint64
+		complete   bool
+		err        error
+		want       int
+		header     string
+	}{
+		{32, false, nil, 503, ""},
+		{31, true, nil, 503, ""},
+		{33, false, identity.ErrUnknown, 503, ""},
+		{33, false, nil, 409, "33"},
+		{32, true, nil, 204, ""},
+		{33, true, nil, 204, ""},
 	} {
-		d := envelope(proto.CloneOf(m))
-		edit(d)
-		serve(t, h, request(t, "mail.notification", d), 400)
+		r := request(t, "events", d)
+		r.Header.Set("Whistle-Progress", "32")
+		f.checkpoint, f.complete, f.err = tc.checkpoint, tc.complete, tc.err
+		headers := serve(t, h, r, tc.want)
+		if f.delivery.Progress != 32 || f.delivery.Attempt != 33 || headers.Get("Whistle-Continue") != tc.header || len(headers.Values("Whistle-Continue")) > 1 {
+			t.Fatalf("bad response for %+v", tc)
+		}
 	}
-	d := envelope(m)
-	d.PushDeadline = time.Now().Add(-time.Second).UnixMilli()
-	serve(t, h, request(t, "mail.notification", d), 503)
-	ref.DueAt = time.Now().Add(5 * time.Second)
-	early, _ := c.message(ref)
-	serve(t, h, request(t, "mail.notification", envelope(early)), 503)
-	restored := newCodec(c.key, "https://issuer.example", "history-two")
-	c.codec = restored
-	serve(t, h, request(t, "mail.notification", envelope(m)), 204)
 }
 
 func TestNamespacePrecedesDelivery(t *testing.T) {
-	c := client()
-	d := envelope(&pb.Message{Topic: "flint.mail.notification", Id: "rejected", Data: []byte("{}")})
+	d := envelope(eventMessage(t))
 	d.Namespace = "preview"
-	serve(t, c.Handler(nil, nil), request(t, "mail.notification", d), 400)
+	serve(t, testHandler(t, nil), request(t, "events", d), 400)
+}
+
+func TestPushRejectsForgedCommands(t *testing.T) {
+	h := testHandler(t, nil)
+	m := eventMessage(t)
+	serve(t, h, request(t, "mail.auth", envelope(m)), 400)
+	serve(t, h, request(t, "events", &pb.Delivery{}), 400)
+	for _, edit := range []func(*pb.Delivery){
+		func(d *pb.Delivery) { d.Subscription = "flint.purge.worker" },
+		func(d *pb.Delivery) { d.Message.Id = "unknown" },
+		func(d *pb.Delivery) { d.Message.Type = "flint.job.v2" },
+		func(d *pb.Delivery) { d.Message.Type = "whistle.tick.v1" },
+		func(d *pb.Delivery) { d.Message.Source = "whistle" },
+		func(d *pb.Delivery) { d.Message.NotBefore = 1 },
+		func(d *pb.Delivery) { d.Message.ExpiresAt = d.Deadline + 1 },
+		func(d *pb.Delivery) { d.Message.ContentType = "text/plain" },
+		func(d *pb.Delivery) { d.Message.CorrelationId = "unbound" },
+		func(d *pb.Delivery) { d.Message.Attributes = map[string]string{"unbound": "x"} },
+		func(d *pb.Delivery) { d.Message.Data[0]++ },
+		func(d *pb.Delivery) { d.Message.Data = append(d.Message.Data, ' ') },
+	} {
+		d := envelope(proto.CloneOf(m))
+		edit(d)
+		serve(t, h, request(t, "events", d), 400)
+	}
+	// Matching outer route metadata cannot override the sealed channel.
+	d := envelope(proto.CloneOf(m))
+	d.Subscription, d.Message.Topic = "flint.mail.auth.worker", "flint.mail.auth"
+	serve(t, h, request(t, "mail.auth", d), 400)
+	for _, scope := range [][3]string{{issuer, "other", "flint"}, {issuer, history, "preview"}, {"https://other.example", history, "flint"}} {
+		cfg := testConfig()
+		cfg.Namespace = scope[2]
+		other, err := New(cfg, make([]byte, 32), scope[0], scope[1], nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := envelope(m)
+		d.Namespace = scope[2]
+		serve(t, other, request(t, "events", d), 400)
+	}
+}
+
+type publication struct {
+	c      identity.Command
+	routes map[string]identity.EventRoute
+	sent   map[string]bool
+}
+
+func (p *publication) PublishCommand(_ context.Context, c identity.Command) (string, error) {
+	p.c = c
+	return "", identity.ErrUnknown // broker accepted but the producer lost its reply
+}
+func (p *publication) EventRoutes(*identity.Tx) (map[string]identity.EventRoute, error) {
+	return p.routes, nil
+}
+func (p *publication) Deliver(_ context.Context, n identity.Notice, uri string) error {
+	id, _ := n.Recipient()
+	if want := p.routes[id].EventsURI; want == "" || uri != want || p.sent[id] {
+		return identity.ErrInvalid
+	}
+	p.sent[id] = true
+	return nil
+}
+
+// Exercise the real Tx, encrypted command codec, SDK Push decoder, operation
+// store and effect claims. Start a fresh Worker on every HTTP request.
+func TestPushAcrossColdStarts(t *testing.T) {
+	db := teststore.New()
+	p := &publication{routes: map[string]identity.EventRoute{}, sent: map[string]bool{}}
+	replica := func() *identity.Service {
+		return &identity.Service{Store: db, Issuer: issuer, History: history, Now: time.Now, CommandMode: true, Events: p,
+			ReceiptTTL: time.Hour, NotificationTTL: time.Hour, ClientIDsTx: func(*identity.Tx) ([]string, error) { return nil, nil }}
+	}
+	s := replica()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(s.BeginBootstrap(ctx, ""))
+	must(s.InitAdminCount(ctx))
+	must(s.ReconcileJobs(ctx))
+	must(s.FinishBootstrap(ctx))
+	tx := s.Begin(ctx)
+	for i := range 34 {
+		id := fmt.Sprintf("client-%02d", i)
+		uri := "https://app.example/" + id
+		p.routes[id] = identity.EventRoute{EventsURI: uri}
+		must(tx.Subscribe("account", id, "subject", uri, ""))
+	}
+	must(tx.Commit())
+	s.Commands = p
+	req, _ := s.WithRequest(ctx, "admin", "suspend")
+	tx = s.Begin(req)
+	must(tx.AccountEvent("account", "account.suspended"))
+	if err := tx.Commit(); !errors.Is(err, identity.ErrUnknown) {
+		t.Fatal("ambiguous publication", err)
+	}
+	msg := message(t, p.c)
+	send := func(attempt uint32, progress, want int) http.Header {
+		t.Helper()
+		worker := replica()
+		must(worker.OpenReplica(ctx))
+		d := envelope(msg)
+		d.Attempt, d.DeliveryId = attempt, fmt.Sprint(attempt)
+		r := request(t, "events", d)
+		r.Header.Set("Whistle-Progress", strconv.Itoa(progress))
+		return serve(t, testHandler(t, worker), r, want)
+	}
+	for i := 1; i <= 33; i++ {
+		if send(uint32(i), i-1, 409).Get("Whistle-Continue") != strconv.Itoa(i) || len(p.sent) != i {
+			t.Fatalf("checkpoint %d", i)
+		}
+	}
+	send(34, 33, 204)
+	send(35, 33, 204) // response loss
+	send(36, 35, 503) // progress cannot be rolled back
+	if len(p.sent) != 34 {
+		t.Fatalf("confirmed %d deliveries", len(p.sent))
+	}
 }

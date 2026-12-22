@@ -38,7 +38,6 @@ policy, topics = [], []
 # Each source and its private redrive topic have the same partition count.
 # Each partition processes one head at a time, including its retry delay.
 for lane, partitions, attempts, first, maximum in (
-    ("reconcile", 1, 5, "1s", "8s"),
     ("mail.auth", 4, 6, "1s", "15s"),
     ("mail.notification", 2, 8, "2s", "60s"),
     ("events", int(os.getenv("FLINT_SCALE_PARTITIONS", "2")), 10, "5s", "5m"),
@@ -54,13 +53,10 @@ for lane, partitions, attempts, first, maximum in (
                 token_file=credential("credentials", lane+".push"))
     operator = dict(name="ops", client_uri="spiffe://flint.test/operator")
     subscription = dict(name=group, redrive_topic=retry, push=push, operators=[operator],
-                        max_in_flight=partitions, retry=dict(max_attempts=attempts, initial_backoff=first,
+                        max_in_flight=partitions, max_continuations=65535, retry=dict(max_attempts=attempts, initial_backoff=first,
                                                           max_backoff=maximum, multiplier=2, jitter=True))
     topic = dict(name=source, publish_client_uri="spiffe://flint.test/publisher",
                  subscriptions=[subscription])
-    if lane == "reconcile":
-        topic["tick_interval"] = "30s"
-        topic["tick_on_assignment"] = True
     topics.append(topic)
 
 scopes = [dict(name=namespace, topics=topics)]

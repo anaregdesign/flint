@@ -34,9 +34,9 @@ if [[ "$host" != unix://* ]]; then
     exit 1
 fi
 
-# Multi-platform indexes for Carabiner v0.5.0, Flashlight v0.20.0 and Hitch Store v0.23.1.
-flashlight=${FLINT_TEST_INIT_IMAGE:-ghcr.io/anaregdesign/flashlight@sha256:ae46ae8c98de37d34865c0a14ddfc3a6345e8ce902dedfe305d6647116ff91e3}
-export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:25b35e2f8f87033cb144d50158acf9706fc35d72bf521f9b8e66187646622898}
+# Multi-platform indexes for Carabiner v0.6.0, Flashlight v0.21.0 and Hitch Store v0.23.1.
+flashlight=${FLINT_TEST_INIT_IMAGE:-ghcr.io/anaregdesign/flashlight@sha256:39e7060a9c8f481cc876f01139e58da556525b1c9554897ef7ff9f628c014959}
+export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:edc709a9e1a45c82822650dfe19916552dcc7c0b47a94ea6beebeb138d69898e}
 store=ghcr.io/anaregdesign/hitch-store@sha256:0d3f2a8920b3e4d1c63bfec1a3bd72142f0368c76413bdcb5024010b125d0328
 seeds=1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
 name="flint-test-$(openssl rand -hex 8)"
@@ -188,7 +188,7 @@ for attempt in {1..15}; do
 done
 for target in "${provision[@]}"; do
     "${namespace[@]}" --rm --entrypoint /usr/local/bin/flashlight-init \
-        --env FLASHLIGHT_NAMESPACE="$target" \
+        --env 'FLASHLIGHT_TTL_COLLECTIONS=["flint"]' --env FLASHLIGHT_NAMESPACE="$target" \
         --env 'FLASHLIGHT_INDEXES=[
           {"collection":"flint","name":"by_expiry","fields":[{"path":["expiry_ms"],"type":"int64"}]},
           {"collection":"flint","name":"by_audit_expiry","fields":[{"path":["audit_order"],"type":"int64"}]}
@@ -251,7 +251,7 @@ if [[ $# -gt 0 ]]; then
 else
     if [[ -n ${FLINT_TEST_OTHER_NAMESPACE:-} ]]; then
         publication() {
-            FLINT_TEST_PUBLICATION_PHASE="$1" go -C "$repo/worker" test -mod=readonly -race -count=1 \
+            FLINT_TEST_PUBLICATION_PHASE="$1" go -C "$repo/server" test -mod=readonly -race -count=1 \
                 -timeout=1m -v -run '^TestNamespacePublication$' ./internal/whistle
         }
         publication publish

@@ -15,7 +15,6 @@ import (
 	"github.com/anaregdesign/flint/core/flashlightstore"
 	"github.com/anaregdesign/flint/core/identity"
 	"github.com/anaregdesign/flint/core/oidc"
-	"github.com/anaregdesign/flint/core/wake"
 	"github.com/anaregdesign/flint/worker/internal/config"
 	"github.com/anaregdesign/flint/worker/internal/events"
 	"github.com/anaregdesign/flint/worker/internal/mail"
@@ -54,7 +53,7 @@ func run() error {
 		return errors.New("cannot open encrypted store")
 	}
 	s := &identity.Service{
-		Store: sealed, Issuer: c.Issuer, History: c.History, Now: time.Now,
+		CommandMode: true, Store: sealed, Issuer: c.Issuer, History: c.History, Now: time.Now,
 		DefaultDisplayName: c.RPName, DefaultSMTP: sender.Defaults(),
 		IDTokenTTL: c.IDTokenTTL, InvitationOnly: c.InvitationOnly,
 		ReceiptTTL: c.ReceiptTTL, NotificationTTL: c.NotificationTTL,
@@ -68,19 +67,14 @@ func run() error {
 	}
 	cancel()
 	s.Events = events.New(s, protocol)
-	broker, err := whistle.New(worker.Whistle, c.DataKey, c.Issuer, c.History)
+	push, err := whistle.New(worker.Whistle, c.DataKey, c.Issuer, c.History, s, sender)
 	if err != nil {
 		return err
 	}
-	defer broker.Close()
-	signal := wake.New()
-	runner := &reconciler{Service: s, signal: signal, gate: make(chan struct{}, 1)}
-	stopWake := runner.start(ctx, broker)
-	defer stopWake()
-	h := routes(broker.Handler(runner, sender), func(ctx context.Context) bool {
+	h := routes(push, func(ctx context.Context) bool {
 		return s.Ready(ctx) == nil && protocol.Ready(ctx) == nil
 	})
-	server := &http.Server{Addr: worker.Listen, Handler: wakeHandler(h, worker.WakeToken, signal), TLSConfig: worker.TLS, ReadHeaderTimeout: 5 * time.Second,
+	server := &http.Server{Addr: worker.Listen, Handler: h, TLSConfig: worker.TLS, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 22 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 32 << 10}
 	done := make(chan error, 1)
 	go func() {

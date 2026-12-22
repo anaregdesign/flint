@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export GOWORK=off
-for spec in whistle/sdks/go@v0.10.0 whistle/pb@v0.6.0 flashlight/sdks/go@v0.16.0 flashlight/pb@v0.11.0; do
+for spec in whistle/sdks/go@v0.11.0 whistle/pb@v0.7.0 flashlight/sdks/go@v0.17.0 flashlight/pb@v0.12.0; do
     module="github.com/anaregdesign/${spec%@*}"
     test "$(go list -mod=readonly -m -f '{{if .Replace}}replaced{{else}}{{.Version}}{{end}}' "$module")" = "${spec#*@}"
 done
@@ -14,7 +14,7 @@ if grep -Eq '^github.com/anaregdesign/((flashlight|whistle)/(server|sdks/go/dire
 fi
 out=$(mktemp)
 trap 'rm "$out"' EXIT
-go test -mod=readonly -count=1 -v -run '^Test(NamespacePrecedesDelivery|DecodePush|PublishLookup|RejectUnknownPublication|PushAfterAdmissionConflict)$' ./internal/whistle | tee "$out"
-for name in TestNamespacePrecedesDelivery TestDecodePush TestPublishLookup TestRejectUnknownPublication TestPushAfterAdmissionConflict; do
+go test -mod=readonly -count=1 -v -run '^Test(NamespacePrecedesDelivery|DecodePush|PushAuthenticationBeforeRead|PushOutcomeAndDeadline|PushContinue|PushRejectsForgedCommands)$' ./internal/whistle | tee "$out"
+for name in TestNamespacePrecedesDelivery TestDecodePush TestPushAuthenticationBeforeRead TestPushOutcomeAndDeadline TestPushContinue TestPushRejectsForgedCommands; do
     grep -q "^--- PASS: $name " "$out"
 done

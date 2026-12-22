@@ -2,7 +2,7 @@
 
 Flint uses one repository, three peer Go modules, one browser application and separate Server and Worker images. A deployment can run multiple replicas behind one issuer URL. Each Server replica serves the same UI and protocol endpoints and shares durable and short-lived state through Flashlight.
 
-[Issue #58](https://github.com/anaregdesign/flint/issues/58) records the split into independently deployed services. [Issue #67](https://github.com/anaregdesign/flint/issues/67) assigns delivery scheduling and retry policy to Whistle.
+[Issue #58](https://github.com/anaregdesign/flint/issues/58) records the split into independently deployed services. [Issue #67](https://github.com/anaregdesign/flint/issues/67) assigns delivery scheduling and retry policy to Whistle. [Issue #82](https://github.com/anaregdesign/flint/issues/82) moves command admission to the Server and all asynchronous execution to the Worker.
 
 ## Layout
 
@@ -12,13 +12,13 @@ flint/
 │   └── workflows/{ci,verify,publish-image}.yml
 ├── core/
 │   ├── go.mod
-│   ├── identity/ flashlightstore/ config/ teststore/
+│   ├── identity/ commandwire/ flashlightstore/ config/ teststore/
 │   ├── oidc/ webauthn/ outbound/ smtptls/
 │   └── client/ examples/relyingparty/
 ├── server/
 │   ├── go.mod
 │   ├── cmd/{flint,flint-init,flint-checkpoint}/
-│   ├── internal/{config,externaloidc,httpserver,metrics}/
+│   ├── internal/{config,externaloidc,httpserver,metrics,whistle}/
 │   └── integration/
 ├── worker/
 │   ├── go.mod
@@ -61,13 +61,16 @@ The service follows [Flashlight](https://github.com/anaregdesign/flashlight)'s d
 
 ## Module and process boundaries
 
-Server and Worker each import Core. The Server commits each business change and its encrypted job together in Flashlight. The Worker processes authenticated Whistle Push requests, sends email and RP notifications, and advances deletion work. Run the initializer offline before starting the replicas. Run CI in each module. The Go RP client is published from `core/client`.
+Server and Worker each import Core. Run the initializer offline before starting the replicas. Neither serving role owns durable state, scans for work or needs to stay alive after a request. Run CI in each module. The Go RP client is published from `core/client`.
 
 ### Delivery
 
-1. A [coalesced wake](wake.md) after a confirmed Outbox write, Worker startup or a Whistle assignment tick on `flint.reconcile` prompts discovery. A periodic tick repairs missed opportunities. Each [job doubles as an outbox record](worker.md#job-and-outbox). The Worker publishes an opaque reference bound to the issuer history, job, step, route and original time bounds. After an ambiguous Publish it looks up the same producer ID before any further submission. An accepted step has one publication.
-2. Whistle schedules attempts on [separate subscriptions](operations.md#configure-whistle) for mail with authentication links, other mail, RP events and purge work. Each Push requires a fresh check of the durable job and its current authority. For SMTP or RP I/O the Worker first commits an execution claim bound to the exact attempt. Only a later authenticated Push can replace an expired claim. A temporary failure preserves the original publication and deadline. A redrive cannot restore expired authority.
-3. Whistle retains attempt history and dead letters. Operations such as pause and Redrive require a separate Whistle operator credential outside Flint. The Server exposes [read-only pending mail](admin-storage.md#mail-inspection) and the latest SMTP observation to administrators. No issuer request depends on a live broker connection.
+1. The Server selects a single write destination per request. A synchronous change commits in Flashlight. An [asynchronous operation](commands.md) uses Flashlight only for reads and checks. The Server publishes one sealed `flint.command.v1` message directly to Whistle with the guarded changes, policy charges, deadlines and required effects. This rule also covers middleware, session activity and audit writes.
+2. Whistle durably accepts the message and sends authenticated HTTP Push on one of [four subscriptions](operations.md#configure-whistle). The Worker validates the route, issuer, history, operation and publication. It checks the current versions and deadlines, then commits the business change, any charges and the operation result together in Flashlight. Redelivery resumes from that result. A suspension takes effect at application, which may follow HTTP 202.
+3. The Worker claims each external call, rechecks the destination and records success. Each cleanup page advances its cursor atomically with the deletions. A Push can confirm one delivery or page. With work remaining, durable progress permits HTTP 409 with `Whistle-Continue`. Only durable completion permits HTTP 204. Whistle retains the same publication for further attempts and Redrive. A crash after SMTP acceptance can duplicate mail.
+4. Flashlight reclaims eligible expired records using [document TTL](operations.md#configure-carabiner). Flint still checks exact logical deadlines. Operation results and open obligations remain durable. Whistle governs scheduling, delivery history and dead letters. Neither product calls the other. Searchlight is independent, and Carabiner hosts the products without an application-level workflow.
+
+Both services can [scale to zero](operations.md#scale-to-zero) between requests. Only Whistle needs the Worker URL. There is no Server-to-Worker call, periodic Push or startup delivery scan. The Server can briefly read the matching operation result inside the original request, for example before releasing a session. It starts no background task.
 
 ## Go server
 
@@ -76,14 +79,16 @@ Server and Worker each import Core. The Server commits each business change and 
 | Package across the three modules | Responsibility |
 | --- | --- |
 | `config` | Read the environment, validate values and reject arguments without logging input. |
-| `identity` | Own account and credential rules, profiles, subject reservations, sessions, withdrawal, recovery, enrollment grants, issuer settings, outbox state and execution claims. Keep HTTP and SDK types outside this package. |
+| `identity` | Own account and credential rules, profiles, subject reservations, sessions, withdrawal, recovery, enrollment grants, issuer settings, command decisions, operation results and execution claims. Keep HTTP and SDK types outside this package. |
 | `oidc` | Manage operator and account-owned clients, credentials and consent. Validate protocol requests, implement Discovery, authorization, token exchange, UserInfo, JWT signing and JWKS publication. Delegate identity decisions to `identity`. |
 | `externaloidc` | Discover the configured provider, exchange a code and verify fresh external credentials for an explicit binding. |
 | `webauthn` | Validate registration and assertion evidence for passkeys. |
 | `flashlightstore` | Implement identity persistence through the Flashlight Go SDK. Own document encodings, guarded operations and storage error mapping. |
 | `outbound` | Check resolved destinations for configured SMTP and event destinations. |
 | `smtptls` | Validate uploaded SMTP CA bundles and client identities at save time and before delivery. |
-| `whistle` | Authenticate and validate Push requests. Publish opaque references and reconcile uncertain admissions with LookupPublish through the Whistle Remote SDK v0.10.0. Use its Push decoder after authenticating the route. |
+| `commandwire` | Seal and authenticate command bytes bound to issuer, history, Namespace, route and operation. |
+| `server/internal/whistle` | Publish to the Whistle Remote SDK and use LookupPublish to resolve ambiguous responses within the request. |
+| `worker/internal/whistle` | Authenticate Push, validate the delivery and progress, run the command and answer with ACK, Continue or failure. |
 | `events` | Deliver signed lifecycle events and back-channel logout to approved RP endpoints. |
 | `mail` | Render mail in the queued language and use the verified TLS mode, trust roots, optional client certificate and SMTP AUTH settings selected for the current execution claim. |
 | `httpserver` | Route protocol endpoints and UI requests, enforce browser and operator boundaries, authorize administrator transactions, select language, serve assets and handle readiness. |
@@ -95,7 +100,7 @@ The [identity transaction](../core/identity/store.go) assembles guards, writes a
 
 Operations such as `ActivateAccount`, `RecoverAccount`, `AllocateSubject`, `RedeemAuthorizationCode` and `DeleteAccount` express complete decisions. For example, redemption must check the live grant, client and account and commit consumption, the spent record, token and receipt together. Map the guards and effects of each atomic change to one Flashlight `Apply`. On a definite conflict, re-read and revalidate. Reconcile an unknown outcome using the receipt before deciding how to proceed. Never blindly retry.
 
-Resolve the Namespace name in `config` and bind one `sdk.Namespace` in `flashlightstore` at startup. All reads, index probes, pages and guarded batches use this handle. The collection name is independent of Namespace selection. Keep SDK imports in `flashlightstore`. Use the [same Carabiner origin](carabiner.md) for both Remote SDKs. Use separate outbound mTLS identities for the Document and Whistle APIs. Only Flashlight accesses the issuer’s Hitch Keyspace. Whistle uses its own Keyspace on the same local cluster. Keep Hitch and Tarp out of Flint's module graph. The [persistence contract](external-specification.md#flashlight-persistence-contract) specifies the backend versions, isolation, capacity checks and recovery requirements.
+Resolve the Namespace name in `config` and bind one `sdk.Namespace` in `flashlightstore` at startup. All reads, index probes, pages and guarded batches use this handle. The collection name is independent of Namespace selection. Keep Flashlight SDK imports in `flashlightstore`. Use the [same Carabiner origin](carabiner.md) for both Remote SDKs. Use separate outbound mTLS identities for the Document and Whistle APIs. Only Flashlight accesses the issuer’s Hitch Keyspace. Whistle uses its own Keyspace on the same local cluster. Keep Hitch and Tarp out of Flint's module graph. The [persistence contract](external-specification.md#flashlight-persistence-contract) specifies the backend versions, isolation, capacity checks and recovery requirements.
 
 The adapter uses the SDK's Go type aliases for `MapValue`, `Value`, `Range`, `Scalar`, their `oneof` variants and `CommitOutcomeUnknown`. These names refer to the original generated types, so the adapter passes them directly to the SDK. It still uses the Go Protobuf runtime for timestamp validation and encoded size checks.
 
@@ -151,7 +156,7 @@ The configured issuer, Discovery `issuer` and ID token `iss` must match exactly.
 | `Exchange` | Test grant binding, single use, replay and uncertain outcomes across `identity`, `oidc` and `flashlightstore`. |
 | `Flow` | Run cross-replica scenarios against a real Flashlight backend under `server/integration`. Drive browser flows with Playwright in `web/e2e`. |
 | `Administration`, `AdminStorage` | Exercise first activation, concurrent administrator changes, session invalidation, encrypted pagination, audit and read-only mail visibility in `identity` and `httpserver`. |
-| `Wake`, `Outbox`, `Jobs`, `Push`, `Replicas` | Check admission after an uncertain response, attempt claims, deadline checks, route binding and recovery in `identity` and `whistle`. Exercise delivery with the [Compose smoke test](../scripts/compose-smoke.sh). |
+| `Command`, `CommandAdmission` | Check admission after an uncertain response, attempt claims, deadline checks, route binding and recovery in `identity` and `whistle`. Exercise delivery with the [Compose smoke test](../scripts/compose-smoke.sh). |
 | `ClientAdmin`, `Developer` | Check live registration, immutable application ownership, one-time secrets and revocation in `oidc` and across replicas. |
 | `Localization` | Check negotiation in `httpserver`, queue retention in `identity`, MIME messages in `mail` and browser switching in Playwright. |
 | `Terms` | Check concurrent publication and reset in `identity`, public and administrator responses in `httpserver`, and translation fallback in Playwright. |

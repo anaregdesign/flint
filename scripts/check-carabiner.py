@@ -6,7 +6,7 @@ import unicodedata
 
 DOC = Path(__file__).resolve().parents[1] / "docs/carabiner.md"
 # Product, protocol and role names retain their exact spelling.
-NAMES = set("CA Carabiner Document Flashlight Flint HTTPS Hitch Lean Namespace Namespaces Push SAN SDKs TLS URI URL Whistle Worker".split())
+NAMES = set("CA Carabiner Document Flashlight Flint HTTPS Hitch Lean Namespace Namespaces Push SAN SDKs Server TLS URI URL Whistle Worker".split())
 # Ordinary English and inflections in this contract. Links and IDs are
 # classified separately. New vocabulary requires a review with the prose.
 PROSE = set("""
@@ -15,10 +15,10 @@ Meaning One Register Reject Reopen Require Restarting Scope Term The Use Verify 
 account after an and another any application at authenticated authenticates authorized
 bearer binds both by callers certificate changes client clients committed configuration
 configured contract credential credentials data  dedicated distinct durable
-each exclusive existing file five for generation governs grants have host incoming independent
+each exclusive existing file four for generation governs grants have host incoming independent
 ingress issuer its job jobs later lists look malformed missing model must names name
 on one only optional or origin origins other outgoing own pending per port preserve private product
-publish receipts reference rejected replaces replica requests restart role route same scheme
+publish receipts reference rejected replaces replica requests requires restart role roles route same scheme
 separate setting settings share shared storage successful that the through to topics two unless
 up uses valid verified verify with work
 """.split())

@@ -23,3 +23,8 @@ def main : IO Unit := do
       let k := if name == "operation" then Retention.operation true
         else if ["reserved", "purge", "mail"].contains name then .protectedRecord else .disposable
       IO.println s!"ttl {name} {ns} {(ttl k (some ns)).getD 0}"
+  -- Same sealed bytes, confirmed absence and the Server's three-second RPC.
+  for first in [1, 500, 2147483647, 4294967295] do
+    for now in [0, first-1, first, first+1, first+604796, first+604797, first+604798, first+604800] do
+      let allowed := decide (advice first now 3 true .absent = .resend)
+      IO.println s!"resend {first} {now} {allowed}"

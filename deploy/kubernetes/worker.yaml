@@ -38,9 +38,9 @@ spec:
             - configMapRef:
                 name: flint-issuer-v2
             - configMapRef:
-                name: flint-replicas-v2
+                name: flint-replicas-v3
             - configMapRef:
-                name: flint-worker-v2
+                name: flint-worker-v3
           ports:
             - name: https
               containerPort: 8443
@@ -82,13 +82,12 @@ spec:
             defaultMode: 288 # 0440
         - name: keys
           secret:
-            secretName: flint-worker-keys-v3
+            secretName: flint-worker-keys-v4
             defaultMode: 288 # 0440
         - name: credentials
           secret:
-            secretName: flint-whistle-keys-v2
+            secretName: flint-whistle-keys-v3
             items:
-              - {key: reconcile.push, path: reconcile.push}
               - {key: mail.auth.push, path: mail.auth.push}
               - {key: mail.notification.push, path: mail.notification.push}
               - {key: events.push, path: events.push}

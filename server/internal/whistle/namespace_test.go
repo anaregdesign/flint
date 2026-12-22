@@ -7,6 +7,7 @@ import (
 	"time"
 
 	shared "github.com/anaregdesign/flint/core/config"
+	"github.com/anaregdesign/flint/core/identity"
 )
 
 // The fixture reopens one RPC replica between publish and recover. Both
@@ -26,9 +27,7 @@ func TestNamespacePublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	dial := func(name, endpoint string) *Client {
-		cfg := testConfig()
-		cfg.Namespace, cfg.URL, cfg.TLS = name, os.Getenv(endpoint), id.TLS()
-		c, err := New(cfg, make([]byte, 32), "https://issuer.example", "history-one")
+		c, err := New(os.Getenv(endpoint), name, id.TLS(), make([]byte, 32), "https://issuer.example", "history-one")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -38,13 +37,12 @@ func TestNamespacePublication(t *testing.T) {
 	source := dial(first, "FLINT_CARABINER_URL")
 	peer := dial(first, "FLINT_TEST_FLASHLIGHT_PEER_URL")
 	other := dial(second, "FLINT_TEST_FLASHLIGHT_PEER_URL")
-	ref := job("purge")
-	ref.DueAt = time.Unix(1700000000, 0).UTC()
+	ref := identity.Command{ID: identity.Key("operation", "shared"), Issuer: "https://issuer.example", History: "history-one", Issued: time.Now().UTC()}
 	ctx := t.Context()
 	path := filepath.Join(os.Getenv("WHISTLE_FIXTURE_DIR"), "publication")
 	switch phase {
 	case "publish":
-		pub, err := source.Publish(ctx, ref)
+		pub, err := source.PublishCommand(ctx, ref)
 		if err != nil || pub == "" {
 			t.Fatalf("expected publication, got %q, %v", pub, err)
 		}
@@ -57,21 +55,21 @@ func TestNamespacePublication(t *testing.T) {
 			t.Fatalf("missing fixture receipt: %v", err)
 		}
 		for _, c := range []*Client{peer, source} {
-			if got, err := c.Lookup(ctx, ref); err != nil || got != string(pub) {
+			if got, err := c.lookup(ctx, ref); err != nil || got != string(pub) {
 				t.Fatalf("lost publication after restart: %q, %v", got, err)
 			}
 		}
-		if got, err := other.Lookup(ctx, ref); err != nil || got != "" {
+		if got, err := other.lookup(ctx, ref); err != nil || got != "" {
 			t.Fatalf("publication crossed Namespaces: %q, %v", got, err)
 		}
-		got, err := other.Publish(ctx, ref)
+		got, err := other.PublishCommand(ctx, ref)
 		if err != nil || got == "" {
 			t.Fatalf("independent publish: %q, %v", got, err)
 		}
-		if got2, err := other.Lookup(ctx, ref); err != nil || got2 != got {
+		if got2, err := other.lookup(ctx, ref); err != nil || got2 != got {
 			t.Fatalf("missing independent publication: %q, %v", got2, err)
 		}
-		if got, err := source.Lookup(ctx, ref); err != nil || got != string(pub) {
+		if got, err := source.lookup(ctx, ref); err != nil || got != string(pub) {
 			t.Fatalf("source receipt changed: %q, %v", got, err)
 		}
 	default:

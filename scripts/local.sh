@@ -48,7 +48,7 @@ EOF
  python3 - "$work" <<'PY'
 import base64, hashlib, json, pathlib, secrets, sys
 tmp=pathlib.Path(sys.argv[1])
-for file in ['operator-token','data-key','metrics-token','wake-token']:
+for file in ['operator-token','data-key','metrics-token']:
     pathlib.Path(file).write_text(secrets.token_urlsafe(32))
 client_secret=secrets.token_urlsafe(32)
 (tmp/'blog-client-secret').write_text(client_secret)
@@ -63,7 +63,7 @@ pathlib.Path('signing-keys.json').write_text(json.dumps({'revision':1,'active_ki
 PY
  # The parent directory remains private. Only this fixture mounts these files.
  chmod 755 .
- chmod 444 tls.crt tls.key clients.json signing-keys.json operator-token data-key metrics-token wake-token
+ chmod 444 tls.crt tls.key clients.json signing-keys.json operator-token data-key metrics-token
 )
 export FLINT_TEST_CLIENT_SECRET_FILE="$work/blog-client-secret"
 echo "Disposable client secret file: $FLINT_TEST_CLIENT_SECRET_FILE" >&2

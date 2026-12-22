@@ -14,15 +14,15 @@ If your network requires a private npm mirror, add `--secret id=npmrc,src=/path/
 
 The fixture sets `FLINT_NAMESPACE=flint`. To choose another name, prefix the entire command with `FLINT_NAMESPACE=flint-dev`. An explicitly empty value is invalid. Only the fixture supplies a default. Outside the fixture each Flint role needs an explicit Namespace name.
 
-1. The [fixture](../../scripts/flashlight-test.sh) creates three Hitch Stores. The Flashlight and Whistle coordinators have separate grants for `flashlight.flint` and `whistle.flint` with the default name. The [Whistle script](../../scripts/local-whistle.sh) prepares the messaging policy before bootstrap. After one-time initialization the fixture starts two Carabiner RPC replicas. Each hosts both products.
-2. The local script generates disposable issuer settings, keys and certificates. Compose runs `/flint-init`, then starts the issuer, Flint Worker and a separate Carabiner Worker for Whistle delivery. The Document and Publish clients use different mTLS identities on one origin. Whistle sends authenticated HTTPS Push to Flint. The Worker and Store ports stay private. The Server sends empty authenticated hints to the private Worker after committing Outbox writes. Startup and Whistle assignment also prompt reconciliation. The 30-second periodic tick repairs missed hints.
+1. The [fixture](../../scripts/flashlight-test.sh) creates three Hitch Stores. The Flashlight and Whistle coordinators have separate grants for `flashlight.flint` and `whistle.flint` with the default name. The [Whistle script](../../scripts/local-whistle.sh) prepares the messaging policy before bootstrap. The fixture initializes Flashlight with `FLASHLIGHT_TTL_COLLECTIONS='["flint"]'` and starts two Carabiner RPC replicas. Each hosts both products.
+2. The local script generates disposable issuer settings, keys and certificates. Compose runs `/flint-init`, then starts the issuer, Flint Worker and a separate Carabiner Worker for Whistle delivery. The Server uses distinct mTLS identities for Flashlight and Whistle on one origin. It publishes each sealed command directly to Whistle. The Worker accepts only authenticated HTTPS Push for command execution. It has the Flashlight identity and four Push tokens. Its listener and Store ports stay private.
 3. Open [Flint](https://localhost:8443) using the generated certificate in a private test profile. The script prints its path and the file path for the `blog` client's secret. Keep the hostname `localhost` and port `8443` for the OIDC issuer and WebAuthn origin. The RP ID is `localhost`.
 4. Use [Mailpit](http://localhost:8025) to read the signup or recovery link. [Mailpit requires STARTTLS](https://mailpit.axllent.org/docs/configuration/runtime-options/#smtp-server) in this setup. Only the mailbox UI and API are published. The SMTP listener stays inside the fixture network.
 5. Stop the foreground command with Ctrl+C. The fixture removes its labeled containers and test storage. Do not use `up -d` alone because teardown begins when the wrapped command exits. Every run starts a fresh Namespace. Test passkeys saved on your device can outlive that Namespace.
 
 For a durable issuer use [separate credentials and storage](../../docs/flashlight.md#provision-an-issuer) and the [Kubernetes example](../kubernetes/README.md).
 
-Whistle schedules retries on five [separately configured routes](../kubernetes/README.md#prepare-the-issuer). Each has a dedicated redrive topic. Links use `flint.mail.auth` and all other mail uses `flint.mail.notification`. The fixture leaves payload access and Discard disabled for every Whistle operator.
+Whistle schedules retries on four [separately configured routes](../kubernetes/README.md#prepare-the-issuer). Each has a dedicated redrive topic and enables Continue. Link commands use `flint.mail.auth`. Notifications without links use `flint.mail.notification`. Events and deletion use `flint.events` and `flint.purge`. Each operation stays on one route even when it includes multiple effects. The interactive fixture leaves payload access and Discard disabled for every Whistle operator.
 
 ## Enroll the local administrator
 
@@ -38,7 +38,7 @@ Open the file in your private test browser and follow its `/setup` link. Registe
 
 ## Smoke test
 
-After building both images, run this with a Compose version that supports `!override`. You can leave an interactive fixture running. This test uses the primary Carabiner loopback port for Whistle operations, stops and restarts services, drains 145 expired records and exercises retry and redrive with an invalid event.
+After building both images, run this with a Compose version that supports `!override`. You can leave an interactive fixture running. This test uses the primary Carabiner loopback port for Whistle operations, stops and restarts services, checks Flashlight TTL with Flint offline and exercises retry and redrive with an invalid event.
 
 ```sh
 scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
@@ -50,7 +50,7 @@ The script stops Mailpit before a fresh signup, checks for HTTP 503 on `mail.aut
 
 Only the disposable smoke run enables Discard on `flint.events.worker` and shortens its policy to two attempts with a fixed three-second delay. The test pauses that subscription, publishes a malformed job, resumes it, checks both attempts in each of two cycles and discards the synthetic dead letter.
 
-The smoke test enables the `failover` profile. With five queued jobs, it stops the issuer replicas, restarts the primary Carabiner replica and verifies unchanged Outbox IDs and versions before either Worker restarts. Both Servers remain stopped during delivery. The two Flint Servers use different Carabiner replicas and share the test issuer, keys and Namespace. A temporary Compose override lets Docker assign separate loopback ports for both replicas and Mailpit. The script discovers those ports while preserving the original TLS name, `Host` and browser `Origin`. Only the smoke test passes `FLINT_TEST_SMOKE_PORT` to the setup helper.
+The smoke test enables the `failover` profile. With five queued signups, it stops the issuer replicas and restarts the primary Carabiner replica. The script compares the five Whistle publication IDs through both RPC replicas before and after restart. Neither Flashlight replica may contain a matching operation result or a pending mail row before Worker execution. Both Servers remain stopped during delivery. Then the script stops Flint Worker as well, writes 145 expired challenges and one live challenge and checks that Flashlight reclaims only the expired versions. The two Flint Servers use different Carabiner replicas and share the test issuer, keys and Namespace. A temporary Compose override lets Docker assign separate loopback ports for both replicas and Mailpit. The script discovers those ports while preserving the original TLS name, `Host` and browser `Origin`. Only the smoke test passes `FLINT_TEST_SMOKE_PORT` to the setup helper.
 
 1. Submit another signup to the first replica. Stop it after the confirmation message arrives.
 2. Check the second replica's readiness and exchange the link for an enrollment grant.
@@ -62,7 +62,7 @@ The test checks the resulting challenge, RP ID and user, then stops Flint. Each 
 
 The smoke prints elapsed seconds for the first and all five distinct,
 verified messages. The legacy total starts immediately before the second
-Outbox fingerprint check and includes both container lookups. The two
+Whistle publication fingerprint check and includes both container lookups. The two
 launch intervals start immediately before each respective `docker start`.
 They include process startup. Mailpit is checked for all queued addresses
 in one pass every 20 ms plus request time. Observations are taken after
@@ -94,7 +94,7 @@ operator certificate only in the test fixture. No application depends on
 Hitch or holds this certificate.
 
 `Scale restart` prints seconds from the legacy start, immediately before
-the stopped fingerprint check. Subtract `worker` for time since Flint
+the second publication fingerprint check. Subtract `worker` for time since Flint
 Worker launch or `graph` for time since Carabiner Worker launch. The
 five values record first observation of each distinct message, with
 duplicate checks after observation and at the end. See the

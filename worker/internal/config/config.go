@@ -3,6 +3,7 @@ package config
 
 import (
 	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
@@ -17,18 +18,15 @@ import (
 )
 
 type Runtime struct {
-	WakeToken string
-	Base      shared.Runtime
-	Document  shared.ClientIdentity
-	Listen    string
-	TLS       *tls.Config
-	Whistle   Whistle
+	Base     shared.Runtime
+	Document shared.ClientIdentity
+	Listen   string
+	TLS      *tls.Config
+	Whistle  Whistle
 }
 
 type Whistle struct {
 	Namespace      string
-	URL            string
-	TLS            *tls.Config
 	TrustedIngress bool
 	Routes         map[string]string
 }
@@ -70,21 +68,12 @@ func load(base shared.Runtime, lookup shared.Lookup) (Runtime, error) {
 	if err != nil {
 		return Runtime{}, errors.New("invalid Flashlight client identity")
 	}
-	publisher, err := shared.LoadClientIdentity(base.CAFile, value("WHISTLE_CERT_FILE"), value("WHISTLE_KEY_FILE"))
-	if err != nil || c.Document.URI() == publisher.URI() {
-		return Runtime{}, errors.New("FLINT_WHISTLE_CERT_FILE and FLINT_WHISTLE_KEY_FILE require a distinct publisher identity")
-	}
 	c.Whistle.Namespace = base.Namespace
-	c.Whistle.URL, c.Whistle.TLS = base.CarabinerURL, publisher.TLS()
 	dir := value("WHISTLE_CREDENTIAL_DIR")
 	if !c.Whistle.TrustedIngress && dir == "" {
 		return Runtime{}, errors.New("FLINT_WHISTLE_CREDENTIAL_DIR is required for Push bearer authentication")
 	}
-	c.WakeToken, err = shared.WakeToken(lookup, base.DataKey)
-	if err != nil {
-		return Runtime{}, err
-	}
-	used := map[string]bool{c.WakeToken: true}
+	used := map[string]bool{base64.RawURLEncoding.EncodeToString(base.DataKey): true}
 	token := func(file string) (string, error) {
 		raw, err := read(filepath.Join(dir, file), 4098)
 		v := strings.TrimSpace(string(raw))
@@ -95,7 +84,7 @@ func load(base shared.Runtime, lookup shared.Lookup) (Runtime, error) {
 		return v, nil
 	}
 	c.Whistle.Routes = make(map[string]string)
-	for _, name := range []string{"reconcile", "mail.auth", "mail.notification", "events", "purge"} {
+	for _, name := range []string{"mail.auth", "mail.notification", "events", "purge"} {
 		var credential string
 		if !c.Whistle.TrustedIngress {
 			credential, err = token(name + ".push")

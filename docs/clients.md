@@ -4,7 +4,7 @@ Use a confidential Web registration with `client_secret_basic`, `openid` and an 
 
 | Operation | Go | TypeScript on Node.js 22 or newer |
 | --- | --- | --- |
-| Install | `go get github.com/anaregdesign/flint/core/client@v0.14.0` | `npm install https://github.com/anaregdesign/flint/releases/download/v0.14.0/anaregdesign-flint-0.14.0.tgz` |
+| Install | `go get github.com/anaregdesign/flint/core/client@v0.15.0` | `npm install https://github.com/anaregdesign/flint/releases/download/v0.15.0/anaregdesign-flint-0.15.0.tgz` |
 | Discover pinned issuer | `client.New(ctx, issuer, id, secret, callback, nil)` | `await discover(issuer, id, secret, callback)` from `@anaregdesign/flint` |
 | Start login | `redirect, pending := c.Start(false)` | `const pending = await c.start()` then use `pending.url` |
 | Verify callback | `s, err := pending.Complete(ctx, callbackURL)` | `const s = await pending.complete(callbackURL)` |

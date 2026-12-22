@@ -3,6 +3,7 @@ import { api, list, text } from "../infrastructure/api/http";
 import { requestingApp } from "../infrastructure/api/account";
 import { callbackTarget } from "../infrastructure/browser/links";
 import { checkSupport } from "../infrastructure/browser/passkeys";
+import { isPending } from "./feedback";
 import { reauthenticate } from "./settings";
 import { ceremony, pathWithFlow } from "./authentication";
 
@@ -68,18 +69,20 @@ export async function external(signal: AbortSignal, action: "login" | "link" | "
 
 // Never replay a write. Abort network and credential prompts on navigation.
 export function useAccessTask() {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [state, setState] = useState<"busy" | "pending" | "failed">();
+  const busy = state === "busy" || state === "pending";
   const [controller] = useState(() => ({ current: new AbortController() }));
   useEffect(() => () => controller.current.abort(), [controller]);
   async function run(operation: (signal: AbortSignal) => Promise<void>) {
     if (busy) return;
     controller.current = new AbortController();
-    setBusy(true);
-    setFailed(false);
-    try { await operation(controller.current.signal); }
-    catch { setFailed(true); }
-    finally { setBusy(false); }
+    setState("busy");
+    try {
+      await operation(controller.current.signal);
+      setState(undefined);
+    } catch (error) {
+      setState(isPending(error) ? "pending" : "failed");
+    }
   }
-  return { busy, failed, run };
+  return { busy, pending: state === "pending", failed: state === "failed", run };
 }

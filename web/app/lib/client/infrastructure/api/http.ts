@@ -32,13 +32,17 @@ export async function api(path: string, signal: AbortSignal, body?: object) {
     credentials: "same-origin",
     cache: "no-store",
     redirect: "error",
-    headers: body ? { "Content-Type": "application/json" } : undefined,
+    headers: body ? { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() } : undefined,
     body: body && JSON.stringify(body),
   });
   if (!response.ok) {
     const paused = path === "signup" && response.status === 503 &&
       (await response.json().catch(() => null))?.error === "signup_paused";
     throw new RequestError(response.status, paused);
+  }
+  // Acceptance alone cannot confirm a change or provide a login result.
+  if (response.status === 202 && path !== "signup" && path !== "recovery") {
+    throw new RequestError(202);
   }
   if (response.status === 204) return {};
   return object(await response.json());

@@ -127,7 +127,7 @@ export function AccountCenter({ account, onAccept }: { account?: string; onAccep
             <label className="security-heading">
               <input type="checkbox" required /><span>{label("confirm")}</span>
             </label>
-            <button disabled={busy || !!feedback?.error} type="submit" className="secondary danger">
+            <button disabled={busy || !!feedback?.error || feedback?.pending} type="submit" className="secondary danger">
               <Fingerprint size={18} />{label("request")}
             </button>
           </form>}
