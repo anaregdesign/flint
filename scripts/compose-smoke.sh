@@ -378,30 +378,32 @@ stop("worker")
 check_queued_mailbox()
 print("Final mailbox contains exactly one confirmation for each queued signup")
 print("Cross-replica link, replay rejection, WebAuthn begin and graceful shutdown passed")
+
+# Keep the updated loopback binding after the Carabiner restart. The issuer
+# is stopped, but Flashlight can still reclaim expired versions. Bound both
+# full reads by one verified interval. Never retry a fingerprint mismatch.
+interval = subprocess.run(["go", "test", "-mod=readonly", "-count=1", "-v",
+                           "-run", "^TestCheckpointInterval$", "./integration"],
+                          cwd="server", stdout=subprocess.PIPE, text=True)
+if interval.returncode:
+    sys.exit(interval.stdout)
+bounds = re.findall(r"checkpoint interval ends ([0-9]+)", interval.stdout)
+if len(bounds) != 1:
+    sys.exit("Missing TTL interval evidence")
+
+
+def checkpoint():
+    return subprocess.check_output([*compose, "run", "--rm", "--no-deps", "-T",
+                                    "--entrypoint", "/flint-checkpoint", "flint"], text=True).rstrip("\n")
+
+
+before = checkpoint()
+after = checkpoint()
+if time.time() >= int(bounds[0]):
+    sys.exit("Offline reads exceeded the verified TTL interval")
+if not re.fullmatch(r"[a-zA-Z0-9_-]{43}", before) or before != after:
+    sys.exit("Offline checkpoint verification failed")
+print("Offline checkpoint verified")
 PY
 
 "${compose[@]}" logs worker | grep -E 'worker push route=' | tail -10 || true
-
-# The issuer is stopped, but Flashlight can still reclaim expired versions.
-# Bound both reads by the first verified interval with no eligible records.
-# Never print a checkpoint, retry a mismatch or omit any stored versions.
-interval=$(go -C server test -mod=readonly -count=1 -v -run '^TestCheckpointInterval$' ./integration) || {
-    echo "$interval" >&2
-    exit 1
-}
-until_epoch=$(awk '/checkpoint interval ends/ {print $NF}' <<<"$interval")
-[[ "$until_epoch" =~ ^[0-9]+$ ]] || { echo 'Missing TTL interval evidence' >&2; exit 1; }
-checkpoint() {
-    "${compose[@]}" run --rm --no-deps -T --entrypoint /flint-checkpoint flint
-}
-before=$(checkpoint)
-after=$(checkpoint)
-if (( $(date +%s) >= until_epoch )); then
-    echo 'Offline reads exceeded the verified TTL interval' >&2
-    exit 1
-fi
-if [[ ! "$before" =~ ^[a-zA-Z0-9_-]{43}$ || "$before" != "$after" ]]; then
-    echo 'Offline checkpoint verification failed' >&2
-    exit 1
-fi
-echo 'Offline checkpoint verified'
