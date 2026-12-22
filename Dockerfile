@@ -10,10 +10,8 @@ RUN bun run build
 FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS server
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off
 WORKDIR /src/server
-COPY core/go.mod core/go.sum ../core/
 COPY server/go.mod server/go.sum ./
 RUN go mod download && go mod verify
-COPY core/ ../core/
 COPY server/ ./
 ARG TARGETOS TARGETARCH
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/flint ./cmd/flint-init ./cmd/flint-checkpoint

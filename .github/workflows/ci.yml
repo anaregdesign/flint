@@ -41,6 +41,8 @@ jobs:
           go mod tidy -diff
           go mod verify
           go list -mod=readonly -m -f '{{.Path}}' all > "$RUNNER_TEMP/modules"
+          go list -mod=readonly -m -f '{{if .Replace}}{{.Path}}{{end}}' all | sed '/^$/d' > "$RUNNER_TEMP/replaced"
+          test ! -s "$RUNNER_TEMP/replaced"
           if grep -E '^github.com/anaregdesign/(hitch|tarp|flint/(worker|server))(/|$)' "$RUNNER_TEMP/modules" | grep -vx "github.com/anaregdesign/flint/${{ matrix.module }}"; then
             exit 1
           fi

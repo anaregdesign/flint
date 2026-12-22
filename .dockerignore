@@ -8,12 +8,6 @@
 !server/internal/
 !server/internal/**
 server/**/*_test.go
-!core/
-!core/**
-core/**/*_test.go
-core/teststore/
-core/**/testdata/
-core/examples/
 !worker/
 !worker/go.mod
 !worker/go.sum

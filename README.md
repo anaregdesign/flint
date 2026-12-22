@@ -63,6 +63,8 @@ For [Kubernetes](deploy/kubernetes/README.md), pin each index digest from the in
 - [Architecture](docs/architecture.md) and [Web development](web/README.md) describe the code and build.
 - [External specification](docs/external-specification.md) and [verification](docs/verification.md) distinguish the Lean model from implementation checks.
 
+Build Server and Worker against the published Core tag in their `go.mod` files. Release Core first when it changes, verify it from a fresh module and update both consumers. The Docker builds use the same checksummed modules. Use a temporary workspace only for local development.
+
 ## Local checks
 
 Use the Go version in [go.mod](server/go.mod), Elan for [Lean](formal/lean-toolchain), Python 3 for delivery terminology, Node.js 24 and Bun 1.3.14. See [browser prerequisites](web/README.md#browser-checks) for Chromium and WebKit. Build both local images above before the final command.
