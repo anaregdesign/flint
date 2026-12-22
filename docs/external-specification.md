@@ -15,6 +15,8 @@ The same extension covers [account decisions and deletion](account-center.md), [
 
 [Event-driven Outbox reconciliation](wake.md) defines the Server and Worker wake contract for [Issue #75](https://github.com/anaregdesign/flint/issues/75).
 
+[Delivery across replicas](scale.md) defines the opt-in release checks for [Issue #78](https://github.com/anaregdesign/flint/issues/78).
+
 [Delivery over SubscribeMany](subscribe-many.md) defines the cross-partition release checks for [Issue #76](https://github.com/anaregdesign/flint/issues/76).
 
 ## Responsibility and trust boundaries
