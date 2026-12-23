@@ -27,6 +27,9 @@ if [[ -n ${FLINT_SCALE_PARTITIONS:-} ]]; then
 EOF
 fi
 compose=(docker compose --project-name "$FLINT_TEST_FLASHLIGHT_NETWORK" -f deploy/compose/compose.yaml -f "$override" --profile failover)
+if [[ ${FLINT_TEST_CARABINER_TTL_WORKER:-false} == true ]]; then
+    compose+=(--profile flashlight-ttl)
+fi
 "${compose[@]}" config --quiet
 cleanup() {
     local status=$?
@@ -56,7 +59,7 @@ if [[ ${FLINT_TEST_CARABINER_TTL_WORKER:-false} == true ]]; then
     ttl_prefix=$(openssl rand -hex 8)
     FLINT_TEST_CARABINER_TTL_PREFIX="$ttl_prefix" go -C server test -mod=readonly -count=1 \
         -timeout=45s -v -run '^TestCarabinerServeRetainsExpiredDocument$' ./integration
-    "${compose[@]}" start flashlight-worker >/dev/null
+    docker start "$ttl_worker" >/dev/null
     ttl_worker=$("${compose[@]}" ps --quiet flashlight-worker)
     if [[ -z $ttl_worker ]] || [[ $(docker inspect -f '{{.State.Status}}' "$ttl_worker") != running ]]; then
         if [[ -n $ttl_worker ]]; then docker logs "$ttl_worker" >&2; fi
