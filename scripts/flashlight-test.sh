@@ -34,16 +34,13 @@ if [[ "$host" != unix://* ]]; then
     exit 1
 fi
 
-# Multi-platform indexes for Carabiner v0.7.0, Flashlight v0.22.0 and Hitch Store v0.24.0.
+# Multi-platform indexes for Carabiner v0.8.0, Flashlight v0.22.0 and Hitch Store v0.24.0.
 flashlight=${FLINT_TEST_INIT_IMAGE:-ghcr.io/anaregdesign/flashlight@sha256:9897e610ae33fa731e344537a76454955f4049cfd31de195ff5674b0e1a537e2}
-export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:c09dd475a0b49c6d6bc6e3c15336401106da72c05146302622e70d2df4b02ba6}
-ttl_worker=${FLINT_TEST_CARABINER_TTL_WORKER:-false}
+export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:3662552241547b1e760cc57e517773d18ba5e7689c2853d0a8828e48925957cb}
+export FLINT_TEST_CARABINER_TTL_WORKER=${FLINT_TEST_CARABINER_TTL_WORKER:-true}
+ttl_worker=$FLINT_TEST_CARABINER_TTL_WORKER
 case "$ttl_worker" in
     true)
-        if [[ -z ${FLINT_TEST_CARABINER_IMAGE:-} ]]; then
-            echo 'Set FLINT_TEST_CARABINER_IMAGE to a compatible Carabiner image before enabling the Flashlight TTL worker.' >&2
-            exit 2
-        fi
         case ",${COMPOSE_PROFILES:-}," in
             *,flashlight-ttl,*) ;;
             *) export COMPOSE_PROFILES="${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}flashlight-ttl" ;;
@@ -55,7 +52,7 @@ esac
 case ",${COMPOSE_PROFILES:-}," in
     *,flashlight-ttl,*)
         if [[ $ttl_worker != true ]]; then
-            echo 'The flashlight-ttl Compose profile requires FLINT_TEST_CARABINER_TTL_WORKER=true and an explicit compatible image.' >&2
+            echo 'The flashlight-ttl Compose profile requires FLINT_TEST_CARABINER_TTL_WORKER=true.' >&2
             exit 2
         fi
         ;;
