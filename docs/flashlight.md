@@ -2,7 +2,7 @@
 
 Each Flint issuer uses **one** Namespace for both products. For example, `FLINT_NAMESPACE=flint` selects `flashlight.flint` for the `flint` collection and `whistle.flint` for delivery. Initialize each destination once. An invalid name or failed index probe stops startup.
 
-Use Flashlight Server v0.22.0, Flashlight Go SDK v0.17.0 and Hitch Store v0.24.0 for this [persistence contract](external-specification.md#flashlight-persistence-contract). Both Flashlight components use Protobuf v0.12.0. Revalidate before upgrading any component.
+The [persistence contract](external-specification.md#flashlight-persistence-contract) references Flashlight Server v0.22.0, Flashlight Go SDK v0.17.0 and Hitch Store v0.24.0. Both Flashlight components use Protobuf v0.12.0. The fixture now pins Carabiner v0.8.0 with Flashlight Server v0.23.0 and a separate TTL worker. Both the unchanged v0.22.0 initializer and an explicit v0.23.0 initializer override passed the [downstream qualification](../deploy/compose/README.md#rpc-only-carabiner-qualification). Revalidate before upgrading any component.
 
 ## Disposable development cluster
 
@@ -43,7 +43,7 @@ Host processes inherit the endpoint and three credential paths below, the select
 ]
 ```
 
-3. Register the Namespace on every Carabiner `serve` replica with the same logical name. For example set `FLASHLIGHT_NAMESPACES='["flint"]'`. Use a server certificate covering the private endpoint, the Document client CA and an exact URI SAN allowlist such as `FLASHLIGHT_TLS_DOCUMENT_CLIENT_URIS='["spiffe://example.internal/flint"]'`. For the RPC-only runtime specified by [Carabiner #23](https://github.com/anaregdesign/carabiner/issues/23), select a separate Flashlight worker with `CARABINER_MODE=worker`, `CARABINER_WORKERS=flashlight`, `FLASHLIGHT_WORKLOADS=ttl`, `FLASHLIGHT_NAMESPACES='["flint"]'` and the same authorized `FLASHLIGHT_HITCH_*` connection. Singular `FLASHLIGHT_NAMESPACE` belongs to initialization, not worker runtime selection. The worker must use the existing Namespace and Keyspace grant. Candidate and released-image runtime qualification are still pending; see the [qualification runbook](../deploy/compose/README.md#rpc-only-carabiner-qualification).
+3. Register the Namespace on every Carabiner `serve` replica with the same logical name. For example set `FLASHLIGHT_NAMESPACES='["flint"]'`. Use a server certificate covering the private endpoint, the Document client CA and an exact URI SAN allowlist such as `FLASHLIGHT_TLS_DOCUMENT_CLIENT_URIS='["spiffe://example.internal/flint"]'`. With RPC-only Carabiner v0.8.0, select a separate Flashlight worker with `CARABINER_MODE=worker`, `CARABINER_WORKERS=flashlight`, `FLASHLIGHT_WORKLOADS=ttl`, `FLASHLIGHT_NAMESPACES='["flint"]'` and the same authorized `FLASHLIGHT_HITCH_*` connection. Singular `FLASHLIGHT_NAMESPACE` belongs to initialization, not worker runtime selection. The worker must use the existing Namespace and Keyspace grant, without RPC listener or TLS listener settings. The [qualification runbook](../deploy/compose/README.md#rpc-only-carabiner-qualification) records the verified public image.
 4. Give every Flint replica the same logical endpoint and Namespace setting. Startup probes both named indexes. Verify their definitions against the initialization manifest. Every authorized Document client can access all Namespaces registered in its Runtime. Only share an endpoint with trusted services. Enforce user permissions at the calling service.
 
 | Flint variable | Value |

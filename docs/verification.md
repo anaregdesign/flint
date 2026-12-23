@@ -87,14 +87,19 @@ The [live fixture](../scripts/flashlight-test.sh) with
 `scripts/local.sh scripts/compose-smoke.sh` checks five unapplied
 business changes against their durable Whistle publications across
 a restart, delivers with both Servers stopped and checks Flashlight TTL
-with both Flint Servers and the Flint Worker stopped. The prepared optional
-RPC-only fixture adds `TestCarabinerServeRetainsExpiredDocument` while its
+with both Flint Servers and the Flint Worker stopped. The RPC-only
+fixture adds `TestCarabinerServeRetainsExpiredDocument` while its
 TTL worker is stopped, then `TestTTLWorkerRemovesOnlyEligibleDocument` after
-restart. These are intended to check retention without a worker and
-eligible-only removal through both RPC replicas. **Unverified:** neither
-new-runtime test has run against a compatible candidate or released image.
-The legacy v0.7.0 fixture and Compose smoke passed with the opt-in disabled;
-that does not qualify the new runtime or its worker interface. Follow the
+restart. Both passed against candidate `6e72b3c` and public Carabiner v0.8.0
+source `5814e364cd7b682cf870660d8d1b96fbcf40ded1`. The public-image repetitions
+passed at Flint `1646e9b0ff86d68a286fac1a0d530b2a835956d0` using the explicit
+Flashlight v0.23.0 initializer override. After pinning the public image and
+enabling its worker together, both default commands passed at Flint
+`0c00359450d1c87fd22c9770e313f1552037103e` with the legacy v0.22.0 initializer
+unchanged. No live test was skipped. The Namespace checks included publication
+lookup before and after restart; both Compose runs completed delivery, recovery,
+eligible-only cleanup and the offline checkpoint. These are disposable local
+fixtures, not retained-storage migration or deployment qualification. Follow the
 [qualification runbook](../deploy/compose/README.md#rpc-only-carabiner-qualification).
 A 1×2 run exposed unequal offline checkpoints after successful delivery.
 Stopping Flint alone cannot fence TTL cleanup.
