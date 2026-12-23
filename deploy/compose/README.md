@@ -15,6 +15,7 @@ If your network requires a private npm mirror, add `--secret id=npmrc,src=/path/
 The fixture sets `FLINT_NAMESPACE=flint`. To choose another name, prefix the entire command with `FLINT_NAMESPACE=flint-dev`. An explicitly empty value is invalid. Only the fixture supplies a default. Outside the fixture each Flint role needs an explicit Namespace name.
 
 1. The [fixture](../../scripts/flashlight-test.sh) creates three Hitch Stores. The Flashlight and Whistle coordinators have separate grants for `flashlight.flint` and `whistle.flint` with the default name. The [Whistle script](../../scripts/local-whistle.sh) prepares the messaging policy before bootstrap. The fixture initializes Flashlight with `FLASHLIGHT_TTL_COLLECTIONS='["flint"]'` and starts two Carabiner RPC replicas. Each hosts both products.
+   The prepared RPC-only qualification path requires `FLINT_TEST_CARABINER_IMAGE` and `FLINT_TEST_CARABINER_TTL_WORKER=true`. It enables the `flashlight-ttl` Compose profile with the same image, plain `FLASHLIGHT_WORKLOADS=ttl` and plural `FLASHLIGHT_NAMESPACES`. Its coordinator mount uses the existing Flashlight principal, not the Whistle principal. Candidate and released-image validation remain pending; follow the [qualification runbook](#rpc-only-carabiner-qualification) before enabling this profile.
 2. The local script generates disposable issuer settings, keys and certificates. Compose runs `/flint-init`, then starts the issuer, Flint Worker and a separate Carabiner Worker for Whistle delivery. The Server uses distinct mTLS identities for Flashlight and Whistle on one origin. It publishes each sealed command directly to Whistle. The Worker accepts only authenticated HTTPS Push for command execution. It has the Flashlight identity and four Push tokens. Its listener and Store ports stay private.
 3. Open [Flint](https://localhost:8443) using the generated certificate in a private test profile. The script prints its path and the file path for the `blog` client's secret. Keep the hostname `localhost` and port `8443` for the OIDC issuer and WebAuthn origin. The RP ID is `localhost`.
 4. Use [Mailpit](http://localhost:8025) to read the signup or recovery link. [Mailpit requires STARTTLS](https://mailpit.axllent.org/docs/configuration/runtime-options/#smtp-server) in this setup. Only the mailbox UI and API are published. The SMTP listener stays inside the fixture network.
@@ -38,7 +39,7 @@ Open the file in your private test browser and follow its `/setup` link. Registe
 
 ## Smoke test
 
-After building both images, run this with a Compose version that supports `!override`. You can leave an interactive fixture running. This test uses the primary Carabiner loopback port for Whistle operations, stops and restarts services, checks Flashlight TTL with Flint offline and exercises retry and redrive with an invalid event.
+After building both images, run this with a Compose version that supports `!override`. You can leave an interactive fixture running. This test uses the primary Carabiner loopback port for Whistle operations, stops and restarts services, checks Flashlight TTL with Flint offline and exercises retry and redrive with an invalid event. For an RPC-only Carabiner image, set `FLINT_TEST_CARABINER_IMAGE` to the selected compatible image and `FLINT_TEST_CARABINER_TTL_WORKER=true`; the TTL worker stays running while the Flint services stop.
 
 ```sh
 scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
@@ -57,6 +58,29 @@ The smoke test enables the `failover` profile. With five queued signups, it stop
 3. Restart the first replica, wait for readiness and stop the second. Confirm that the recovered process rejects the spent link and accepts the grant for WebAuthn registration.
 
 The test checks the resulting challenge, RP ID and user, then stops Flint. Each process must shut down with exit code zero. Registration with a real authenticator and gateway routing require separate checks.
+
+### RPC-only Carabiner qualification
+
+This is the downstream check for [Carabiner #23](https://github.com/anaregdesign/carabiner/issues/23), not a completed migration. The existing pinned v0.7.0 path passed without the TTL-worker opt-in. **Pending:** the compatible candidate image, its new-runtime tests, the actual public immutable image digest, and final public-image qualification.
+
+Set `CARABINER_CANDIDATE_IMAGE` to the exact image reference supplied by the owning release work. From this checkout, run both commands below after building the two Flint images above. They use disposable storage only. If needed, separately set `HITCH_FIXTURE_SUBNET` to an unused private subnet.
+
+```sh
+: "${CARABINER_CANDIDATE_IMAGE:?set the verified candidate image reference}"
+FLINT_TEST_CARABINER_IMAGE="$CARABINER_CANDIDATE_IMAGE" \
+  FLINT_TEST_CARABINER_TTL_WORKER=true \
+  FLINT_TEST_OTHER_NAMESPACE=preview \
+  scripts/flashlight-test.sh
+FLINT_TEST_CARABINER_IMAGE="$CARABINER_CANDIDATE_IMAGE" \
+  FLINT_TEST_CARABINER_TTL_WORKER=true FLINT_NAMESPACE=ci \
+  scripts/flashlight-test.sh scripts/local.sh scripts/compose-smoke.sh
+```
+
+The direct fixture selects `CARABINER_WORKERS=flashlight` with `FLASHLIGHT_WORKLOADS=ttl` and a JSON `FLASHLIGHT_NAMESPACES` list, including the isolation Namespace. Compose selects the same workload with the issuer's one-element list. `FLASHLIGHT_NAMESPACE` and `FLASHLIGHT_TTL_COLLECTIONS` remain initializer settings. The legacy Flashlight initializer image stays pinned unless an explicitly qualified `FLINT_TEST_INIT_IMAGE` override is supplied.
+
+The new smoke checks are intended to stop the selected TTL worker, observe the expired document and live control remaining under `serve` alone, restart that exact worker, then observe eligible-only removal through both RPC replicas. Subsequent delivery, restart, cleanup and checkpoint checks must also pass. Record the Flint and Carabiner source revisions, image IDs/digests, commands and results; compile-only or skipped tests do not satisfy these gates.
+
+After candidate qualification, repeat both commands using the actual public `ghcr.io/anaregdesign/carabiner@sha256:...` reference supplied by the release work. Only then change the default pin and enable its matching worker settings together. For retained installations, follow the [upgrade and rollback ordering](../../docs/operations.md#configure-carabiner): preserve storage and initialization policy, establish the compatible TTL worker before removing the final old collector, and restore image/settings together on rollback. Do not reinitialize data or migrate live Topics.
 
 ### Timing the stopped-Server batch
 

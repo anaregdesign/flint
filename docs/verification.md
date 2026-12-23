@@ -87,8 +87,17 @@ The [live fixture](../scripts/flashlight-test.sh) with
 `scripts/local.sh scripts/compose-smoke.sh` checks five unapplied
 business changes against their durable Whistle publications across
 a restart, delivers with both Servers stopped and checks Flashlight TTL
-with both services stopped. A 1×2 run exposed unequal offline checkpoints
-after successful delivery. Stopping Flint alone cannot fence TTL cleanup.
+with both Flint Servers and the Flint Worker stopped. The prepared optional
+RPC-only fixture adds `TestCarabinerServeRetainsExpiredDocument` while its
+TTL worker is stopped, then `TestTTLWorkerRemovesOnlyEligibleDocument` after
+restart. These are intended to check retention without a worker and
+eligible-only removal through both RPC replicas. **Unverified:** neither
+new-runtime test has run against a compatible candidate or released image.
+The legacy v0.7.0 fixture and Compose smoke passed with the opt-in disabled;
+that does not qualify the new runtime or its worker interface. Follow the
+[qualification runbook](../deploy/compose/README.md#rpc-only-carabiner-qualification).
+A 1×2 run exposed unequal offline checkpoints after successful delivery.
+Stopping Flint alone cannot fence TTL cleanup.
 `TestCheckpointInterval` inserts a short-lived record, requires its
 removal and checks the expiry index through a fixed upper bound. Both
 full reads must finish strictly inside that interval and agree. A

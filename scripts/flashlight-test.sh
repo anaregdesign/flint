@@ -37,6 +37,29 @@ fi
 # Multi-platform indexes for Carabiner v0.7.0, Flashlight v0.22.0 and Hitch Store v0.24.0.
 flashlight=${FLINT_TEST_INIT_IMAGE:-ghcr.io/anaregdesign/flashlight@sha256:9897e610ae33fa731e344537a76454955f4049cfd31de195ff5674b0e1a537e2}
 export CARABINER_IMAGE=${FLINT_TEST_CARABINER_IMAGE:-ghcr.io/anaregdesign/carabiner@sha256:c09dd475a0b49c6d6bc6e3c15336401106da72c05146302622e70d2df4b02ba6}
+ttl_worker=${FLINT_TEST_CARABINER_TTL_WORKER:-false}
+case "$ttl_worker" in
+    true)
+        if [[ -z ${FLINT_TEST_CARABINER_IMAGE:-} ]]; then
+            echo 'Set FLINT_TEST_CARABINER_IMAGE to a compatible Carabiner image before enabling the Flashlight TTL worker.' >&2
+            exit 2
+        fi
+        case ",${COMPOSE_PROFILES:-}," in
+            *,flashlight-ttl,*) ;;
+            *) export COMPOSE_PROFILES="${COMPOSE_PROFILES:+$COMPOSE_PROFILES,}flashlight-ttl" ;;
+        esac
+        ;;
+    false) ;;
+    *) echo 'FLINT_TEST_CARABINER_TTL_WORKER must be true or false.' >&2; exit 2 ;;
+esac
+case ",${COMPOSE_PROFILES:-}," in
+    *,flashlight-ttl,*)
+        if [[ $ttl_worker != true ]]; then
+            echo 'The flashlight-ttl Compose profile requires FLINT_TEST_CARABINER_TTL_WORKER=true and an explicit compatible image.' >&2
+            exit 2
+        fi
+        ;;
+esac
 store=ghcr.io/anaregdesign/hitch-store@sha256:0af45d2edc42ff36050e1817cfb1a91df72153be376328857b5c8579f3d0fe27
 seeds=1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
 name="flint-test-$(openssl rand -hex 8)"
@@ -194,6 +217,18 @@ for target in "${provision[@]}"; do
         ]' "$flashlight"
 done
 
+if [[ $ttl_worker == true && $# -eq 0 ]]; then
+    "${run[@]}" --detach --name "$name-flashlight-worker" \
+        --mount "type=bind,source=$work/coordinator,target=/hitch,readonly" \
+        --env CARABINER_MODE=worker --env CARABINER_WORKERS=flashlight \
+        --env FLASHLIGHT_WORKLOADS=ttl --env FLASHLIGHT_NAMESPACES="$namespaces" \
+        --env FLASHLIGHT_HITCH_MODE=direct --env FLASHLIGHT_HITCH_SEEDS="$seeds" \
+        --env FLASHLIGHT_HITCH_CA_FILE=/hitch/ca.pem \
+        --env FLASHLIGHT_HITCH_CERT_FILE=/hitch/cert.pem \
+        --env FLASHLIGHT_HITCH_KEY_FILE=/hitch/key.pem \
+        "$CARABINER_IMAGE" >/dev/null
+fi
+
 export FLINT_CARABINER_CA_FILE="$work/document/ca.pem"
 export FLINT_FLASHLIGHT_CERT_FILE="$work/document/cert.pem"
 export FLINT_FLASHLIGHT_KEY_FILE="$work/document/key.pem"
@@ -242,6 +277,7 @@ if [[ $# -gt 0 ]]; then
     export FLINT_TEST_FLASHLIGHT_NETWORK="$name"
     export FLINT_TEST_CARABINER_INTERNAL_URL=https://carabiner:8080
     export FLINT_TEST_FLASHLIGHT_TLS_DIR="$work/document"
+    export FLINT_TEST_FLASHLIGHT_HITCH_TLS_DIR="$work/coordinator"
     "$@"
     if ((stores==9)); then
         "${fixture[@]}" check --name "$name" --tls "$work/roster" "${positions[@]}"
