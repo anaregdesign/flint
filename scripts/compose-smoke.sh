@@ -27,6 +27,9 @@ if [[ -n ${FLINT_SCALE_PARTITIONS:-} ]]; then
 EOF
 fi
 compose=(docker compose --project-name "$FLINT_TEST_FLASHLIGHT_NETWORK" -f deploy/compose/compose.yaml -f "$override" --profile failover)
+if [[ ${FLINT_TEST_CARABINER_TTL_WORKER:-false} == true ]]; then
+    compose+=(--profile flashlight-ttl)
+fi
 "${compose[@]}" config --quiet
 cleanup() {
     local status=$?
@@ -35,12 +38,37 @@ cleanup() {
         docker rm -fv "$FLINT_TEST_FLASHLIGHT_NETWORK-scale-2" >/dev/null 2>&1 || true
     fi
     if (( status )); then
-        "${compose[@]}" logs --tail 20 flint-init flint worker carabiner-worker >&2
+        services=(flint-init flint worker carabiner-worker)
+        if [[ ${FLINT_TEST_CARABINER_TTL_WORKER:-false} == true ]]; then
+            services+=(flashlight-worker)
+        fi
+        "${compose[@]}" logs --tail 20 "${services[@]}" >&2
     fi
     "${compose[@]}" down --timeout 30 --volumes
 }
 trap cleanup EXIT
 "${compose[@]}" up -d
+if [[ ${FLINT_TEST_CARABINER_TTL_WORKER:-false} == true ]]; then
+    ttl_worker=$("${compose[@]}" ps --quiet flashlight-worker)
+    if [[ -z $ttl_worker ]] || [[ $(docker inspect -f '{{.State.Status}}' "$ttl_worker") != running ]]; then
+        if [[ -n $ttl_worker ]]; then docker logs "$ttl_worker" >&2; fi
+        echo 'The selected Carabiner Flashlight TTL worker is not running.' >&2
+        exit 1
+    fi
+    "${compose[@]}" stop flashlight-worker >/dev/null
+    ttl_prefix=$(openssl rand -hex 8)
+    FLINT_TEST_CARABINER_TTL_PREFIX="$ttl_prefix" go -C server test -mod=readonly -count=1 \
+        -timeout=45s -v -run '^TestCarabinerServeRetainsExpiredDocument$' ./integration
+    docker start "$ttl_worker" >/dev/null
+    ttl_worker=$("${compose[@]}" ps --quiet flashlight-worker)
+    if [[ -z $ttl_worker ]] || [[ $(docker inspect -f '{{.State.Status}}' "$ttl_worker") != running ]]; then
+        if [[ -n $ttl_worker ]]; then docker logs "$ttl_worker" >&2; fi
+        echo 'The selected Carabiner Flashlight TTL worker did not restart.' >&2
+        exit 1
+    fi
+    FLINT_TEST_CARABINER_TTL_PREFIX="$ttl_prefix" go -C server test -mod=readonly -count=1 \
+        -timeout=75s -v -run '^TestTTLWorkerRemovesOnlyEligibleDocument$' ./integration
+fi
 python3 - "$FLINT_TEST_SECRETS_DIR/tls.crt" "${compose[@]}" <<'PY'
 import http.client
 import json
@@ -408,8 +436,9 @@ check_queued_mailbox()
 print("Final mailbox contains exactly one confirmation for each queued signup")
 print("Cross-replica link, replay rejection, WebAuthn begin and graceful shutdown passed")
 
-# Keep the updated loopback binding after the Carabiner restart. The issuer
-# is stopped, but Flashlight can still reclaim expired versions. Bound both
+# Keep the updated loopback binding after the Carabiner restart. Flint is
+# stopped, but the separate Carabiner TTL worker can still reclaim expired
+# versions. Bound both
 # full reads by one verified interval. Never retry a fingerprint mismatch.
 interval = subprocess.run(["go", "test", "-mod=readonly", "-count=1", "-v",
                            "-run", "^TestCheckpointInterval$", "./integration"],

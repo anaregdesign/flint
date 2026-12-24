@@ -107,6 +107,25 @@ services:
       - ${WHISTLE_FIXTURE_DIR}/credentials:/credentials:ro
       - ${WHISTLE_FIXTURE_DIR}/ca.pem:/whistle-ca.pem:ro
 
+  flashlight-worker:
+    profiles: [flashlight-ttl]
+    image: ${CARABINER_IMAGE:?run scripts/flashlight-test.sh}
+    labels: *labels
+    depends_on: *ready
+    read_only: true
+    environment:
+      CARABINER_MODE: worker
+      CARABINER_WORKERS: flashlight
+      FLASHLIGHT_WORKLOADS: ttl
+      FLASHLIGHT_NAMESPACES: '["${FLINT_NAMESPACE:?run scripts/flashlight-test.sh}"]'
+      FLASHLIGHT_HITCH_MODE: direct
+      FLASHLIGHT_HITCH_SEEDS: 1=https://store-1:8443,2=https://store-2:8443,3=https://store-3:8443
+      FLASHLIGHT_HITCH_CA_FILE: /coordinator/ca.pem
+      FLASHLIGHT_HITCH_CERT_FILE: /coordinator/cert.pem
+      FLASHLIGHT_HITCH_KEY_FILE: /coordinator/key.pem
+    volumes:
+      - ${FLINT_TEST_FLASHLIGHT_HITCH_TLS_DIR:?run scripts/flashlight-test.sh}:/coordinator:ro
+
   mailpit:
     # Mailpit v1.35.1
     image: ghcr.io/axllent/mailpit@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
